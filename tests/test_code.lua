@@ -1,0 +1,624 @@
+-- Code blocks: the band, the hidden fences, the language label, the alias table, nesting, the
+-- two widths, the cursor line and the options (lua/rubric/elements/code.lua,
+-- lua/rubric/languages.lua). The child has the parsers Neovim ships only (c, lua, markdown,
+-- query, vim, vimdoc): a case that needs an installed parser uses one of those.
+
+local MiniTest = require("mini.test")
+local helpers = require("tests.helpers")
+
+local eq = MiniTest.expect.equality
+local child = helpers.new_child()
+
+local T = MiniTest.new_set({ hooks = { pre_case = child.setup, post_once = child.stop } })
+
+local CODE = "tests/fixtures/code.md"
+local PLAIN = "tests/fixtures/code_plain.md"
+local NESTED = "tests/fixtures/code_nested.md"
+local INDENTED = "tests/fixtures/code_indent.md"
+
+-- Open a fixture with the cursor on a blank line outside the blocks, which has nothing to
+-- reveal. `lines` makes the screen tall enough for a longer fixture.
+local function open(path, blank_line, lines)
+  if lines then
+    child.o.lines = lines
+  end
+  helpers.edit(child, path)
+  child.cmd("normal! " .. blank_line .. "G")
+end
+
+local function setup(opts)
+  child.lua([[require("rubric").setup(...)]], { opts })
+end
+
+-- A scratch Markdown buffer with `lines`, the cursor on its first line.
+local function buffer(lines)
+  child.lua(
+    [[
+      vim.api.nvim_buf_set_lines(0, 0, -1, false, ...)
+      vim.bo.filetype = "markdown"
+      vim.treesitter.stop()
+      vim.cmd("setlocal syntax=OFF")
+    ]],
+    { lines }
+  )
+end
+
+-- The parts of the code block drawn on `row`: the band (where it starts, whether it runs to the
+-- window's edge, its highlight and priority), what is hidden, the label and the padding.
+local function parts(row)
+  return child.lua(
+    [[
+      local row = ...
+      local ns = vim.api.nvim_get_namespaces().rubric
+      local out = {}
+      for _, mark in ipairs(vim.api.nvim_buf_get_extmarks(0, ns, { row, 0 }, { row, -1 }, { details = true })) do
+        local d = mark[4]
+        if d.conceal then
+          out.hidden = { mark[3], d.end_col }
+        elseif d.virt_text and d.right_gravity == false then
+          out.label = { col = mark[3], text = d.virt_text[1][1], hl = d.virt_text[1][2] }
+        elseif d.virt_text then
+          out.padding = { col = mark[3], chunks = d.virt_text }
+        elseif d.hl_group then
+          out.band = {
+            col = mark[3],
+            hl = d.hl_group,
+            priority = d.priority,
+            to_edge = d.hl_eol == true and d.end_row == row + 1,
+            end_col = d.end_row == row and d.end_col or nil,
+          }
+        end
+      end
+      return out
+    ]],
+    { row }
+  )
+end
+
+local function full_band(col, hl)
+  return { col = col, hl = hl or "RubricCode", priority = 90, to_edge = true }
+end
+
+local LABEL_HL = { "RubricCode", "RubricCodeLabel" }
+
+-- Wait until tree-sitter has a tree of `lang` over `row` of the current buffer.
+local function wait_injected(lang, row)
+  helpers.wait(
+    child,
+    ("vim.treesitter.get_parser(0):language_for_range({ %d, 0, %d, 1 }):lang() == %q"):format(row, row, lang)
+  )
+end
+
+local function expect_no_errors()
+  eq(helpers.notifications(child), {})
+  eq(child.v.errmsg, "")
+end
+
+T["fenced blocks"] = MiniTest.new_set()
+
+T["fenced blocks"]["show a band, the language as a label and no fences"] = function()
+  open(CODE, 2)
+  -- The opening fence: hidden, with the label in its place.
+  eq(parts(2), {
+    band = full_band(0),
+    hidden = { 0, 6 },
+    label = { col = 0, text = "lua", hl = LABEL_HL },
+  })
+  eq(parts(3), { band = full_band(0) })
+  eq(parts(4), { band = full_band(0) })
+  -- The closing fence: an empty row of the band.
+  eq(parts(5), { band = full_band(0), hidden = { 0, 3 } })
+  eq(parts(6), {})
+  helpers.expect_screenshot(child)
+end
+
+T["fenced blocks"]["keep the colors of tree-sitter highlighting over the band"] = function()
+  child.cmd("edit " .. CODE)
+  child.lua("vim.treesitter.start()")
+  child.cmd("normal! 2G")
+  wait_injected("lua", 3)
+  helpers.wait(child, "#vim.treesitter.get_captures_at_pos(0, 3, 0) > 0")
+  local captures = child.lua([[
+      local out = {}
+      for _, capture in ipairs(vim.treesitter.get_captures_at_pos(0, 3, 0)) do
+        out[#out + 1] = capture.lang .. ":" .. capture.capture
+      end
+      return out
+    ]])
+  eq(vim.tbl_contains(captures, "lua:keyword"), true)
+  -- The band is below the highlighter's priority (100): `local` keeps its color.
+  eq(parts(3), { band = full_band(0) })
+  local rows = vim.split(helpers.screen_text(child), "\n")
+  eq(vim.trim(rows[3]), "lua")
+  eq(vim.trim(rows[4]), "local x = 1")
+  eq(vim.trim(rows[6]), "")
+end
+
+T["fenced blocks"]["read the language of an info string that has more after it"] = function()
+  open(CODE, 2)
+  -- All of the info string is hidden with the fence.
+  eq(parts(7), {
+    band = full_band(0),
+    hidden = { 0, 16 },
+    label = { col = 0, text = "lua", hl = LABEL_HL },
+  })
+  wait_injected("lua", 8)
+end
+
+T["fenced blocks"]["show a band and no label without a language or with an unknown one"] = function()
+  open(PLAIN, 2, 16)
+  for _, row in ipairs({ 2, 6, 10 }) do
+    local opening = parts(row)
+    eq({ row, opening.band }, { row, full_band(0) })
+    eq({ row, opening.label }, { row, nil })
+    eq({ row, opening.hidden[1] }, { row, 0 })
+    eq({ row, parts(row + 1) }, { row, { band = full_band(0) } })
+  end
+  expect_no_errors()
+  helpers.expect_screenshot(child)
+end
+
+T["fenced blocks"]["render tilde fences, longer fences and blocks in lists and quotes"] = function()
+  open(NESTED, 4, 27)
+  -- A tilde fence.
+  eq(parts(0).label, { col = 0, text = "lua", hl = LABEL_HL })
+  eq(parts(2), { band = full_band(0), hidden = { 0, 3 } })
+  -- A fence of four backticks holds a line of three: that line is code.
+  eq(parts(4).hidden, { 0, 7 })
+  eq(parts(5), { band = full_band(0) })
+  eq(parts(6), { band = full_band(0), hidden = { 0, 4 } })
+  -- In a list item the band starts after the item's indentation.
+  eq(parts(10), { band = full_band(2), hidden = { 2, 8 }, label = { col = 2, text = "lua", hl = LABEL_HL } })
+  eq(parts(11), { band = full_band(2) })
+  -- A blank line there is shorter than the indentation: spaces without the band come first.
+  eq(parts(12), { band = full_band(0), padding = { col = 0, chunks = { { "  " } } } })
+  eq(parts(14).band, full_band(2))
+  -- In a quote the band starts after the bar, on a line that has only the `>` too.
+  eq(parts(16).label, { col = 2, text = "lua", hl = LABEL_HL })
+  eq(parts(17).band, full_band(2))
+  eq(parts(18).band, full_band(1))
+  eq(parts(18).padding, { col = 1, chunks = { { " " } } })
+  eq(parts(19).hidden, { 2, 5 })
+  -- In a list in a quote.
+  eq(parts(22), { band = full_band(4), hidden = { 4, 10 }, label = { col = 4, text = "lua", hl = LABEL_HL } })
+  eq(parts(23).band, full_band(4))
+  eq(parts(24).hidden, { 4, 7 })
+  expect_no_errors()
+  helpers.expect_screenshot(child)
+  -- On the blank line the cursor is where typed text goes: at the line's start, before the spaces.
+  child.cmd("normal! 13G")
+  child.cmd("redraw")
+  eq(child.fn.screencol(), 1)
+end
+
+T["fenced blocks"]["show the cursor line raw and keep its band"] = function()
+  open(CODE, 2)
+  local code_row = parts(3)
+  -- On the opening fence: the fence and the language are text again.
+  child.cmd("normal! 3G")
+  eq(parts(2), { band = full_band(0) })
+  helpers.expect_screenshot(child)
+  -- On a line of code: it looks as it does without the cursor.
+  child.cmd("normal! 4G")
+  eq(parts(3), code_row)
+  eq(parts(2).label.text, "lua")
+  helpers.expect_screenshot(child)
+  -- On the closing fence.
+  child.cmd("normal! 6G")
+  eq(parts(5), { band = full_band(0) })
+  helpers.expect_screenshot(child)
+end
+
+T["fenced blocks"]["draw no error for an unclosed or an empty block"] = function()
+  local cases = {
+    { name = "unclosed at the end", lines = { "text", "", "```lua", "local x" }, rows = { 2, 3 } },
+    { name = "unclosed and empty", lines = { "text", "", "```" }, rows = { 2 } },
+    { name = "empty", lines = { "text", "", "```lua", "```", "" }, rows = { 2, 3 } },
+    { name = "closed on the last line", lines = { "text", "", "~~~", "x", "~~~" }, rows = { 2, 3, 4 } },
+    { name = "unclosed in a quote", lines = { "text", "", "> ```", "> x", ">", "", "end" }, rows = { 2, 3, 4 } },
+  }
+  for _, case in ipairs(cases) do
+    buffer(case.lines)
+    helpers.wait(child, "#vim.api.nvim_buf_get_extmarks(0, vim.api.nvim_get_namespaces().rubric, 0, -1, {}) > 0")
+    eq({ case.name, helpers.mark_rows(child) }, { case.name, case.rows })
+    for _, row in ipairs(case.rows) do
+      eq({ case.name, row, parts(row).band.hl }, { case.name, row, "RubricCode" })
+    end
+    child.cmd("enew!")
+  end
+  expect_no_errors()
+end
+
+T["width"] = MiniTest.new_set()
+
+T["width"]["full reaches the right edge of every window"] = function()
+  open(CODE, 2)
+  -- No status lines: Neovim versions shorten a long file name differently.
+  child.o.laststatus = 0
+  child.cmd("vsplit")
+  child.cmd("setlocal number")
+  -- Nothing depends on a window's width: the band is the same mark, and no line wraps.
+  eq(parts(3), { band = full_band(0) })
+  local rows = vim.split(helpers.screen_text(child), "\n")
+  for line = 1, 10 do
+    eq(rows[line]:sub(1, 4), ("%3d "):format(line))
+  end
+  helpers.expect_screenshot(child)
+end
+
+T["width"]["block ends at the longest line of the block"] = function()
+  setup({ code = { width = "block" } })
+  open(CODE, 2)
+  local function band(end_col)
+    return { col = 0, hl = "RubricCode", priority = 90, to_edge = false, end_col = end_col }
+  end
+  local function pad(col, count)
+    return { col = col, chunks = { { (" "):rep(count), "RubricCode" } } }
+  end
+  -- `local x = 1` is the longest line, of 11 columns; the fence rows count as the label.
+  eq(parts(2), {
+    band = band(6),
+    hidden = { 0, 6 },
+    label = { col = 0, text = "lua", hl = LABEL_HL },
+    padding = pad(6, 8),
+  })
+  eq(parts(3), { band = band(11) })
+  eq(parts(4), { band = band(8), padding = pad(8, 3) })
+  eq(parts(5), { band = band(3), hidden = { 0, 3 }, padding = pad(3, 11) })
+  -- The second block has its own width.
+  eq(parts(8), { band = band(8) })
+  eq(parts(9).padding, pad(3, 8))
+  helpers.expect_screenshot(child)
+end
+
+T["width"]["block pads the cursor line by its original text"] = function()
+  setup({ code = { width = "block" } })
+  open(CODE, 2)
+  child.cmd("normal! 3G")
+  -- "```lua" is 6 of the block's 11 columns.
+  eq(parts(2).padding.chunks, { { (" "):rep(5), "RubricCode" } })
+  eq(parts(2).hidden, nil)
+end
+
+T["width"]["block keeps typed text before the padding"] = function()
+  setup({ code = { width = "block" } })
+  open(CODE, 2)
+  -- `$` stops on the last character, before the padding.
+  child.cmd("normal! 5G$")
+  child.cmd("redraw")
+  eq(child.fn.screencol(), 8)
+  child.type_keys("A", "!")
+  child.cmd("redraw")
+  -- The cursor is after the typed text, not after the padding.
+  eq(child.fn.screencol(), 10)
+  eq(child.api.nvim_get_current_line(), "print(x)!")
+  eq(parts(4).padding.col, 9)
+  child.type_keys("<Esc>")
+  helpers.wait(
+    child,
+    "vim.api.nvim_buf_get_extmarks(0, vim.api.nvim_get_namespaces().rubric, {4, 0}, {4, -1}, { details = true })[1][4].end_col == 9"
+  )
+  eq(parts(4).padding.chunks, { { (" "):rep(2), "RubricCode" } })
+end
+
+T["width"]["block measures tabs by the buffer's own 'tabstop' when another buffer is current"] = function()
+  setup({ code = { width = "block" } })
+  buffer({ "text", "", "```", "\tab", "123456", "```" })
+  child.bo.tabstop = 2
+  local buf = child.api.nvim_get_current_buf()
+  -- The padding of "\tab": 2 columns to the 6 of the longest line with a 'tabstop' of 2. With
+  -- the 8 of the new buffer the line would be the longest one, and have no padding.
+  local padding = ([[(function()
+    local ns = vim.api.nvim_get_namespaces().rubric
+    for _, mark in ipairs(vim.api.nvim_buf_get_extmarks(%d, ns, { 3, 0 }, { 3, -1 }, { details = true })) do
+      if mark[4].virt_text then
+        return #mark[4].virt_text[1][1]
+      end
+    end
+    return 0
+  end)()]]):format(buf)
+  helpers.wait(child, padding .. " == 2")
+  child.cmd("new")
+  eq(child.bo.tabstop, 8)
+  child.lua([[require("rubric.render").render(..., function() return true end)]], { buf })
+  child.lua("vim.wait(200)")
+  eq(child.lua_get(padding), 2)
+end
+
+T["width"]["block is no wider than a window that wraps"] = function()
+  setup({ code = { width = "block" } })
+  buffer({ "text", "", "```", ("x"):rep(70), "short", "```" })
+  child.cmd("normal! 2G")
+  helpers.wait(
+    child,
+    "#vim.api.nvim_buf_get_extmarks(0, vim.api.nvim_get_namespaces().rubric, {4, 0}, {4, -1}, {}) == 2"
+  )
+  -- Padding past the window's width would wrap, and give the row a second screen line.
+  eq(parts(4).padding.chunks, { { (" "):rep(helpers.COLUMNS - 5), "RubricCode" } })
+  child.wo.wrap = false
+  child.cmd("normal! 1G")
+  helpers.wait(
+    child,
+    "#vim.api.nvim_buf_get_extmarks(0, vim.api.nvim_get_namespaces().rubric, {4, 0}, {4, -1}, { details = true })[2][4].virt_text[1][1] == 65"
+  )
+end
+
+T["width"]["block leaves a fence row on one screen line in a window that wraps"] = function()
+  child.o.columns = 40
+  setup({ code = { width = "block" } })
+  buffer({ "text", "", "```lua", ("x"):rep(50), "```", "", "```lua", ("x"):rep(38), "```" })
+  child.cmd("normal! 2G")
+  helpers.wait(
+    child,
+    "#vim.api.nvim_buf_get_extmarks(0, vim.api.nvim_get_namespaces().rubric, {8, 0}, {8, -1}, {}) >= 2"
+  )
+  eq(child.wo.wrap, true)
+  -- Neovim wraps by the hidden fence and info string too: the padding leaves room for them.
+  for _, row in ipairs({ 2, 4, 6, 8 }) do
+    eq({ row, child.api.nvim_win_text_height(0, { start_row = row, end_row = row }).all }, { row, 1 })
+  end
+  -- The opening row: "```lua" and the label are 9 of the 40 columns.
+  eq(parts(2).padding.chunks, { { (" "):rep(31), "RubricCode" } })
+  eq(parts(6).padding.chunks, { { (" "):rep(31), "RubricCode" } })
+  eq(parts(8).padding.chunks, { { (" "):rep(37), "RubricCode" } })
+end
+
+T["options"] = MiniTest.new_set()
+
+T["options"]["take the highlights from the config"] = function()
+  setup({ code = { highlight = "Visual", label_highlight = "Error" } })
+  open(CODE, 2)
+  eq(parts(2).band, full_band(0, "Visual"))
+  eq(parts(2).label, { col = 0, text = "lua", hl = { "Visual", "Error" } })
+  eq(parts(3), { band = full_band(0, "Visual") })
+end
+
+T["options"]["leave the label out with label = false"] = function()
+  setup({ code = { label = false } })
+  open(CODE, 2)
+  eq(parts(2), { band = full_band(0), hidden = { 0, 6 } })
+end
+
+T["options"]["can be turned off"] = function()
+  setup({ code = { enabled = false } })
+  open(CODE, 2)
+  eq(helpers.mark_rows(child), {})
+  -- The aliases are not registered either, and are taken back when it is turned off later.
+  eq(child.lua_get([[vim.treesitter.language.get_lang("sh")]]), "sh")
+  setup({})
+  eq(child.lua_get([[vim.treesitter.language.get_lang("sh")]]), "bash")
+  helpers.wait(child, "#vim.api.nvim_buf_get_extmarks(0, vim.api.nvim_get_namespaces().rubric, 0, -1, {}) > 0")
+  eq(helpers.mark_rows(child), { 2, 3, 4, 5, 7, 8, 9 })
+  setup({ code = { enabled = false } })
+  eq(child.lua_get([[vim.treesitter.language.get_lang("sh")]]), "sh")
+end
+
+T["options"]["link the highlight groups by default"] = function()
+  open(CODE, 2)
+  eq(child.api.nvim_get_hl(0, { name = "RubricCode" }).link, "ColorColumn")
+  eq(child.api.nvim_get_hl(0, { name = "RubricCodeLabel" }).link, "@label")
+end
+
+T["indented blocks"] = MiniTest.new_set()
+
+T["indented blocks"]["get the band, without the blank lines after them"] = function()
+  open(INDENTED, 2, 16)
+  eq(parts(2), { band = full_band(0) })
+  eq(parts(3), { band = full_band(0) })
+  eq(parts(4), {})
+  eq(parts(5), {})
+  -- In a list item, from the item's indentation.
+  eq(parts(10), { band = full_band(2) })
+  eq(helpers.mark_rows(child), { 2, 3, 8, 10 })
+  helpers.expect_screenshot(child)
+end
+
+T["indented blocks"]["keep the band on the cursor line"] = function()
+  open(INDENTED, 2, 16)
+  child.cmd("normal! 4G")
+  eq(parts(3), { band = full_band(0) })
+end
+
+T["aliases"] = MiniTest.new_set()
+
+local function get_lang(name)
+  return child.lua_get(("vim.treesitter.language.get_lang(%q)"):format(name))
+end
+
+T["aliases"]["map the default names to parsers once a buffer is rendered"] = function()
+  eq(get_lang("sh"), "sh")
+  open(CODE, 2)
+  local expected = {
+    sh = "bash",
+    shell = "bash",
+    zsh = "bash",
+    js = "javascript",
+    jsx = "javascript",
+    ts = "typescript",
+    py = "python",
+    rb = "ruby",
+    rs = "rust",
+    yml = "yaml",
+    md = "markdown",
+    golang = "go",
+    cs = "c_sharp",
+    csharp = "c_sharp",
+    kt = "kotlin",
+    viml = "vim",
+    vimscript = "vim",
+    jsonc = "json",
+    docker = "dockerfile",
+  }
+  for alias, parser in pairs(expected) do
+    eq({ alias, get_lang(alias) }, { alias, parser })
+  end
+  eq(child.lua_get([[require("rubric.config").get().code.aliases]]), expected)
+end
+
+T["aliases"]["label and inject a block tagged with a default alias"] = function()
+  buffer({ "text", "", "```viml", "let x = 1", "```", "", "```VimL", "let y = 2", "```" })
+  child.cmd("normal! 2G")
+  wait_injected("vim", 3)
+  -- The label is the language as written; the name is matched in any case.
+  eq(parts(2).label, { col = 0, text = "viml", hl = LABEL_HL })
+  eq(parts(6).label, { col = 0, text = "VimL", hl = LABEL_HL })
+  wait_injected("vim", 7)
+end
+
+T["aliases"]["take the user's aliases from the config"] = function()
+  setup({ code = { aliases = { mylua = "lua" } } })
+  buffer({ "text", "", "```mylua", "local x = 1", "```" })
+  child.cmd("normal! 2G")
+  wait_injected("lua", 3)
+  eq(parts(2).label, { col = 0, text = "mylua", hl = LABEL_HL })
+  eq(get_lang("mylua"), "lua")
+  -- The defaults are still there.
+  eq(get_lang("sh"), "bash")
+end
+
+T["aliases"]["drop a default alias set to false"] = function()
+  setup({ code = { aliases = { sh = false } } })
+  open(CODE, 2)
+  eq(get_lang("sh"), "sh")
+  eq(get_lang("zsh"), "bash")
+end
+
+T["aliases"]["match a name of the config in any case"] = function()
+  setup({ code = { aliases = { VIMSCRIPT = false, MyLua = "lua" } } })
+  buffer({ "text", "", "```mylua", "local x = 1", "```" })
+  child.cmd("normal! 2G")
+  wait_injected("lua", 3)
+  eq(get_lang("vimscript"), "vimscript")
+  eq(get_lang("viml"), "vim")
+  eq(get_lang("mylua"), "lua")
+end
+
+T["aliases"]["give a name back once a parser of that name is installed"] = function()
+  open(CODE, 2)
+  eq(get_lang("zsh"), "bash")
+  -- A parser file is enough: it is looked up, not loaded.
+  child.lua([[
+      local dir = vim.fn.tempname()
+      vim.fn.mkdir(dir .. "/parser", "p")
+      vim.fn.writefile({}, dir .. "/parser/zsh.so")
+      vim.opt.runtimepath:append(dir)
+    ]])
+  setup({})
+  eq(get_lang("zsh"), "zsh")
+  eq(get_lang("sh"), "bash")
+  -- And it stays the parser's.
+  setup({})
+  eq(get_lang("zsh"), "zsh")
+  expect_no_errors()
+end
+
+-- Two Markdown buffers in two windows, highlighted and parsed before rubric renders either (a
+-- lazy-loaded plugin): each has a block tagged `viml`. Returns the buffers.
+local function parsed_buffers()
+  return child.lua([[
+      local bufs = {}
+      for index = 1, 2 do
+        if index == 2 then
+          vim.cmd("new")
+        end
+        local buf = vim.api.nvim_get_current_buf()
+        vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "text", "", "```viml", "let x = 1", "```" })
+        -- No FileType event: rubric does not see the buffer.
+        vim.cmd("noautocmd setlocal filetype=markdown")
+        vim.treesitter.start(buf, "markdown")
+        vim.treesitter.get_parser(buf):parse(true)
+        bufs[index] = buf
+      end
+      return bufs
+    ]])
+end
+
+-- Wait until the block of `buf` has a tree of `lang`.
+local function wait_injected_in(buf, lang)
+  helpers.wait(
+    child,
+    ("(function() local parser = vim.treesitter.get_parser(%d); parser:parse(true); return parser:language_for_range({ 3, 0, 3, 1 }):lang() end)() == %q"):format(
+      buf,
+      lang
+    )
+  )
+end
+
+T["aliases"]["apply to every buffer parsed before they were registered"] = function()
+  local bufs = parsed_buffers()
+  eq(get_lang("viml"), "viml")
+  for _, buf in ipairs(bufs) do
+    eq(
+      child.lua_get(("vim.treesitter.get_parser(%d):language_for_range({ 3, 0, 3, 1 }):lang()"):format(buf)),
+      "markdown"
+    )
+  end
+  for _, buf in ipairs(bufs) do
+    child.lua([[require("rubric.attach").enable(...)]], { buf })
+  end
+  eq(get_lang("viml"), "vim")
+  -- Not only the buffer rendered first, whose rendering registered the aliases.
+  wait_injected_in(bufs[1], "vim")
+  wait_injected_in(bufs[2], "vim")
+  expect_no_errors()
+end
+
+T["aliases"]["apply to a buffer rendered again after setup() changed them"] = function()
+  buffer({ "text", "", "```mylua", "local x = 1", "```" })
+  child.cmd("normal! 2G")
+  local buf = child.api.nvim_get_current_buf()
+  child.lua("vim.treesitter.start()")
+  child.lua("vim.treesitter.get_parser():parse(true)")
+  child.cmd("Rubric disable")
+  setup({ code = { aliases = { mylua = "lua" } } })
+  child.cmd("Rubric enable")
+  wait_injected_in(buf, "lua")
+  expect_no_errors()
+end
+
+T["aliases"]["leave a name alone that is a parser or is registered already"] = function()
+  child.lua([[vim.treesitter.language.register("vim", "sh")]])
+  setup({ code = { aliases = { c = "lua", sh = "bash" } } })
+  buffer({ "text", "", "```c", "int x;", "```" })
+  child.cmd("normal! 2G")
+  wait_injected("c", 3)
+  -- `c` is a parser Neovim ships; `sh` was registered before rubric came.
+  eq(get_lang("c"), "c")
+  eq(get_lang("sh"), "vim")
+  expect_no_errors()
+end
+
+T["aliases"]["apply to rendered buffers when setup() changes them"] = function()
+  buffer({ "text", "", "```mylua", "local x = 1", "```" })
+  child.cmd("normal! 2G")
+  helpers.wait(child, "#vim.api.nvim_buf_get_extmarks(0, vim.api.nvim_get_namespaces().rubric, 0, -1, {}) > 0")
+  eq(parts(2).label, nil)
+  -- An alias added later: the block, parsed without it, is injected and labelled.
+  setup({ code = { aliases = { mylua = "lua" } } })
+  wait_injected("lua", 3)
+  helpers.wait(
+    child,
+    "#vim.api.nvim_buf_get_extmarks(0, vim.api.nvim_get_namespaces().rubric, {2, 0}, {2, -1}, {}) == 3"
+  )
+  eq(parts(2).label, { col = 0, text = "mylua", hl = LABEL_HL })
+  -- And taken back when it is removed.
+  setup({ code = { aliases = { sh = false } } })
+  eq(get_lang("mylua"), "mylua")
+  eq(get_lang("sh"), "sh")
+  helpers.wait(
+    child,
+    "#vim.api.nvim_buf_get_extmarks(0, vim.api.nvim_get_namespaces().rubric, {2, 0}, {2, -1}, {}) == 2"
+  )
+  eq(parts(2).label, nil)
+end
+
+T["aliases"]["show no label for a name Neovim cannot look up"] = function()
+  buffer({ "text", "", "```c++", "int x;", "```", "", "```{.lua}", "local x", "```" })
+  child.cmd("normal! 2G")
+  helpers.wait(child, "#vim.api.nvim_buf_get_extmarks(0, vim.api.nvim_get_namespaces().rubric, 0, -1, {}) > 0")
+  eq(parts(2), { band = full_band(0), hidden = { 0, 6 } })
+  eq(parts(6), { band = full_band(0), hidden = { 0, 9 } })
+  expect_no_errors()
+end
+
+return T

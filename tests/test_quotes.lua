@@ -249,7 +249,8 @@ T["callouts"]["leave a marker indented as code as text"] = function()
   )
   eq(header(3)[2], { col = 5, virt_text = { { "ℹ Note", "RubricCalloutNote" } } })
   eq(bars(4), { bar(0, "RubricCalloutNote") })
-  eq(header(6), {})
+  -- No header there: only the band of the code block, after the bar.
+  eq(header(6), { { col = 2, end_col = 0, hl_group = "RubricCode" } })
   eq(bars(6), { bar(0) })
   eq(bars(7), { bar(0) })
 end

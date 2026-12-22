@@ -21,8 +21,8 @@ support, with extensions such as Mermaid diagrams and syntax-highlighted code
 blocks.
 
 This plugin is in early development: it renders headings, lists, checkboxes,
-block quotes, callouts, horizontal rules, emphasis, inline code, links and
-images so far. See the roadmap:
+block quotes, callouts, horizontal rules, code blocks, emphasis, inline code,
+links and images so far. See the roadmap:
 https://github.com/ksysoev/rubric.nvim/issues/1
 
 Requires Neovim >= 0.11, with its bundled tree-sitter parsers `markdown` and
@@ -120,6 +120,81 @@ different widths, the line reaches the edge of each. A rule written longer
 than the window is wide still takes the screen lines it wraps to, which are
 blank. See |rubric-config-rules|.
 
+                                                                *rubric-code*
+Code blocks ~
+A fenced code block (a fence of backticks or of `~`, of any length) shows as
+a block: a background band over its lines, its fences hidden, and its
+language as a label on the opening line. The lines of the fences stay, as rows of the
+band: the opening one holds the label, the closing one is empty. All of the
+opening line is hidden with the fence, so text after the language
+(`lua title="x"`) does not show. A block in a list or in a block quote has
+its band after the indentation and the quote bars. An indented code block
+gets the band too, without the blank lines after it. See
+|rubric-config-code|.
+
+The cursor line shows its original text, the fence and the language on a
+fence line, and keeps the band.
+
+The colors of the code are those of Neovim's tree-sitter highlighting, which
+reads each block with the parser of its language. They need that
+highlighting to be on in the buffer (it is by default for Markdown since
+Neovim 0.12; `vim.treesitter.start()` starts it, rubric does not) and a
+parser for the language. The label shows the language as written, and only
+when it has a parser: a block with no language, or with one that has no
+parser, is a band with no label and no colors. Names that are not the name
+of a parser (`sh`, `js`, `yml`) are mapped to one by |rubric-code-aliases|.
+
+With `width = "block"` the band is made of spaces after each line. They are
+never wider than a window that wraps its lines, so a block with a line
+longer than the window has its band end at the window's edge. The fence
+lines of such a block end a few columns before it: Neovim wraps a line by
+all of its text, the hidden fence included, and a longer band would put an
+empty screen line below them. In a window with 'nowrap' the band is as wide
+as the longest line, and scrolls sideways with the text.
+
+                                                        *rubric-code-aliases*
+Language aliases ~
+The alias table maps a name written after a fence to the tree-sitter parser
+that reads the block. The defaults:
+
+  Name                      Parser ~
+  sh, shell, zsh            bash
+  js, jsx                   javascript
+  ts                        typescript
+  py                        python
+  rb                        ruby
+  rs                        rust
+  yml                       yaml
+  md                        markdown
+  golang                    go
+  cs, csharp                c_sharp
+  kt                        kotlin
+  viml, vimscript           vim
+  jsonc                     json
+  docker                    dockerfile
+
+Add your own, or remove a default with `false`, in `code.aliases`
+(|rubric-config-code|). rubric installs no parsers: an alias works when its
+parser is installed.
+
+An alias is applied with |vim.treesitter.language.register()| when the first
+buffer is rendered, and again by |rubric.setup()|. That registration is
+global to Neovim: it is also what `vim.treesitter.start()` uses to find the
+parser of a buffer of that filetype. So rubric leaves a name alone when a
+parser of that name is installed, and when the name is already registered
+to another language, by you or by another plugin. An alias removed by a
+later setup() is registered to its own name again, which is what an
+unregistered name gives. Neovim does not record who registered a name, so
+that also removes the same registration made by you or by another plugin
+after rubric made it. An alias is taken back in the same way once a parser
+of its name is installed. With `code.enabled = false` nothing is registered,
+and what was is taken back.
+
+Neovim only looks up a language made of letters, digits and `_`, after
+lowering its case and turning `-` into `_`. A block tagged `objective-c` is
+found under `objective_c`; one tagged `c++`, `c#` or `{.python}` cannot be
+mapped, and shows as a block with no language.
+
                                                                *rubric-inline*
 Inline elements ~
 Each of these hides its markers and styles its text. They render inside
@@ -169,7 +244,7 @@ something else (that buffer's filetype plugin) has set them since.
 highlighting of Markdown, which hides the fence lines of code blocks,
 backticks, emphasis markers, the URLs of links and HTML entities. rubric
 turns those conceals off in the buffers it renders, and hides only what it
-renders itself (|rubric-inline|): the rest, such as fence lines and HTML
+renders itself (|rubric-inline|, |rubric-code|): the rest, such as HTML
 entities, shows as written, with its usual colors. That also
 avoids their cost on very large files, where Neovim works out which lines
 are concealed as it draws. Other buffers keep Neovim's conceals, and
@@ -249,6 +324,22 @@ Defaults: >lua
         },
       },
       rules = { enabled = true, glyph = "─", highlight = "RubricRule" },
+      code = {
+        enabled = true,
+        width = "full",
+        label = true,
+        highlight = "RubricCode",
+        label_highlight = "RubricCodeLabel",
+        aliases = {
+          sh = "bash", shell = "bash", zsh = "bash",
+          js = "javascript", jsx = "javascript", ts = "typescript",
+          py = "python", rb = "ruby", rs = "rust",
+          yml = "yaml", md = "markdown", golang = "go",
+          cs = "c_sharp", csharp = "c_sharp", kt = "kotlin",
+          viml = "vim", vimscript = "vim",
+          jsonc = "json", docker = "dockerfile",
+        },
+      },
       emphasis = {
         enabled = true,
         italic = "RubricItalic",
@@ -263,8 +354,8 @@ Defaults: >lua
 Tables merge: `headings = { h1 = { glyph = "# " } }` changes the level 1
 glyph only. Lists, like `filetypes` and `bullets.glyphs`, replace the
 default. Each of `bullets`, `checkboxes`, `quotes`, `callouts`, `rules`,
-`emphasis`, `inline_code`, `links` and `images` has `enabled` (boolean,
-default `true`): with `false` the element is left as text.
+`code`, `emphasis`, `inline_code`, `links` and `images` has `enabled`
+(boolean, default `true`): with `false` the element is left as text.
 
                                                     *rubric-config-log_level*
 log_level ~
@@ -354,6 +445,31 @@ rules ~
     • `enabled`: `false` leaves the marks as written.
     • `glyph`: repeated across the window. Not empty.
     • `highlight`: the highlight group of the line.
+
+                                                         *rubric-config-code*
+code ~
+    Code blocks (|rubric-code|):
+    • `enabled`: `false` leaves the blocks as written, and registers no
+      alias.
+    • `width`: how far the band reaches. "full" (the default): the right
+      edge of the window. "block": the end of the block's longest line.
+    • `label`: show the language on the opening line (boolean, default
+      `true`). With `false` that line is an empty row of the band.
+    • `highlight`: the highlight group of the band. Its background is what
+      shows: the code keeps its own colors.
+    • `label_highlight`: the highlight group of the label, over the band.
+    • `aliases`: names written after a fence, each with the tree-sitter
+      parser that reads the block, or `false` to remove a default one
+      (|rubric-code-aliases|). A name is made of letters, digits and `_`,
+      and is matched in any case.
+    For example, a band as wide as the code, and aliases of your own: >lua
+        require("rubric").setup({
+          code = {
+            width = "block",
+            aliases = { zsh = false, patch = "diff", objective_c = "objc" },
+          },
+        })
+<
 
                                                       *rubric-config-emphasis*
 emphasis ~
@@ -451,9 +567,13 @@ another group, or give it a `bg`, to change how inline code stands out.
   RubricCalloutImportant    DiagnosticHint           `[!IMPORTANT]`
   RubricCalloutWarning      DiagnosticWarn           `[!WARNING]`
   RubricCalloutCaution      DiagnosticError          `[!CAUTION]`
+  RubricCode                ColorColumn              code block band
+  RubricCodeLabel           @label                   code block language
 
 A callout group colors the callout's glyph, its title and the bars of its
-quote.
+quote. `RubricCode` gives the band its background; a foreground in it would
+show only where the code has no color of its own. The label is drawn in
+`RubricCodeLabel` over the band.
 
 ==============================================================================
 7. HEALTH                                                      *rubric-health*

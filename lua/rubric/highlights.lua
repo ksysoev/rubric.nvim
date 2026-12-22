@@ -21,6 +21,9 @@ M.LINKS = {
   RubricCalloutImportant = "DiagnosticHint",
   RubricCalloutWarning = "DiagnosticWarn",
   RubricCalloutCaution = "DiagnosticError",
+  -- A group that sets a background only in most colorschemes: the band keeps the code's colors.
+  RubricCode = "ColorColumn",
+  RubricCodeLabel = "@label",
   RubricItalic = "@markup.italic",
   RubricBold = "@markup.strong",
   RubricStrikethrough = "@markup.strikethrough",

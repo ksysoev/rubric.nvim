@@ -1,0 +1,142 @@
+---@brief The languages of code blocks: from the name after a fence to a tree-sitter parser.
+--- Neovim's Markdown injection colors a block when its language names a parser, or a filetype
+--- registered to one (`vim.treesitter.language.register()`). The names people write (`sh`, `js`,
+--- `yml`) are neither, so rubric registers them from the alias table of the config. The
+--- registration is global to the Neovim session, like every other: a name that is taken, by a
+--- parser or by an earlier registration, is left alone. See |rubric-code-aliases|.
+
+local M = {}
+
+---The aliases rubric registered, with their parsers.
+---@type table<string, string>
+local registered = {}
+
+---The parser of each language name looked up so far (false: none). A failed
+---`vim.treesitter.language.add()` searches the runtimepath every time, so misses are kept too.
+---@type table<string, string|false>
+local resolved = {}
+
+---How many times register() changed a registration. A buffer parsed before the last change has
+---code blocks that were read with other aliases.
+local generation = 0
+
+---A language name as Neovim's injection reads it (`resolve_lang()` in
+---vim/treesitter/languagetree.lua): lower case, `-` as `_`. Nil for a name that is not made of
+---letters, digits and `_` (`c++`, `{.python}`): Neovim rejects those.
+---@param name string
+---@return string|nil
+local function normalize(name)
+  local lang = name:gsub("%s+", ""):lower():gsub("%-", "_")
+  if not lang:match("^[%w_]+$") then
+    return nil
+  end
+  return lang
+end
+
+---Whether the parser of `lang` can be loaded.
+---@param lang string
+---@return boolean
+local function has_parser(lang)
+  -- 0.11 and 0.12 return nil and a message for a missing parser; some versions throw instead.
+  local ok, added = pcall(vim.treesitter.language.add, lang)
+  return ok and added == true
+end
+
+---Whether a parser named `name` is installed. Looked up as a file, not loaded: a registered alias
+---would make `vim.treesitter.language.add()` look for the parser the alias points to.
+---@param name string
+---@return boolean
+local function has_parser_file(name)
+  return #vim.api.nvim_get_runtime_file(("parser/%s.*"):format(name), false) > 0
+end
+
+---Whether `alias` is free to be registered: no parser has that name, and nobody else registered
+---the name to a language.
+---@param alias string
+---@return boolean
+local function is_free(alias)
+  if has_parser_file(alias) then
+    return false
+  end
+  -- get_lang() gives the name itself when it is not registered.
+  local lang = vim.treesitter.language.get_lang(alias)
+  return lang == nil or lang == alias or lang == registered[alias]
+end
+
+---Register `aliases` with Neovim, and take back the ones rubric registered before that are no
+---longer in the table (a later setup() removed them), or whose name is now the name of an
+---installed parser.
+---@param aliases table<string, string|false> language name to parser; false: no alias
+---@return boolean changed whether a registration changed
+function M.register(aliases)
+  local changed = false
+  ---@type table<string, string>
+  local wanted = {}
+  for alias, parser in pairs(aliases) do
+    local name = normalize(alias)
+    if name and parser then
+      wanted[name] = parser
+    end
+  end
+  for name, parser in pairs(registered) do
+    if wanted[name] ~= parser or has_parser_file(name) then
+      -- There is no call that removes a registration: registering the name to itself gives what
+      -- an unregistered name gives. Not when somebody else registered the name since.
+      if vim.treesitter.language.get_lang(name) == parser then
+        vim.treesitter.language.register(name, name)
+      end
+      registered[name] = nil
+      changed = true
+    end
+  end
+  for name, parser in pairs(wanted) do
+    if registered[name] ~= parser and is_free(name) then
+      vim.treesitter.language.register(parser, name)
+      registered[name] = parser
+      changed = true
+    end
+  end
+  if changed then
+    generation = generation + 1
+    M.reset()
+  end
+  return changed
+end
+
+---A number that changes whenever register() changes a registration.
+---@return integer
+function M.generation()
+  return generation
+end
+
+---The parser Neovim's injection uses for the language `name` of a code block, when it is
+---installed.
+---@param name string the language as written after the fence
+---@return string|nil parser
+function M.resolve(name)
+  local lang = normalize(name)
+  if not lang then
+    return nil
+  end
+  local known = resolved[lang]
+  if known == nil then
+    known = false
+    if has_parser(lang) then
+      known = lang
+    else
+      local target = vim.treesitter.language.get_lang(lang)
+      if target and target ~= lang and has_parser(target) then
+        known = target
+      end
+    end
+    resolved[lang] = known
+  end
+  return known or nil
+end
+
+---Forget which languages have a parser: one may have been installed, or registered, since.
+function M.reset()
+  resolved = {}
+end
+
+return M
