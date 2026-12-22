@@ -3,6 +3,8 @@
 #   mise run lint      -- check formatting (StyLua), lint (selene) and types (lua-language-server)
 #   mise run typecheck -- type check the LuaLS annotations (lua-language-server)
 #   mise run std       -- regenerate selene's Neovim std (nvim.yml) on a bump of the pinned Neovim
+#   mise run test [file...]             -- run the mini.test specs (all, or the given files)
+#   mise run test:screenshots [file...] -- run them and rewrite their reference screenshots
 # Neovim itself is not pinned here: the tasks use the `nvim` on PATH, or $RUBRIC_NVIM_BIN.
 # (Not $NVIM: inside a Neovim terminal it holds the parent's socket path.)
 
@@ -34,3 +36,13 @@ run = "${RUBRIC_NVIM_BIN:-nvim} --clean -l scripts/selene_std.lua nvim.yml"
 [tasks.fmt]
 description = "Format all Lua with StyLua"
 run = "stylua ."
+
+[tasks.test]
+description = "Run the mini.test specs in headless Neovim: all, or the given spec files"
+# Extra arguments are passed on to the script: `mise run test tests/test_config.lua`.
+run = "scripts/test.sh"
+
+[tasks."test:screenshots"]
+description = "Run the specs and rewrite their reference screenshots in tests/screenshots/"
+env = { RUBRIC_UPDATE_SCREENSHOTS = "1" }
+run = "scripts/test.sh"
