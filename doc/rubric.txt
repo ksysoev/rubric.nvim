@@ -72,18 +72,21 @@ highlights.
   `~~a~~`                          a, struck through
   `` `a` ``                          a, on a background
   `[text](url)`                    ↗ text
-  `[text][ref]`  `[text][]`        ↗ text
-  `[text]`                         ↗ text, when `[text]: url` is defined
+  `[text][ref]`                    ↗ text, when `[ref]: url` is defined
+  `[text][]`  `[text]`             ↗ text, when `[text]: url` is defined
   `<http://url>`  `<a@b.c>`        ↗ http://url  ↗ a@b.c
-  `![alt](src)`  `![alt][ref]`     ▨ alt (the image itself is not shown)
+  `![alt](src)`                    ▨ alt (the image itself is not shown)
+  `![alt][ref]`  `![alt][]`        ▨ alt, when the label is defined
+  `![alt]`                         ▨ alt, when `[alt]: src` is defined
 
-A `[text]` or `![alt]` with no label after it is a link only when the buffer
-defines it (`[text]: url`), as in CommonMark; `array[i]` stays as written.
-So do escaped markers (`\*a\*`), markers inside inline code, and a link or
-image with no text, such as `[](url)`. An element that wraps over several
-lines is rendered on each of them but the cursor line. Neovim wraps a long
-line by its full text, hidden markers and URLs included, so a rendered line
-can wrap before the window's edge.
+A reference link or image is one only when the buffer defines its label
+(`[ref]: url`; `[text][]` and `[text]` use the text as the label), as in
+CommonMark, whatever the case of its letters; `array[i]` and `m[a][b]` stay
+as written. So do escaped markers (`\*a\*`), markers inside inline code,
+and a link or image with no text, such as `[](url)`. An element that wraps
+over several lines is rendered on each of them but the cursor line. Neovim
+wraps a long line by its full text, hidden markers and URLs included, so a
+rendered line can wrap before the window's edge.
 
 Each kind has an `enabled` option, and its glyph and highlights are options:
 |rubric-config-emphasis|, |rubric-config-inline_code|, |rubric-config-links|

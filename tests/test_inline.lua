@@ -155,6 +155,37 @@ T["starts a wrapped element after the quote marker or the list indent"] = functi
   eq(marks(4), { "6-7 conceal", "2-7 RubricStrikethrough" })
 end
 
+T["leaves the indent of a continuation line and the trailing spaces before it unstyled"] = function()
+  open_lines({ "plain **bold  ", "   indented** end" })
+  eq(marks(0), { "6-7 conceal", "7-8 conceal", "6-12 RubricBold" })
+  eq(marks(1), { "11-12 conceal", "12-13 conceal", "3-13 RubricBold" })
+end
+
+T["draws a link that wraps over two lines row by row"] = function()
+  open_lines({ "See [the long", "  link text](http://example.com) here." })
+  eq(marks(0), { "4-5 conceal", "4 glyph [↗ ] RubricLink", "5-13 RubricLink" })
+  eq(marks(1), { "2-11 RubricLink", "11-32 conceal" })
+  -- With the cursor on one of its lines, the other one stays rendered.
+  child.cmd("normal! 1G")
+  eq(marks(0), {})
+  eq(marks(1), { "2-11 RubricLink", "11-32 conceal" })
+  child.cmd("normal! 2G")
+  eq(marks(0), { "4-5 conceal", "4 glyph [↗ ] RubricLink", "5-13 RubricLink" })
+  eq(marks(1), {})
+end
+
+T["draws inline code that wraps over two lines row by row"] = function()
+  open_lines({ "Code `first", "second` end." })
+  eq(marks(0), { "5-6 conceal", "6-11 RubricInlineCode" })
+  eq(marks(1), { "0-6 RubricInlineCode", "6-7 conceal" })
+  child.cmd("normal! 1G")
+  eq(marks(0), {})
+  eq(marks(1), { "0-6 RubricInlineCode", "6-7 conceal" })
+  child.cmd("normal! 2G")
+  eq(marks(0), { "5-6 conceal", "6-11 RubricInlineCode" })
+  eq(marks(1), {})
+end
+
 T["hides the backticks of inline code and gives it a background group"] = function()
   open_inline()
   -- Code `span` and ``back`tick``.
@@ -254,6 +285,61 @@ T["renders a shortcut link once its definition is written"] = function()
   eq(marks(0), {})
 end
 
+T["leaves reference links and images without a definition raw"] = function()
+  -- `[d]` is defined, but as the text of `[d][zz]` it is not the label.
+  open_lines({ "grid[i][j] = m[a][b] and x[0][] ![a][zz]", "Also [d][zz], ![c][] and ![c].", "", "[d]: url" })
+  eq(marks(0), {})
+  eq(marks(1), {})
+  eq(helpers.mark_rows(child), {})
+end
+
+T["renders every reference form whose label is defined"] = function()
+  open_lines({ "[t][r] [r][] [r]", "![a][r] ![r][] ![r]", "", "[r]: url" })
+  eq(marks(0), {
+    "0-1 conceal",
+    "0 glyph [↗ ] RubricLink",
+    "1-2 RubricLink",
+    "2-6 conceal",
+    "7-8 conceal",
+    "7 glyph [↗ ] RubricLink",
+    "8-9 RubricLink",
+    "9-12 conceal",
+    "13-14 conceal",
+    "13 glyph [↗ ] RubricLink",
+    "14-15 RubricLink",
+    "15-16 conceal",
+  })
+  eq(marks(1), {
+    "0-2 conceal",
+    "0 glyph [▨ ] RubricImage",
+    "2-3 RubricImage",
+    "3-7 conceal",
+    "8-10 conceal",
+    "8 glyph [▨ ] RubricImage",
+    "10-11 RubricImage",
+    "11-14 conceal",
+    "15-17 conceal",
+    "15 glyph [▨ ] RubricImage",
+    "17-18 RubricImage",
+    "18-19 conceal",
+  })
+end
+
+T["matches a label to its definition whatever the case, non-ASCII letters included"] = function()
+  -- "Ä" and "ä" are two bytes each.
+  open_lines({ "See [ÄB] and [x][Öl].", "", "[äb]: url", "[öL]: url" })
+  eq(marks(0), {
+    "4-5 conceal",
+    "4 glyph [↗ ] RubricLink",
+    "5-8 RubricLink",
+    "8-9 conceal",
+    "14-15 conceal",
+    "14 glyph [↗ ] RubricLink",
+    "15-16 RubricLink",
+    "16-22 conceal",
+  })
+end
+
 T["shows autolinks as a glyph and their address"] = function()
   open_inline(18)
   -- Auto <http://example.com> and <a@b.c>.
@@ -298,6 +384,17 @@ T["renders emphasis inside a link's text"] = function()
     "18-19 conceal",
     "11-19 RubricBold",
   })
+end
+
+-- [![alt](src)](url)
+local LINKED_IMAGE = {
+  link = { "0-1 conceal", "0 glyph [↗ ] RubricLink", "1-12 RubricLink", "12-18 conceal" },
+  image = { "1-3 conceal", "1 glyph [▨ ] RubricImage", "3-6 RubricImage", "6-12 conceal" },
+}
+
+T["renders an image inside a link's text as both"] = function()
+  open_lines({ "[![alt](src)](url)" })
+  eq(marks(0), vim.list_extend(vim.deepcopy(LINKED_IMAGE.link), LINKED_IMAGE.image))
 end
 
 T["reveal"] = MiniTest.new_set()
@@ -369,6 +466,30 @@ T["renders the inline elements of a far region after a scroll"] = function()
   child.cmd("normal! 10002Gzz")
   wait_for_marks(10000, 5000)
   eq(marks(10000), { "5-6 conceal", "11-12 conceal", "5-12 RubricItalic" })
+end
+
+T["renders far-apart regions shown in two windows"] = function()
+  local path = child.lua_get("vim.fn.tempname() .. '.md'")
+  child.lua(
+    [[
+      local lines = {}
+      for i = 1, 20000 do
+        lines[i] = i % 10 == 1 and ("text *" .. i .. "* end") or ""
+      end
+      vim.fn.writefile(lines, ...)
+    ]],
+    { path }
+  )
+  child.cmd("edit " .. path)
+  wait_for_marks(10, 5000)
+  child.cmd("split")
+  child.cmd("normal! 10002Gzz")
+  wait_for_marks(10000, 5000)
+  -- Both windows are drawn at once: the top of the file and its middle.
+  eq(marks(10), { "5-6 conceal", "8-9 conceal", "5-9 RubricItalic" })
+  eq(marks(10000), { "5-6 conceal", "11-12 conceal", "5-12 RubricItalic" })
+  -- Nothing between them is.
+  eq(child.lua_get(HAS_MARKS:format(5000, 5000)), false)
 end
 
 T["renders a buffer of another language through rubric's own parser"] = function()
@@ -454,6 +575,18 @@ for _, case in ipairs(OFF_CASES) do
     eq(#marks(case.row), case.expected)
     eq(helpers.notifications(child), {})
   end
+end
+
+T["options"]["turn links off and leave the image inside a link on"] = function()
+  child.lua("require('rubric').setup({ links = { enabled = false } })")
+  open_lines({ "[![alt](src)](url)" })
+  eq(marks(0), LINKED_IMAGE.image)
+end
+
+T["options"]["turn images off and leave the link around an image on"] = function()
+  child.lua("require('rubric').setup({ images = { enabled = false } })")
+  open_lines({ "[![alt](src)](url)" })
+  eq(marks(0), LINKED_IMAGE.link)
 end
 
 return T

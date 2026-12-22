@@ -17,9 +17,9 @@ Markdown buffers are rendered when they open, with no `setup()` call. Headings s
 | ----------------------------------------------------- | ------------------------------------------------ |
 | `*a*`, `_a_`, `**a**`, `__a__`, `~~a~~`, also nested  | the text in italic, bold or struck through       |
 | `` `code` ``                                          | the code on a background                         |
-| `[text](url)`, `[text][ref]`, `[text][]`, `<url>`     | `↗ text`; the URL and the label are hidden       |
-| `[text]`, with `[text]: url` defined in the buffer    | `↗ text`                                         |
-| `![alt](src)`                                         | `▨ alt` (the image itself is not shown)          |
+| `[text](url)`, `<url>`                                | `↗ text`; the URL is hidden                      |
+| `[text][ref]`, `[text][]`, `[text]`                   | `↗ text`, when the buffer defines the label      |
+| `![alt](src)`, `![alt][ref]` (label defined)          | `▨ alt` (the image itself is not shown)          |
 
 The line under the cursor shows its original text, in every mode. Rendering only adds extmarks: the text is never
 changed.

@@ -3,9 +3,10 @@
 --- nested emphasis takes each of its highlights. Inline code hides its backticks and takes a
 --- highlight with a background. A link (`[text](url)`, `[text][ref]`, `[text][]`, `[text]`,
 --- `<url>`, `<a@b.c>`) and an image (`![alt](src)`) show a glyph and their text; the brackets, the
---- URL and the label are hidden. A `[text]` or `![alt]` without a label is a link only when the
---- buffer defines that label (`[text]: url`), as in CommonMark: tree-sitter reports every
---- bracketed text as one, `array[i]` included.
+--- URL and the label are hidden. A reference link or image (`[text][ref]`, `[text][]`, `[text]`,
+--- `![alt][ref]`, `![alt][]`, `![alt]`) is one only when the buffer defines its label (`[ref]: url`;
+--- without a label of its own, the text is the label), as in CommonMark: tree-sitter reports every
+--- bracketed text as one, `array[i]` and `m[a][b]` included.
 
 local M = {}
 
@@ -71,6 +72,8 @@ end
 
 ---Place `opts` (a conceal or a highlight) from (start_row, start_col) to (end_row, end_col), as
 ---one extmark per row, so that the revealed row and the rows outside the drawn range get none.
+---The indent of a row the span continues on and the trailing whitespace of a row it continues
+---from are left out.
 ---@param start_row integer
 ---@param start_col integer
 ---@param end_row integer
@@ -79,8 +82,14 @@ end
 function Painter:span(start_row, start_col, end_row, end_col, opts)
   local ctx = self.ctx
   for row = math.max(start_row, ctx.first), math.min(end_row, ctx.last - 1) do
-    local from = row == start_row and start_col or (self.starts[row] or 0)
-    local to = row == end_row and end_col or #ctx:line(row)
+    local line = ctx:line(row)
+    local from, to = start_col, end_col
+    if row ~= start_row then
+      from = (line:find("%S", (self.starts[row] or 0) + 1) or #line + 1) - 1
+    end
+    if row ~= end_row then
+      to = #line - #line:match("%s*$")
+    end
     if to > from then
       ctx:mark(row, from, vim.tbl_extend("force", opts, { end_col = to }))
     end
@@ -117,13 +126,13 @@ local function children_of(node, type)
   return found
 end
 
----A link label as CommonMark compares them: without its brackets, in lower case, with each run
----of whitespace as one space.
+---A link label as CommonMark compares them: without its brackets, in lower case (non-ASCII
+---letters too), with each run of whitespace as one space.
 ---@param label string
 ---@return string
 local function normalize(label)
   label = label:gsub("^%[", ""):gsub("%]$", "")
-  return (vim.trim(label):gsub("%s+", " "):lower())
+  return vim.fn.tolower((vim.trim(label):gsub("%s+", " ")))
 end
 
 ---The labels of the last buffer asked for, at its `changedtick`.
@@ -147,11 +156,19 @@ local function defined_labels(ctx)
   return labels
 end
 
+---Whether the link or image `node` has a target: its own destination (`[text](url)`), or a
+---definition of its label in the buffer. The label of a reference is its `link_label`
+---(`[text][ref]`), or else its text (`[text][]`, `[text]`).
 ---@param ctx rubric.render.Context
----@param node TSNode a `link_text` or `image_description` node
+---@param node TSNode the whole link or image
+---@param text TSNode its `link_text` or `image_description`
 ---@return boolean
-local function is_defined(ctx, node)
-  return defined_labels(ctx)[normalize(vim.treesitter.get_node_text(node, ctx.buf))] == true
+local function has_target(ctx, node, text)
+  if #children_of(node, "(") > 0 then
+    return true
+  end
+  local label = children_of(node, "link_label")[1] or text
+  return defined_labels(ctx)[normalize(vim.treesitter.get_node_text(label, ctx.buf))] == true
 end
 
 local EMPHASIS_KEYS = { emphasis = "italic", strong_emphasis = "bold", strikethrough = "strikethrough" }
@@ -216,7 +233,8 @@ local function render_link(painter, node)
   if not text then
     return
   end
-  if node:type() == "shortcut_link" and not is_defined(painter.ctx, text) then
+  -- A reference without a definition is text: `m[a][b]`, `array[i]`.
+  if not has_target(painter.ctx, node, text) then
     return
   end
   render_text_link(painter, node, text, opts)
@@ -234,10 +252,7 @@ local function render_image(painter, node)
   if not text then
     return
   end
-  -- `![alt]` alone (no source, no label, not `![alt][]`) is an image only with a definition.
-  local _, _, text_end_row, text_end_col = text:range()
-  local _, _, end_row, end_col = node:range()
-  if end_row == text_end_row and end_col == text_end_col + 1 and not is_defined(ctx, text) then
+  if not has_target(ctx, node, text) then
     return
   end
   render_text_link(painter, node, text, opts)
