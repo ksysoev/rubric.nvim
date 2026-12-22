@@ -75,6 +75,8 @@ rendering is disabled and when the window shows another buffer.
 4. CONFIGURATION                                               *rubric-config*
 
 Pass a table to |rubric.setup()|. Each call starts from the defaults again.
+`enabled` and `filetypes` apply to the buffers already open too, except one
+switched with |:Rubric-enable| or |:Rubric-disable|, which keeps that choice.
 An invalid option keeps the previous config and shows an error; an unknown
 one shows a warning.
 

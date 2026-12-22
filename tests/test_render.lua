@@ -183,6 +183,24 @@ T["applies per-level glyphs and highlights"] = function()
   eq(helpers.marks_on(child, 0)[2].virt_text, { { "◉ ", "RubricH1" } })
 end
 
+T["keeps the parser of a buffer of another language"] = function()
+  local path = child.lua_get("vim.fn.tempname() .. '.lua'")
+  child.lua("vim.fn.writefile({ '-- # not a heading', 'local x = 1', '' }, ...)", { path })
+  child.cmd("edit " .. path)
+  child.lua("_G.lua_parser = vim.treesitter.get_parser(0)")
+  child.cmd("Rubric enable")
+  eq(child.lua_get("vim.treesitter.get_parser(0) == _G.lua_parser"), true)
+  eq(child.lua_get("vim.treesitter.get_parser(0):lang()"), "lua")
+  -- rubric's own markdown parser follows the edits.
+  child.api.nvim_buf_set_lines(0, 2, 3, false, { "# Heading" })
+  helpers.wait(
+    child,
+    "#vim.api.nvim_buf_get_extmarks(0, vim.api.nvim_get_namespaces().rubric, {2, 0}, {2, -1}, {}) > 0"
+  )
+  eq(helpers.marks_on(child, 2)[2].virt_text, { { "◉ ", "RubricH1" } })
+  eq(child.lua_get("vim.treesitter.get_parser(0) == _G.lua_parser"), true)
+end
+
 T["leaves the buffer raw without a parser"] = function()
   -- As if Neovim had no markdown_inline parser.
   child.lua([[

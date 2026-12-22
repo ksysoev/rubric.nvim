@@ -127,6 +127,10 @@ end
 
 local global_group
 
+---The window current before the last WinLeave.
+---@type integer|nil
+local last_window
+
 -- Autocommands for every window, created on the first enable().
 local function create_global_autocmds()
   if global_group then
@@ -143,11 +147,23 @@ local function create_global_autocmds()
   end
   add({ "BufWinEnter", "WinEnter" }, on_win_enter)
   add({ "WinScrolled", "WinResized" }, on_scrolled)
-  add("WinNew", function()
-    -- A split copies the options of the window it was split from, rubric's among them.
-    local prev = vim.fn.win_getid(vim.fn.winnr("#"))
-    require("rubric.winopts").copy(prev, vim.api.nvim_get_current_win())
+  -- A split copies the options of the window it was split from, rubric's among them. That window
+  -- is the one last left: `winnr("#")` does not find it from a new tab page (`:tab split`).
+  add("WinLeave", function()
+    last_window = vim.api.nvim_get_current_win()
   end)
+  add("WinNew", function()
+    if last_window then
+      require("rubric.winopts").copy(last_window, vim.api.nvim_get_current_win())
+    end
+  end)
+  -- Also for disabled buffers: unloading detaches rubric's own parser, which must not be reused.
+  vim.api.nvim_create_autocmd("BufUnload", {
+    group = global_group,
+    callback = function(args)
+      require("rubric.render").forget(args.buf)
+    end,
+  })
   vim.api.nvim_create_autocmd("WinClosed", {
     group = global_group,
     callback = function(args)
@@ -256,16 +272,28 @@ function M.toggle(buf)
 end
 
 ---Handle a FileType event: render a buffer of a listed filetype, stop rendering one that
----got another filetype (unless the user enabled it).
+---got another filetype or that `enabled = false` no longer renders (unless the user enabled it
+---with :Rubric enable).
 ---@param buf integer
 function M.on_filetype(buf)
   local config = require("rubric.config").get()
-  local listed = vim.tbl_contains(config.filetypes, vim.bo[buf].filetype)
+  local wanted = config.enabled and vim.tbl_contains(config.filetypes, vim.bo[buf].filetype)
   local state = attached[buf]
-  if listed and config.enabled and not user_disabled[buf] then
+  if wanted and not user_disabled[buf] then
     M.enable(buf, true)
-  elseif state and state.auto and not listed then
+  elseif state and state.auto and not wanted then
     M.detach(buf)
+  end
+end
+
+---Decide again for every loaded buffer, after setup() changed the options: a lazy-loaded plugin
+---may have rendered buffers with the defaults before setup() ran. Buffers the user enabled or
+---disabled keep that choice.
+function M.refresh()
+  for _, buf in ipairs(vim.api.nvim_list_bufs()) do
+    if vim.api.nvim_buf_is_loaded(buf) then
+      M.on_filetype(buf)
+    end
   end
 end
 

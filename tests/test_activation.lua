@@ -104,6 +104,31 @@ T["renders buffers opened before a lazy load of the plugin"] = function()
   eq(has_marks(), true)
 end
 
+T["setup() after a lazy load decides again for rendered buffers"] = function()
+  child.api.nvim_clear_autocmds({ group = "rubric.filetype" })
+  child.cmd("setlocal conceallevel=1 concealcursor=n")
+  open_headings()
+  child.g.loaded_rubric = nil
+  child.cmd("runtime plugin/rubric.lua")
+  eq(has_marks(), true)
+  -- setup() runs after the plugin file rendered the buffer with the defaults.
+  child.lua([[require("rubric").setup({ enabled = false })]])
+  eq(has_marks(), false)
+  eq(winopts(), { 1, "n" })
+  child.lua([[require("rubric").setup({})]])
+  eq(has_marks(), true)
+  child.lua([[require("rubric").setup({ filetypes = { "text" } })]])
+  eq(has_marks(), false)
+end
+
+T["setup() keeps a buffer enabled with :Rubric enable"] = function()
+  child.lua([[require("rubric").setup({ enabled = false })]])
+  open_headings()
+  child.cmd("Rubric enable")
+  child.lua([[require("rubric").setup({ enabled = false, log_level = "info" })]])
+  eq(has_marks(), true)
+end
+
 T["window options"] = MiniTest.new_set()
 
 T["window options"]["are set while rendered and restored on disable"] = function()
@@ -123,6 +148,34 @@ T["window options"]["are restored when the window shows another buffer"] = funct
   eq(winopts(), { 1, "n" })
   child.cmd("buffer " .. vim.fn.fnameescape(HEADINGS))
   eq(winopts(), { 2, "v" })
+end
+
+T["window options"]["are the user's after the buffer comes back to the window"] = function()
+  child.cmd("setlocal conceallevel=1 concealcursor=n")
+  open_headings()
+  -- :buffer brings back the options the window had with the buffer: rubric's.
+  child.cmd("edit tests/fixtures/heading.txt")
+  child.cmd("buffer #")
+  eq(winopts(), { 2, "v" })
+  child.cmd("Rubric disable")
+  eq(winopts(), { 1, "n" })
+  -- Disabled while hidden: rubric's values that come back with it are removed too.
+  child.cmd("Rubric enable")
+  child.cmd("edit tests/fixtures/heading.txt")
+  child.cmd("buffer #")
+  child.cmd("Rubric disable")
+  child.cmd("edit tests/fixtures/heading.txt")
+  child.cmd("buffer #")
+  eq(winopts(), { 1, "n" })
+end
+
+T["window options"]["of a split in a new tab page are the user's after disable"] = function()
+  child.cmd("setlocal conceallevel=1 concealcursor=n")
+  open_headings()
+  child.cmd("tab split")
+  eq(winopts(), { 2, "v" })
+  child.cmd("Rubric disable")
+  eq(winopts(), { 1, "n" })
 end
 
 T["window options"]["of a split are the user's after disable"] = function()

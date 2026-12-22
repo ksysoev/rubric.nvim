@@ -137,6 +137,39 @@ local function draw(buf, tree, ranges, reveal)
   end
 end
 
+---Markdown parsers of buffers whose own tree-sitter language is another one, by buffer.
+---@type table<integer, vim.treesitter.LanguageTree>
+local own_parsers = {}
+
+---The `markdown` parser of `buf`. A buffer whose filetype maps to markdown shares Neovim's
+---parser (the one highlighting uses). Any other buffer (a listed filetype such as "quarto",
+---or one enabled by :Rubric enable) gets a parser of rubric's own: get_parser() with another
+---language would replace the buffer's cached parser, taking it from its other users.
+---vim.treesitter._create_parser() is the only way to get a buffer parser that follows edits
+---without that cache (0.11 and 0.12); it is private, so it is called in a pcall.
+---@param buf integer
+---@return vim.treesitter.LanguageTree|nil
+local function get_parser(buf)
+  if vim.treesitter.language.get_lang(vim.bo[buf].filetype) == "markdown" then
+    return vim.treesitter.get_parser(buf, "markdown", { error = false })
+  end
+  if not own_parsers[buf] then
+    local ok, parser = pcall(vim.treesitter._create_parser, buf, "markdown")
+    if not ok or not parser then
+      require("rubric.log").warn("render: cannot create a markdown parser for buffer %d: %s", buf, parser)
+      return nil
+    end
+    own_parsers[buf] = parser
+  end
+  return own_parsers[buf]
+end
+
+---Drop rubric's own parser of `buf`: its buffer is unloaded, which detaches the parser.
+---@param buf integer
+function M.forget(buf)
+  own_parsers[buf] = nil
+end
+
 ---Parse the visible part of `buf` and draw it. `on_done`, if given, is called with the revealed
 ---row once the marks are drawn: at once when the tree is up to date, later otherwise.
 ---@param buf integer
@@ -147,7 +180,7 @@ function M.render(buf, is_current, on_done)
   if #ranges == 0 then
     return
   end
-  local parser = vim.treesitter.get_parser(buf, "markdown", { error = false })
+  local parser = get_parser(buf)
   if not parser then
     return
   end

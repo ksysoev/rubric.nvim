@@ -3,4 +3,12 @@
 ---
 base: nvim
 name: vim
-globals: {}
+globals:
+  # Private, so the generator skips it; lua/rubric/render.lua calls it in a pcall for a buffer
+  # parser outside get_parser()'s cache (0.11 and 0.12).
+  vim.treesitter._create_parser:
+    args:
+      - type: number
+      - type: string
+      - type: table
+        required: false

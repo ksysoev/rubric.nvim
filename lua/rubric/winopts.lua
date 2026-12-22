@@ -10,9 +10,16 @@ local M = {}
 ---@type table<string, any>
 local VALUES = { conceallevel = 2, concealcursor = "v" }
 
----Saved window-local values, by window id.
+---The window's own values, by window id: saved when rubric first sets its values, and kept after
+---`restore()`. Neovim brings window options back per buffer (`:buffer` of a buffer the window
+---showed before restores the values it had then, rubric's included), so a window that already
+---has rubric's values is not saved again: those are not the user's.
 ---@type table<integer, table<string, any>>
-local saved = {}
+local originals = {}
+
+---Windows that have rubric's values now.
+---@type table<integer, boolean>
+local applied = {}
 
 local function get(win, name)
   return vim.api.nvim_get_option_value(name, { scope = "local", win = win })
@@ -22,11 +29,23 @@ local function set(win, name, value)
   vim.api.nvim_set_option_value(name, value, { scope = "local", win = win })
 end
 
+---Whether `win` has rubric's values.
+---@param win integer
+---@return boolean
+local function has_values(win)
+  for name, value in pairs(VALUES) do
+    if get(win, name) ~= value then
+      return false
+    end
+  end
+  return true
+end
+
 ---Whether rubric has set the options of `win`.
 ---@param win integer
 ---@return boolean
 function M.is_applied(win)
-  return saved[win] ~= nil
+  return applied[win] == true
 end
 
 ---Set rubric's values on `win`, saving the window's own first.
@@ -35,28 +54,33 @@ function M.apply(win)
   if not vim.api.nvim_win_is_valid(win) then
     return
   end
-  if not saved[win] then
+  if not applied[win] and not (originals[win] and has_values(win)) then
     local values = {}
     for name in pairs(VALUES) do
       values[name] = get(win, name)
     end
-    saved[win] = values
+    originals[win] = values
   end
+  applied[win] = true
   for name, value in pairs(VALUES) do
     set(win, name, value)
   end
 end
 
----Put back the values saved by `apply()`. Does nothing for a window rubric has not set.
+---Put back the window's own values. Also when rubric's values came back without rubric (Neovim
+---restoring them with a buffer that is no longer rendered).
 ---@param win integer
 function M.restore(win)
-  local values = saved[win]
-  saved[win] = nil
+  local was_applied = applied[win]
+  applied[win] = nil
+  local values = originals[win]
   if not values or not vim.api.nvim_win_is_valid(win) then
     return
   end
-  for name, value in pairs(values) do
-    set(win, name, value)
+  if was_applied or has_values(win) then
+    for name, value in pairs(values) do
+      set(win, name, value)
+    end
   end
 end
 
@@ -76,15 +100,17 @@ end
 ---@param from integer
 ---@param to integer
 function M.copy(from, to)
-  if saved[from] and not saved[to] then
-    saved[to] = vim.deepcopy(saved[from])
+  if originals[from] and not originals[to] then
+    originals[to] = vim.deepcopy(originals[from])
+    applied[to] = applied[from]
   end
 end
 
 ---Drop what is saved for a closed window.
 ---@param win integer
 function M.forget(win)
-  saved[win] = nil
+  originals[win] = nil
+  applied[win] = nil
 end
 
 return M
