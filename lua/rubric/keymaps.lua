@@ -19,24 +19,66 @@ M.helpers = {
 }
 
 ---@class rubric.keymaps.Applied
----@field modes string[]
+---@field mode string
 ---@field lhs string
+---@field plug string the right side `apply()` gave it
 
 ---The mappings `apply()` set, by buffer.
 ---@type table<integer, rubric.keymaps.Applied[]>
 local applied = {}
 
----Remove the keys `apply()` set in `buf`. Does nothing when it has none.
+---The keys whose mapping failed and was reported, so each is reported once.
+---@type table<string, boolean>
+local reported = {}
+
+---The right side of the buffer-local mapping of `lhs` in `mode` of `buf`. A mapping to a Lua
+---function has "".
+---@param buf integer
+---@param mode string
+---@param lhs string
+---@return string|nil rhs nil when the buffer has no mapping of its own on the key
+local function buffer_rhs(buf, mode, lhs)
+  -- maparg() reads the current buffer, and knows the key in any spelling.
+  local ok, map = pcall(vim.api.nvim_buf_call, buf, function()
+    return vim.fn.maparg(lhs, mode, false, true)
+  end)
+  if not ok or type(map) ~= "table" or map.buffer ~= 1 then
+    return nil
+  end
+  return map.rhs or ""
+end
+
+---Tell the user, once per key, that the key of the helper `name` could not be mapped.
+---@param name string the helper's key in the `keymaps` option
+---@param lhs string
+---@param err any what vim.keymap.set() threw
+local function report(name, lhs, err)
+  require("rubric.log").error("keymaps.%s: cannot map %s: %s", name, lhs, tostring(err))
+  if reported[lhs] then
+    return
+  end
+  reported[lhs] = true
+  local util = require("rubric.util")
+  local msg = ('keymaps.%s: cannot map "%s": %s'):format(name, lhs, util.error_message(err))
+  util.notify(msg, vim.log.levels.ERROR)
+end
+
+---Remove the keys `apply()` set in `buf`. Does nothing when it has none. A key the user mapped
+---to something else since is left alone.
 ---@param buf integer
 function M.remove(buf)
   for _, map in ipairs(applied[buf] or {}) do
-    -- The buffer may be unloading, or the user may have deleted the mapping.
-    pcall(vim.keymap.del, map.modes, map.lhs, { buffer = buf })
+    if vim.api.nvim_buf_is_valid(buf) and buffer_rhs(buf, map.mode, map.lhs) == map.plug then
+      -- The buffer may be unloading.
+      pcall(vim.keymap.del, map.mode, map.lhs, { buffer = buf })
+    end
   end
   applied[buf] = nil
 end
 
----Set the keys of the `keymaps` option in `buf`, in place of the ones set before.
+---Set the keys of the `keymaps` option in `buf`, in place of the ones set before. A key the
+---buffer has a mapping of its own on is left alone. A key that cannot be mapped is reported,
+---and the others are still set.
 ---@param buf integer
 function M.apply(buf)
   M.remove(buf)
@@ -45,9 +87,20 @@ function M.apply(buf)
   for name, helper in pairs(M.helpers) do
     local lhs = keymaps[name]
     if type(lhs) == "string" and lhs ~= "" then
-      -- `remap`: the right side is a mapping itself.
-      vim.keymap.set(helper.modes, lhs, helper.plug, { buffer = buf, remap = true, desc = "Rubric: " .. helper.desc })
-      maps[#maps + 1] = { modes = helper.modes, lhs = lhs }
+      for _, mode in ipairs(helper.modes) do
+        local rhs = buffer_rhs(buf, mode, lhs)
+        -- A mapping of the buffer's own to something else is the user's: it stays.
+        if rhs == nil or rhs == helper.plug then
+          -- `remap`: the right side is a mapping itself.
+          local opts = { buffer = buf, remap = true, desc = "Rubric: " .. helper.desc }
+          local ok, err = pcall(vim.keymap.set, mode, lhs, helper.plug, opts)
+          if not ok then
+            report(name, lhs, err)
+            break
+          end
+          maps[#maps + 1] = { mode = mode, lhs = lhs, plug = helper.plug }
+        end
+      end
     end
   end
   applied[buf] = maps

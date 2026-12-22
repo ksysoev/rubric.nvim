@@ -287,6 +287,12 @@ T["validate()"]["checks the editing options"] = function()
     { checkboxes = { cycle = { " ", 1 } } },
     { checkboxes = { cycle = { " ", "" } } },
     { checkboxes = { cycle = { a = "x" } } },
+    -- A state is the text between the brackets: no bracket, no line break.
+    { checkboxes = { cycle = { " ", "[x]" } } },
+    { checkboxes = { cycle = { " ", "x]" } } },
+    { checkboxes = { cycle = { " ", "[" } } },
+    { checkboxes = { cycle = { " ", "a\nb" } } },
+    { checkboxes = { cycle = { " ", "a\rb" } } },
   }
   for _, opts in ipairs(invalid) do
     eq({ opts, validate(opts).ok }, { opts, false })

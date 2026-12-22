@@ -31,33 +31,43 @@ end
 
 ---Read `line` as the first line of a list item: indentation, any `>` of block quotes, then a
 ---marker (`-`, `*`, `+`, `1.` or `1)`) followed by whitespace or the end of the line. A thematic
----break (`- - -`) is not an item.
+---break (`- - -`) is not an item. When the item's text starts with a marker again (`- - item`),
+---the last of them is the item read.
 ---@param line string
 ---@param states table<string, boolean> see known_states()
 ---@return rubric.checkbox.Item|nil item nil when the line is not a list item
 function M.parse(line, states)
-  local squeezed = line:gsub("[ \t>]", "")
-  if squeezed:match("^%-%-%-+$") or squeezed:match("^%*%*%*+$") or squeezed:match("^___+$") then
-    return nil
-  end
   local pos = line:match("^[ \t]*()") --[[@as integer]]
   while line:sub(pos, pos) == ">" do
     pos = line:match("^>[ \t]*()", pos)
   end
-  local after_marker = line:match("^[-*+]()", pos) or line:match("^%d+[.)]()", pos)
-  if not after_marker then
+  -- Only the quote prefix is skipped: a `>` after it is text (`- -->`).
+  local squeezed = line:sub(pos):gsub("[ \t]", "")
+  if squeezed:match("^%-%-%-+$") or squeezed:match("^%*%*%*+$") or squeezed:match("^___+$") then
     return nil
   end
-  if after_marker > #line then
-    return { text_col = #line, pad = " " }
+  ---@type rubric.checkbox.Item|nil
+  local item
+  while true do
+    local after_marker = line:match("^[-*+]()", pos) or line:match("^%d+[.)]()", pos)
+    if not after_marker then
+      break
+    end
+    if after_marker > #line then
+      return { text_col = #line, pad = " " }
+    end
+    local text = line:match("^[ \t]+()", after_marker)
+    if not text then
+      break
+    end
+    item = { text_col = text - 1 }
+    pos = text
   end
-  local text = line:match("^[ \t]+()", after_marker)
-  if not text then
+  if not item then
     return nil
   end
-  local item = { text_col = text - 1 }
   -- Whitespace or the end of the line follows a checkbox: `[x]text` and `[link](url)` are text.
-  local state = line:match("^%[([^%]]+)%]%s", text) or line:match("^%[([^%]]+)%]$", text)
+  local state = line:match("^%[([^%]]+)%]%s", pos) or line:match("^%[([^%]]+)%]$", pos)
   if state and states[state] then
     item.state = state
   end
@@ -170,32 +180,44 @@ function M.toggle(buf, first, last)
   return true
 end
 
----Where the cursor was when the key was pressed in Normal mode.
+---Where the cursor was when the key was pressed, or repeated with `.`, in Normal mode.
 ---@class rubric.checkbox.Origin
 ---@field win integer
 ---@field cursor integer[] as nvim_win_get_cursor() gives it
 ---@field curswant integer the column the cursor keeps on other lines
 
----Set by operator() for the operatorfunc() call that follows it.
+---Set by remember() for the operatorfunc() call that follows it.
 ---@type rubric.checkbox.Origin|nil
 local origin
 
----The 'operatorfunc' of the toggle: toggles the lines of the motion or selection.
+---The motion of the toggle in Normal mode: it keeps where the cursor is and does not move it.
+---The operator moves the cursor to the first line of a closed fold and takes the whole fold, so
+---operatorfunc() could not tell the cursor line otherwise. `.` runs the motion again.
+function M.remember()
+  local win = vim.api.nvim_get_current_win()
+  origin = { win = win, cursor = vim.api.nvim_win_get_cursor(win), curswant = vim.fn.winsaveview().curswant }
+end
+
+---The 'operatorfunc' of the toggle: toggles the line remember() kept (Normal mode), else the
+---lines of the selection (Visual mode).
 ---@param _ string the motion's type, not used: the toggle works on whole lines
 function M.operatorfunc(_)
   local from = origin
   origin = nil
+  local win = vim.api.nvim_get_current_win()
   local first, last = vim.fn.line("'["), vim.fn.line("']")
-  if first < 1 or last < first then
+  if from and from.win == win then
+    first, last = from.cursor[1], from.cursor[1]
+    vim.api.nvim_win_set_cursor(win, from.cursor)
+  elseif first < 1 or last < first then
     return
   end
   local ok, err = M.toggle(0, first, last)
   if not ok and err then
-    require("rubric.util").notify(err, vim.log.levels.WARN)
+    require("rubric.util").notify(err, vim.log.levels.ERROR)
   end
-  -- The `l` of `g@l` set the column the cursor keeps on other lines to the cursor's own, which
-  -- loses the one of `$`. Put it back, unless the toggle moved the cursor with its text.
-  local win = vim.api.nvim_get_current_win()
+  -- Setting the cursor set the column it keeps on other lines to its own, which loses the one
+  -- of `$`. Put it back, unless the toggle moved the cursor with its text.
   if from and from.win == win and vim.deep_equal(from.cursor, vim.api.nvim_win_get_cursor(win)) then
     vim.fn.winrestview({ curswant = from.curswant })
   end
@@ -207,14 +229,12 @@ end
 ---@return string keys
 function M.operator()
   vim.go.operatorfunc = "v:lua.require'rubric.checkbox'.operatorfunc"
-  local mode = vim.api.nvim_get_mode().mode
-  if mode:match("^[vV\22]") then
-    origin = nil
+  origin = nil
+  if vim.api.nvim_get_mode().mode:match("^[vV\22]") then
     return "g@"
   end
-  local win = vim.api.nvim_get_current_win()
-  origin = { win = win, cursor = vim.api.nvim_win_get_cursor(win), curswant = vim.fn.winsaveview().curswant }
-  return "g@l"
+  -- The motion is a command that does not move the cursor: see remember().
+  return "g@<Cmd>lua require('rubric.checkbox').remember()<CR>"
 end
 
 return M

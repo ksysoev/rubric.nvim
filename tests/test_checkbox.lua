@@ -196,12 +196,92 @@ T["<C-Space>"]["works with the rendering of checkboxes and bullets off"] = funct
   eq(lines(), { "- [x] todo", "- [ ] item" })
 end
 
-T["<C-Space>"]["warns in a buffer that is not modifiable"] = function()
+T["<C-Space>"]["shows an error in a buffer that is not modifiable, as the command does"] = function()
   open({ "- [ ] todo" })
   child.bo.modifiable = false
   child.type_keys("<C-Space>")
   eq(lines(), { "- [ ] todo" })
-  eq(helpers.notifications(child), { { msg = "[rubric] buffer is not modifiable", level = vim.log.levels.WARN } })
+  eq(helpers.notifications(child), { { msg = "[rubric] buffer is not modifiable", level = vim.log.levels.ERROR } })
+end
+
+T["<C-Space>"]["toggles the cursor line only on a closed fold, and so does ."] = function()
+  open({ "- [ ] a", "- [ ] b", "- [ ] c", "- [ ] d", "- [ ] e" })
+  child.cmd("2,4fold")
+  -- Not on the last character: there `l` does not move, and the operator leaves the fold alone.
+  child.api.nvim_win_set_cursor(0, { 3, 3 })
+  eq(child.fn.foldclosed(3), 2)
+  child.type_keys("<C-Space>")
+  eq(lines(), { "- [ ] a", "- [ ] b", "- [x] c", "- [ ] d", "- [ ] e" })
+  eq(cursor(), { 3, 3 })
+  eq(child.fn.foldclosed(3), 2)
+  child.api.nvim_win_set_cursor(0, { 4, 3 })
+  child.type_keys(".")
+  eq(lines(), { "- [ ] a", "- [ ] b", "- [x] c", "- [x] d", "- [ ] e" })
+  eq(cursor(), { 4, 3 })
+  -- The same as the command with no range.
+  child.api.nvim_win_set_cursor(0, { 2, 3 })
+  child.cmd("Rubric checkbox")
+  eq(lines(), { "- [ ] a", "- [x] b", "- [x] c", "- [x] d", "- [ ] e" })
+  -- A count is ignored.
+  child.cmd("normal! zR")
+  child.type_keys("gg", "3<C-Space>")
+  eq(lines(), { "- [x] a", "- [x] b", "- [x] c", "- [x] d", "- [ ] e" })
+  eq(helpers.notifications(child), {})
+end
+
+T["<C-Space>"]["takes the last marker of a line that has several"] = function()
+  open({ "- - [ ] nested", "- - plain", "1. - [x] mixed", "- -text" })
+  for row = 1, 4 do
+    child.api.nvim_win_set_cursor(0, { row, 0 })
+    child.type_keys("<C-Space>")
+  end
+  eq(lines(), { "- - [x] nested", "- - [ ] plain", "1. - [ ] mixed", "- [ ] -text" })
+end
+
+T["<C-Space>"]["leaves thematic breaks alone, and takes an item that only looks like one"] = function()
+  local text = { "- - -", "* * *", "---", "> ---", "_ _ _", "- -->" }
+  open(text)
+  for row = 1, #text do
+    child.api.nvim_win_set_cursor(0, { row, 0 })
+    child.type_keys("<C-Space>")
+  end
+  -- `>` is skipped as a quote prefix only: in the item's text it counts.
+  text[6] = "- [ ] -->"
+  eq(lines(), text)
+end
+
+T["<C-Space>"]["adds a checkbox in front of brackets that are no state"] = function()
+  open({ "- [zz] text", "- [] text" })
+  child.type_keys("<C-Space>", "j", "<C-Space>")
+  eq(lines(), { "- [ ] [zz] text", "- [ ] [] text" })
+end
+
+T["<C-Space>"]["toggles an item in a quote and one with a `1)` marker"] = function()
+  open({ "> - [ ] a", "> > * [x] b", "1) [ ] c", "10) [x] d" })
+  for row = 1, 4 do
+    child.api.nvim_win_set_cursor(0, { row, 0 })
+    child.type_keys("<C-Space>")
+  end
+  eq(lines(), { "> - [x] a", "> > * [ ] b", "1) [x] c", "10) [ ] d" })
+end
+
+T["<C-Space>"]["takes the lines of a blockwise and of a characterwise selection whole"] = function()
+  open({ "- [ ] a", "- [ ] b", "- [ ] c", "- [ ] d" })
+  child.type_keys("$", "<C-v>", "j", "<C-Space>")
+  eq(lines(), { "- [x] a", "- [x] b", "- [ ] c", "- [ ] d" })
+  eq(child.fn.mode(), "n")
+  child.type_keys("3G", "$", "v", "j", "0", "<C-Space>")
+  eq(lines(), { "- [x] a", "- [x] b", "- [x] c", "- [x] d" })
+  eq(child.fn.mode(), "n")
+end
+
+T["<C-Space>"]["in Visual mode is repeated by . on as many lines"] = function()
+  open({ "- [ ] a", "- [ ] b", "- [ ] c", "- [ ] d", "- [ ] e" })
+  child.type_keys("V", "j", "<C-Space>", "3G", ".")
+  eq(lines(), { "- [x] a", "- [x] b", "- [x] c", "- [x] d", "- [ ] e" })
+  -- Then a toggle in Normal mode, and its repeat, take one line again.
+  child.type_keys("gg", "<C-Space>", "j", ".")
+  eq(lines(), { "- [ ] a", "- [ ] b", "- [x] c", "- [x] d", "- [ ] e" })
 end
 
 T["checkboxes.cycle"] = MiniTest.new_set()
@@ -324,6 +404,51 @@ T["keymaps"]["of a later setup() apply to the buffers rendered already"] = funct
   eq(buffer_map("gX", "n"), nil)
   setup({})
   eq(buffer_map("<C-Space>", "n"), PLUG)
+end
+
+T["keymaps"]["leave a buffer-local mapping of the user's that was there before"] = function()
+  open({ "- [ ] todo" }, "text")
+  child.cmd("nnoremap <buffer> <C-Space> ix<Esc>")
+  child.cmd("Rubric enable")
+  eq(buffer_map("<C-Space>", "n"), "ix<Esc>")
+  eq(buffer_map("<C-Space>", "x"), PLUG)
+  child.cmd("Rubric disable")
+  eq(buffer_map("<C-Space>", "n"), "ix<Esc>")
+  eq(buffer_map("<C-Space>", "x"), nil)
+  eq(helpers.notifications(child), {})
+end
+
+T["keymaps"]["leave a buffer-local mapping of the user's that replaced rubric's"] = function()
+  open({ "- [ ] todo" })
+  eq(buffer_map("<C-Space>", "n"), PLUG)
+  child.cmd("nnoremap <buffer> <C-Space> ix<Esc>")
+  setup({ keymaps = { checkbox = "gX" } })
+  eq(buffer_map("<C-Space>", "n"), "ix<Esc>")
+  eq(buffer_map("<C-Space>", "x"), nil)
+  eq(buffer_map("gX", "n"), PLUG)
+  setup({})
+  eq(buffer_map("<C-Space>", "n"), "ix<Esc>")
+  eq(buffer_map("<C-Space>", "x"), PLUG)
+  eq(buffer_map("gX", "n"), nil)
+  child.cmd("Rubric disable")
+  eq(buffer_map("<C-Space>", "n"), "ix<Esc>")
+  eq(buffer_map("<C-Space>", "x"), nil)
+  eq(helpers.notifications(child), {})
+end
+
+T["keymaps"]["report a key that cannot be mapped once, and the buffer is still rendered"] = function()
+  -- A mapping's left side can have 50 keys.
+  local key = ("a"):rep(61)
+  setup({ keymaps = { checkbox = key } })
+  helpers.edit(child, CHECKBOXES)
+  child.cmd("normal! 7G")
+  helpers.wait(child, [[#vim.api.nvim_buf_get_extmarks(0, vim.api.nvim_get_namespaces().rubric, 0, -1, {}) > 0]])
+  eq(buffer_map(key, "n"), nil)
+  open({ "- [ ] todo" })
+  local notes = helpers.notifications(child)
+  eq(#notes, 1)
+  eq(notes[1].level, vim.log.levels.ERROR)
+  eq(notes[1].msg:find('[rubric] keymaps.checkbox: cannot map "' .. key .. '": ', 1, true), 1)
 end
 
 T[":Rubric checkbox"] = MiniTest.new_set()

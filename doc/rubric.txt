@@ -196,7 +196,8 @@ renders, and only there. So far there is one: the checkbox toggle.
                                                       *rubric-checkbox-toggle*
 Checkbox toggle ~
 <C-Space> toggles the checkbox of the list item on the cursor line, in
-Normal mode. In Visual mode it toggles the selected lines.
+Normal mode. In Visual mode it toggles the selected lines. A count before
+the key is ignored.
 
   Line                           After <C-Space> ~
   `- [ ] task`                     `- [x] task`
@@ -230,8 +231,9 @@ When the key does nothing, map another one (|rubric-keymaps|).
 Keys ~
 The keys are buffer-local. A buffer gets them when rubric starts rendering
 it, by its filetype or with |:Rubric-enable|. |:Rubric-disable| removes
-them. The `keymaps` option (|rubric-config-keymaps|) changes a key or turns
-it off: >lua
+them. A buffer-local mapping of yours on the same key is left alone: rubric
+does not replace it and does not remove it. The `keymaps` option
+(|rubric-config-keymaps|) changes a key or turns it off: >lua
     require("rubric").setup({
       keymaps = { checkbox = "<leader>x" }, -- or false, for no key
     })
@@ -324,9 +326,10 @@ Defaults: >lua
 <
 Tables merge: `headings = { h1 = { glyph = "# " } }` changes the level 1
 glyph only. Lists, like `filetypes`, `bullets.glyphs` and
-`checkboxes.cycle`, replace the default. Each of `bullets`, `checkboxes`, `quotes`, `callouts`, `rules`,
-`emphasis`, `inline_code`, `links` and `images` has `enabled` (boolean,
-default `true`): with `false` the element is left as text.
+`checkboxes.cycle`, replace the default. Each of `bullets`, `checkboxes`,
+`quotes`, `callouts`, `rules`, `emphasis`, `inline_code`, `links` and
+`images` has `enabled` (boolean, default `true`): with `false` the element
+is left as text.
 
                                                     *rubric-config-log_level*
 log_level ~
@@ -374,9 +377,10 @@ checkboxes ~
       `false` removes a default one: `custom = { ["-"] = false }`.
     • `cycle`: the states the checkbox toggle goes through
       (|rubric-checkbox-toggle|), in order: a non-empty list of the texts
-      between the brackets, default `{ " ", "x" }`. List a custom state to
-      make it part of the cycle: `cycle = { " ", "x", "-" }`. It applies
-      with `enabled = false` too.
+      between the brackets, default `{ " ", "x" }`. A text cannot have
+      `[`, `]` or a line break in it. List a custom state to make it part
+      of the cycle: `cycle = { " ", "x", "-" }`. It applies with
+      `enabled = false` too.
     A state is a table of:
     • `glyph`: shown in place of the brackets. A custom state with no
       glyph is not drawn.

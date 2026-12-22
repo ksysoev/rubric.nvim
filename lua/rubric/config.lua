@@ -185,6 +185,19 @@ local function validate_nonempty_string_list(v)
   return validate_string_list(v) and not vim.tbl_contains(v, "")
 end
 
+-- The states of the checkbox toggle: a non-empty list of texts that can stand between brackets.
+local function validate_cycle(v)
+  if not validate_nonempty_string_list(v) then
+    return false
+  end
+  for _, state in ipairs(v) do
+    if state:find("[%[%]\r\n]") then
+      return false
+    end
+  end
+  return true
+end
+
 -- The key of an editing helper: the left side of a mapping, or false for no key.
 local function validate_key(v)
   return validate_nonempty_string(v) or v == false
@@ -245,8 +258,9 @@ M.schema["checkboxes.custom.*"] = {
   desc = "a table of options (glyph, highlight, text_highlight), not a list, or false to remove the state",
 }
 M.schema["checkboxes.cycle"] = {
-  type = validate_nonempty_string_list,
-  desc = 'a non-empty list of states, each the text between the brackets, e.g. { " ", "x" }',
+  type = validate_cycle,
+  desc = 'a non-empty list of states, each the text between the brackets, e.g. { " ", "x" },'
+    .. " with no bracket and no line break in it",
 }
 for _, prefix in ipairs({ "checkboxes.unchecked", "checkboxes.checked", "checkboxes.custom.*" }) do
   M.schema[prefix] = M.schema[prefix] or { type = validate_options, desc = OPTIONS_DESC }
