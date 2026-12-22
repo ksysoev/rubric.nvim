@@ -100,6 +100,39 @@ T["setup()"]["defaults of the rendering options"] = function()
   eq(glyphs, { "◉ ", "◎ ", "○ ", "◆ ", "◇ ", "• " })
 end
 
+T["setup()"]["defaults of the inline options"] = function()
+  local config = child.lua_get('require("rubric.config").get()')
+  eq(config.emphasis, {
+    enabled = true,
+    italic = "RubricItalic",
+    bold = "RubricBold",
+    strikethrough = "RubricStrikethrough",
+  })
+  eq(config.inline_code, { enabled = true, highlight = "RubricInlineCode" })
+  eq(config.links, { enabled = true, glyph = "↗ ", highlight = "RubricLink" })
+  eq(config.images, { enabled = true, glyph = "▨ ", highlight = "RubricImage" })
+end
+
+T["setup()"]["merges the inline options"] = function()
+  local config = child.lua([[
+      require("rubric").setup({
+        emphasis = { bold = "Error" },
+        inline_code = { enabled = false },
+        links = { glyph = "> " },
+        images = { highlight = "Special" },
+      })
+      return require("rubric.config").get()
+    ]])
+  eq(
+    config.emphasis,
+    { enabled = true, italic = "RubricItalic", bold = "Error", strikethrough = "RubricStrikethrough" }
+  )
+  eq(config.inline_code, { enabled = false, highlight = "RubricInlineCode" })
+  eq(config.links, { enabled = true, glyph = "> ", highlight = "RubricLink" })
+  eq(config.images, { enabled = true, glyph = "▨ ", highlight = "Special" })
+  eq(helpers.notifications(child), {})
+end
+
 T["validate()"] = MiniTest.new_set()
 
 T["validate()"]["returns ok, the first error and the unknown paths"] = function()
@@ -125,6 +158,29 @@ T["validate()"]["returns ok, the first error and the unknown paths"] = function(
     ok = true,
     unknown = { "headings.h1.icon", "headings.h7" },
   })
+  -- The inline options: wrong types, then unknown keys.
+  eq(validate({ emphasis = false }).ok, false)
+  eq(validate({ emphasis = { enabled = "no" } }).ok, false)
+  eq(validate({ emphasis = { italic = 1 } }).ok, false)
+  eq(validate({ emphasis = { bold = {} } }).ok, false)
+  eq(validate({ emphasis = { strikethrough = true } }).ok, false)
+  eq(validate({ inline_code = { enabled = 1 } }).ok, false)
+  eq(validate({ inline_code = { highlight = 1 } }).ok, false)
+  eq(validate({ links = { enabled = "yes" } }).ok, false)
+  eq(validate({ links = { glyph = 1 } }).ok, false)
+  eq(validate({ links = { highlight = false } }).ok, false)
+  eq(validate({ images = "off" }).ok, false)
+  eq(validate({ images = { glyph = {} } }).ok, false)
+  eq(validate({ images = { highlight = 2 } }).ok, false)
+  eq(
+    validate({
+      emphasis = { underline = "x" },
+      inline_code = { glyph = "x" },
+      links = { icon = "x" },
+      images = { enabled = false, size = 1 },
+    }),
+    { ok = true, unknown = { "emphasis.underline", "images.size", "inline_code.glyph", "links.icon" } }
+  )
   -- Unknown options are reported even when another option is invalid.
   local res = validate({ log_level = "loud", x = 1 })
   eq(res.ok, false)
