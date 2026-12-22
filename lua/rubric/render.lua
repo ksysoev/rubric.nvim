@@ -22,6 +22,9 @@ local ELEMENTS = {
   "rubric.elements.quotes",
   "rubric.elements.rules",
   "rubric.elements.code",
+  -- Before the inline elements: the padding of a table cell comes before the glyph of a link the
+  -- cell starts with, both being virtual text at one column.
+  "rubric.elements.tables",
   "rubric.elements.inline",
 }
 
@@ -53,6 +56,7 @@ end
 ---@field buf integer
 ---@field root TSNode root of the `markdown` tree
 ---@field inline TSNode[] roots of the `markdown_inline` trees that touch the rows to draw, in buffer order
+---@field roots rubric.render.InlineRoot[] roots of every `markdown_inline` tree parsed so far
 ---@field first integer first row to draw, 0-based
 ---@field last integer row after the last one to draw, 0-based exclusive
 ---@field reveal integer|nil row that shows its original text
@@ -148,10 +152,17 @@ function M.clear(buf)
   end
 end
 
+---The root of a `markdown_inline` tree, with its range.
+---@class rubric.render.InlineRoot
+---@field node TSNode
+---@field first integer first row
+---@field col integer column it starts at on its first row
+---@field last integer row after the root, exclusive
+
 ---The roots of the `markdown_inline` trees of `parser` (one per paragraph, heading text or table
 ---cell), each with its range. Only the regions parsed so far have a tree.
 ---@param parser vim.treesitter.LanguageTree the `markdown` parser
----@return { node: TSNode, first: integer, col: integer, last: integer }[] last: row after the root, exclusive
+---@return rubric.render.InlineRoot[]
 local function inline_roots(parser)
   local child = parser:children().markdown_inline
   local roots = {}
@@ -168,7 +179,7 @@ local function inline_roots(parser)
 end
 
 ---The inline roots that touch the rows `first` to `last` (exclusive), in buffer order.
----@param roots { node: TSNode, first: integer, col: integer, last: integer }[]
+---@param roots rubric.render.InlineRoot[]
 ---@param first integer
 ---@param last integer
 ---@return TSNode[]
@@ -192,6 +203,57 @@ local function inline_between(roots, first, last)
   return nodes
 end
 
+---A mark an element asked a recorder for.
+---@class rubric.render.RecordedMark
+---@field row integer 0-based
+---@field col integer 0-based
+---@field opts vim.api.keyset.set_extmark
+
+---A context that places no extmarks: `mark()` and `decorate()` note what they are asked for in
+---`marks`. An element drawn through it tells what it would show, whatever is drawn now (it has
+---no revealed row).
+---@class rubric.render.Recorder : rubric.render.Context
+---@field marks rubric.render.RecordedMark[] in asking order
+local Recorder = setmetatable({}, { __index = Context })
+Recorder.__index = Recorder
+
+---Note the mark, unless `row` is outside the recorder's rows.
+---@param row integer 0-based
+---@param col integer 0-based
+---@param opts vim.api.keyset.set_extmark
+function Recorder:mark(row, col, opts)
+  if self:in_range(row) then
+    self.marks[#self.marks + 1] = { row = row, col = col, opts = opts }
+  end
+end
+
+---Note the mark, unless `row` is outside the recorder's rows.
+---@param row integer 0-based
+---@param col integer 0-based
+---@param opts vim.api.keyset.set_extmark
+function Recorder:decorate(row, col, opts)
+  self:mark(row, col, opts)
+end
+
+---A recorder for the rows `first` to `last` (exclusive) of this context's buffer, which may reach
+---outside the context's own rows. A table measures its cells with one: what the inline elements
+---hide and add in a cell must not depend on the cursor's row.
+---@param first integer 0-based
+---@param last integer 0-based, exclusive
+---@return rubric.render.Recorder
+function Context:recorder(first, last)
+  return setmetatable({
+    buf = self.buf,
+    root = self.root,
+    inline = inline_between(self.roots, first, last),
+    roots = self.roots,
+    first = first,
+    last = last,
+    config = self.config,
+    marks = {},
+  }, Recorder)
+end
+
 ---@param buf integer
 ---@param parser vim.treesitter.LanguageTree the `markdown` parser
 ---@param tree TSTree its tree
@@ -208,6 +270,7 @@ local function draw(buf, parser, tree, ranges, reveal)
       buf = buf,
       root = root,
       inline = inline_between(roots, range[1], range[2]),
+      roots = roots,
       first = range[1],
       last = range[2],
       reveal = reveal,
