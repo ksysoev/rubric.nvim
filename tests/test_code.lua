@@ -319,6 +319,26 @@ T["width"]["block is no wider than a window that wraps"] = function()
   )
 end
 
+T["width"]["block leaves a fence row on one screen line in a window that wraps"] = function()
+  child.o.columns = 40
+  setup({ code = { width = "block" } })
+  buffer({ "text", "", "```lua", ("x"):rep(50), "```", "", "```lua", ("x"):rep(38), "```" })
+  child.cmd("normal! 2G")
+  helpers.wait(
+    child,
+    "#vim.api.nvim_buf_get_extmarks(0, vim.api.nvim_get_namespaces().rubric, {8, 0}, {8, -1}, {}) >= 2"
+  )
+  eq(child.wo.wrap, true)
+  -- Neovim wraps by the hidden fence and info string too: the padding leaves room for them.
+  for _, row in ipairs({ 2, 4, 6, 8 }) do
+    eq({ row, child.api.nvim_win_text_height(0, { start_row = row, end_row = row }).all }, { row, 1 })
+  end
+  -- The opening row: "```lua" and the label are 9 of the 40 columns.
+  eq(parts(2).padding.chunks, { { (" "):rep(31), "RubricCode" } })
+  eq(parts(6).padding.chunks, { { (" "):rep(31), "RubricCode" } })
+  eq(parts(8).padding.chunks, { { (" "):rep(37), "RubricCode" } })
+end
+
 T["options"] = MiniTest.new_set()
 
 T["options"]["take the highlights from the config"] = function()
@@ -437,6 +457,99 @@ T["aliases"]["drop a default alias set to false"] = function()
   open(CODE, 2)
   eq(get_lang("sh"), "sh")
   eq(get_lang("zsh"), "bash")
+end
+
+T["aliases"]["match a name of the config in any case"] = function()
+  setup({ code = { aliases = { VIMSCRIPT = false, MyLua = "lua" } } })
+  buffer({ "text", "", "```mylua", "local x = 1", "```" })
+  child.cmd("normal! 2G")
+  wait_injected("lua", 3)
+  eq(get_lang("vimscript"), "vimscript")
+  eq(get_lang("viml"), "vim")
+  eq(get_lang("mylua"), "lua")
+end
+
+T["aliases"]["give a name back once a parser of that name is installed"] = function()
+  open(CODE, 2)
+  eq(get_lang("zsh"), "bash")
+  -- A parser file is enough: it is looked up, not loaded.
+  child.lua([[
+      local dir = vim.fn.tempname()
+      vim.fn.mkdir(dir .. "/parser", "p")
+      vim.fn.writefile({}, dir .. "/parser/zsh.so")
+      vim.opt.runtimepath:append(dir)
+    ]])
+  setup({})
+  eq(get_lang("zsh"), "zsh")
+  eq(get_lang("sh"), "bash")
+  -- And it stays the parser's.
+  setup({})
+  eq(get_lang("zsh"), "zsh")
+  expect_no_errors()
+end
+
+-- Two Markdown buffers in two windows, highlighted and parsed before rubric renders either (a
+-- lazy-loaded plugin): each has a block tagged `viml`. Returns the buffers.
+local function parsed_buffers()
+  return child.lua([[
+      local bufs = {}
+      for index = 1, 2 do
+        if index == 2 then
+          vim.cmd("new")
+        end
+        local buf = vim.api.nvim_get_current_buf()
+        vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "text", "", "```viml", "let x = 1", "```" })
+        -- No FileType event: rubric does not see the buffer.
+        vim.cmd("noautocmd setlocal filetype=markdown")
+        vim.treesitter.start(buf, "markdown")
+        vim.treesitter.get_parser(buf):parse(true)
+        bufs[index] = buf
+      end
+      return bufs
+    ]])
+end
+
+-- Wait until the block of `buf` has a tree of `lang`.
+local function wait_injected_in(buf, lang)
+  helpers.wait(
+    child,
+    ("(function() local parser = vim.treesitter.get_parser(%d); parser:parse(true); return parser:language_for_range({ 3, 0, 3, 1 }):lang() end)() == %q"):format(
+      buf,
+      lang
+    )
+  )
+end
+
+T["aliases"]["apply to every buffer parsed before they were registered"] = function()
+  local bufs = parsed_buffers()
+  eq(get_lang("viml"), "viml")
+  for _, buf in ipairs(bufs) do
+    eq(
+      child.lua_get(("vim.treesitter.get_parser(%d):language_for_range({ 3, 0, 3, 1 }):lang()"):format(buf)),
+      "markdown"
+    )
+  end
+  for _, buf in ipairs(bufs) do
+    child.lua([[require("rubric.attach").enable(...)]], { buf })
+  end
+  eq(get_lang("viml"), "vim")
+  -- Not only the buffer rendered first, whose rendering registered the aliases.
+  wait_injected_in(bufs[1], "vim")
+  wait_injected_in(bufs[2], "vim")
+  expect_no_errors()
+end
+
+T["aliases"]["apply to a buffer rendered again after setup() changed them"] = function()
+  buffer({ "text", "", "```mylua", "local x = 1", "```" })
+  child.cmd("normal! 2G")
+  local buf = child.api.nvim_get_current_buf()
+  child.lua("vim.treesitter.start()")
+  child.lua("vim.treesitter.get_parser():parse(true)")
+  child.cmd("Rubric disable")
+  setup({ code = { aliases = { mylua = "lua" } } })
+  child.cmd("Rubric enable")
+  wait_injected_in(buf, "lua")
+  expect_no_errors()
 end
 
 T["aliases"]["leave a name alone that is a parser or is registered already"] = function()

@@ -407,6 +407,25 @@ local function merge(dst, src)
   return dst
 end
 
+---`opts` with the keys of its code block aliases in lower case, as the names of the defaults are
+---and as a language name is matched: `SH = false` then removes the default `sh`. Of two keys
+---that differ in case only, the lower-case one is kept.
+---@param opts table valid options
+---@return table
+local function lower_alias_keys(opts)
+  local aliases = type(opts.code) == "table" and opts.code.aliases
+  if type(aliases) ~= "table" then
+    return opts
+  end
+  local lowered = {}
+  for _, key in ipairs(sorted_keys(aliases)) do
+    lowered[key:lower()] = aliases[key]
+  end
+  opts = vim.deepcopy(opts)
+  opts.code.aliases = lowered
+  return opts
+end
+
 ---Validate and apply user options over the defaults. Each call starts from the defaults
 ---again, so calling it twice does not stack. On a validation error the previous config is
 ---kept and an error is shown. Unknown options produce one warning.
@@ -427,7 +446,7 @@ function M.setup(opts)
   if #unknown > 0 then
     util.notify("unknown option(s): " .. table.concat(unknown, ", "), vim.log.levels.WARN)
   end
-  current = merge(vim.deepcopy(M.defaults), opts)
+  current = merge(vim.deepcopy(M.defaults), lower_alias_keys(opts))
   return true
 end
 

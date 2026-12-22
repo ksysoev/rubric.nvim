@@ -243,7 +243,17 @@ local function render_row(ctx, block, row, left, right, label)
     columns = left
   end
   if right and columns < right then
-    padding[#padding + 1] = { (" "):rep(right - columns), config.highlight }
+    local count = right - columns
+    local limit = fence and wrap_width(ctx.buf)
+    if limit then
+      -- Neovim wraps a line by all of its text, the hidden fence and info string included: padding
+      -- that takes the row past the window's width would give it a second, empty screen line.
+      local label_columns = shown_label and vim.fn.strdisplaywidth(shown_label) or 0
+      count = math.min(count, limit - vim.fn.strdisplaywidth(line) - label_columns)
+    end
+    if count > 0 then
+      padding[#padding + 1] = { (" "):rep(count), config.highlight }
+    end
   end
   if #padding > 0 then
     -- After the text, and it stays there when text is typed at the end of the revealed row.

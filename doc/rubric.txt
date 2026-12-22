@@ -182,7 +182,10 @@ parser of a buffer of that filetype. So rubric leaves a name alone when a
 parser of that name is installed, and when the name is already registered
 to another language, by you or by another plugin. An alias removed by a
 later setup() is registered to its own name again, which is what an
-unregistered name gives. With `code.enabled = false` nothing is registered,
+unregistered name gives. Neovim does not record who registered a name, so
+that also removes the same registration made by you or by another plugin
+after rubric made it. An alias is taken back in the same way once a parser
+of its name is installed. With `code.enabled = false` nothing is registered,
 and what was is taken back.
 
 Neovim only looks up a language made of letters, digits and `_`, after

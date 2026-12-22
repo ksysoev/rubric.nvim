@@ -145,6 +145,22 @@ T["setup()"]["merges the list, quote, callout and rule options"] = function()
   eq(helpers.notifications(child), {})
 end
 
+T["setup()"]["merges the code block aliases by their lower-case names"] = function()
+  local aliases = child.lua([[
+      require("rubric").setup({ code = { aliases = { SH = false, JS = "tsx", Mine = "lua" } } })
+      return require("rubric.config").get().code.aliases
+    ]])
+  -- A language is matched in any case, so a key in capitals is the default in lower case.
+  eq(aliases.sh, false)
+  eq(aliases.js, "tsx")
+  eq(aliases.mine, "lua")
+  eq({ aliases.SH, aliases.JS, aliases.Mine }, {})
+  eq(aliases.zsh, "bash")
+  -- What setup() was given is kept as it was (:checkhealth shows it).
+  eq(child.lua_get('require("rubric.config").user_opts().code.aliases.JS'), "tsx")
+  eq(helpers.notifications(child), {})
+end
+
 T["setup()"]["defaults of the code block options"] = function()
   local code = child.lua_get('require("rubric.config").get().code')
   local aliases = code.aliases
