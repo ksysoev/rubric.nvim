@@ -17,11 +17,35 @@ local M = {}
 ---@field h5 rubric.config.Heading
 ---@field h6 rubric.config.Heading
 
+---@class rubric.config.Emphasis
+---@field enabled boolean render emphasis
+---@field italic string highlight group of `*text*` and `_text_`
+---@field bold string highlight group of `**text**` and `__text__`
+---@field strikethrough string highlight group of `~~text~~`
+
+---@class rubric.config.InlineCode
+---@field enabled boolean render inline code
+---@field highlight string highlight group of the code, without its backticks
+
+---@class rubric.config.Links
+---@field enabled boolean render links, reference links and autolinks
+---@field glyph string shown before the link's text
+---@field highlight string highlight group of the glyph and the link's text
+
+---@class rubric.config.Images
+---@field enabled boolean render images
+---@field glyph string shown before the image's alt text
+---@field highlight string highlight group of the glyph and the alt text
+
 ---@class rubric.Config
 ---@field log_level string|integer log level name or vim.log.levels number
 ---@field enabled boolean render buffers of the listed filetypes when they open
 ---@field filetypes string[] filetypes whose buffers are rendered
 ---@field headings rubric.config.Headings per level: glyph and highlight
+---@field emphasis rubric.config.Emphasis italic, bold and strikethrough text
+---@field inline_code rubric.config.InlineCode inline code
+---@field links rubric.config.Links links, reference links and autolinks
+---@field images rubric.config.Images images, shown as their alt text
 
 ---@type rubric.Config
 M.defaults = {
@@ -37,6 +61,15 @@ M.defaults = {
     h5 = { glyph = "◇ ", highlight = "RubricH5" },
     h6 = { glyph = "• ", highlight = "RubricH6" },
   },
+  emphasis = {
+    enabled = true,
+    italic = "RubricItalic",
+    bold = "RubricBold",
+    strikethrough = "RubricStrikethrough",
+  },
+  inline_code = { enabled = true, highlight = "RubricInlineCode" },
+  links = { enabled = true, glyph = "↗ ", highlight = "RubricLink" },
+  images = { enabled = true, glyph = "▨ ", highlight = "RubricImage" },
 }
 
 ---@alias rubric.config.Validator string|string[]|fun(v: any): boolean, string?
@@ -77,6 +110,22 @@ M.schema = {
     desc = "a non-empty list of filetype names (set enabled = false to render none)",
   },
   headings = { type = "table" },
+  emphasis = { type = "table" },
+  ["emphasis.enabled"] = { type = "boolean" },
+  ["emphasis.italic"] = { type = "string" },
+  ["emphasis.bold"] = { type = "string" },
+  ["emphasis.strikethrough"] = { type = "string" },
+  inline_code = { type = "table" },
+  ["inline_code.enabled"] = { type = "boolean" },
+  ["inline_code.highlight"] = { type = "string" },
+  links = { type = "table" },
+  ["links.enabled"] = { type = "boolean" },
+  ["links.glyph"] = { type = "string" },
+  ["links.highlight"] = { type = "string" },
+  images = { type = "table" },
+  ["images.enabled"] = { type = "boolean" },
+  ["images.glyph"] = { type = "string" },
+  ["images.highlight"] = { type = "string" },
 }
 
 for level = 1, 6 do -- headings.h1 .. headings.h6

@@ -6,12 +6,27 @@ local M = {}
 
 M.HEADING_LEVELS = 6
 
+---The groups of the inline elements and the group each links to by default.
+---@type table<string, string>
+M.INLINE = {
+  RubricItalic = "@markup.italic",
+  RubricBold = "@markup.strong",
+  RubricStrikethrough = "@markup.strikethrough",
+  -- A group with a background in most colorschemes: inline code stands out by it.
+  RubricInlineCode = "ColorColumn",
+  RubricLink = "@markup.link.label",
+  RubricImage = "@markup.link.label",
+}
+
 ---Define the default links of rubric's groups.
 function M.setup()
   for level = 1, M.HEADING_LEVELS do
     -- A group a colorscheme leaves undefined falls back to its parent: `@markup.heading.1.markdown`
     -- to `@markup.heading`, which the default colorscheme links to Title.
     vim.api.nvim_set_hl(0, "RubricH" .. level, { link = ("@markup.heading.%d.markdown"):format(level), default = true })
+  end
+  for group, link in pairs(M.INLINE) do
+    vim.api.nvim_set_hl(0, group, { link = link, default = true })
   end
 end
 
