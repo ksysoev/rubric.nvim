@@ -34,13 +34,32 @@ local user_enabled = {}
 
 local warned = false
 
+---Whether Neovim's own Markdown conceals are turned off in `buf`. Not in a special buffer
+---('buftype' set) rendered because of its filetype: the floating windows of LSP hover and of
+---diagnostics are Markdown scratch buffers whose content is written for those conceals. A buffer
+---the user enabled with :Rubric enable is not excepted.
+---@param buf integer
+---@param state rubric.attach.State
+---@return boolean
+local function owns_conceals(buf, state)
+  return not state.auto or vim.bo[buf].buftype == ""
+end
+
+---@param buf integer
+---@param state rubric.attach.State
+local function strip_conceals(buf, state)
+  if owns_conceals(buf, state) then
+    require("rubric.conceals").apply(buf)
+  end
+end
+
 local function render(buf)
   local state = attached[buf]
   if not state then
     return
   end
   -- Before every draw: tree-sitter highlighting may have started, or started again, since.
-  require("rubric.conceals").apply(buf)
+  strip_conceals(buf, state)
   require("rubric.render").render(buf, function()
     return attached[buf] == state
   end, function(reveal)
@@ -142,14 +161,19 @@ local function watch_highlighters()
   vim.api.nvim_set_decoration_provider(require("rubric.render").ns, {
     on_win = function(_, _, buf)
       local state = attached[buf]
-      if not state or state.conceals_pending or not require("rubric.conceals").stale(buf) then
+      if
+        not state
+        or state.conceals_pending
+        or not owns_conceals(buf, state)
+        or not require("rubric.conceals").stale(buf)
+      then
         return
       end
       state.conceals_pending = true
       vim.schedule(function()
         state.conceals_pending = nil
         if attached[buf] == state and vim.api.nvim_buf_is_loaded(buf) then
-          require("rubric.conceals").apply(buf)
+          strip_conceals(buf, state)
         end
       end)
     end,
@@ -276,6 +300,8 @@ function M.enable(buf, auto)
   end
   if attached[buf] then
     attached[buf].auto = attached[buf].auto and auto == true
+    -- A special buffer the user now enabled loses Neovim's conceals (owns_conceals()).
+    strip_conceals(buf, attached[buf])
     return true
   end
   local ok, err = require("rubric.render").parsers_ok()
@@ -295,7 +321,7 @@ function M.enable(buf, auto)
   -- conceals until the next draw.
   vim.schedule(function()
     if attached[buf] == state and vim.api.nvim_buf_is_loaded(buf) then
-      require("rubric.conceals").apply(buf)
+      strip_conceals(buf, state)
     end
   end)
   return true

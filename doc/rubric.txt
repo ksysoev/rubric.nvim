@@ -79,7 +79,10 @@ turns those conceals off in the buffers it renders: all of that shows as
 written, with its usual colors, until rubric renders it itself. That also
 avoids their cost on very large files, where Neovim works out which lines
 are concealed as it draws. Other buffers keep Neovim's conceals, and
-|:Rubric-disable| brings them back. rubric does not start tree-sitter
+|:Rubric-disable| brings them back. So does a special buffer ('buftype'
+set) rendered because of its filetype, such as the floating window of LSP
+hover, whose text is written for those conceals; |:Rubric-enable| in such a
+buffer turns them off. rubric does not start tree-sitter
 highlighting on a buffer that has none. A highlights query replaced with
 `vim.treesitter.query.set()` is not used in rendered buffers; query files
 on 'runtimepath' are.

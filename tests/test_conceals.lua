@@ -236,6 +236,30 @@ end
 -- Lua code for the child: the current buffer's highlighter is the one kept in `_G.kept`.
 local SAME_HIGHLIGHTER = "vim.treesitter.highlighter.active[vim.api.nvim_get_current_buf()] == _G.kept"
 
+-- LSP hover and diagnostics show Markdown in a scratch buffer written for Neovim's conceals.
+T["a Markdown scratch buffer in a floating window keeps its conceals"] = function()
+  child.lua(
+    [[
+    local lines = vim.fn.readfile(...)
+    local buf = vim.lsp.util.open_floating_preview(lines, "markdown", { focusable = true })
+    vim.treesitter.start(buf, "markdown")
+    _G.float_buf = buf
+  ]],
+    { FIXTURE }
+  )
+  eq(child.lua_get("require('rubric.attach').is_enabled(_G.float_buf)"), true)
+  local text = wait_screen(function(screen)
+    return has(screen, "emphasis") and shows_none(screen)
+  end)
+  eq(shows_none(text), true)
+  -- Enabled by the user, it is rubric's: the conceals go.
+  child.lua("vim.api.nvim_buf_call(_G.float_buf, function() vim.cmd('Rubric enable') end)")
+  text = wait_screen(function(screen)
+    return has(screen, "*emphasis*")
+  end)
+  eq(has(text, "*emphasis*"), true)
+end
+
 T["a highlighter that is not for Markdown is left alone"] = function()
   local path = child.fn.tempname() .. ".lua"
   child.fn.writefile({ "local x = 1", "return x" }, path)
