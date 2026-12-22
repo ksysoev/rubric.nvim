@@ -61,6 +61,27 @@ local function format(fmt, ...)
   return msg
 end
 
+---Create `dir` and its missing parents with mode 0700. vim.uv only (no vim.fn), so it works in
+---fast events too. Stops at the first directory that can't be created.
+---@param dir string an absolute path
+local function mkdir_p(dir)
+  local missing = {}
+  local path = dir:gsub("[/\\]+$", "")
+  while path ~= "" and not vim.uv.fs_stat(path) do
+    table.insert(missing, path)
+    local parent = path:match("^(.*)[/\\][^/\\]*$")
+    if parent == nil or parent == path then
+      break
+    end
+    path = parent
+  end
+  for i = #missing, 1, -1 do
+    if not vim.uv.fs_mkdir(missing[i], 448) then -- 0700
+      return
+    end
+  end
+end
+
 local function write(level, fmt, ...)
   if level < current_level() then
     return
@@ -69,8 +90,8 @@ local function write(level, fmt, ...)
   -- One write per line in append mode, so lines from several processes don't interleave.
   local f = io.open(log_path, "a")
   if not f then
-    -- A missing log directory: create it (uv-based, so it works in fast events too).
-    pcall(vim.uv.fs_mkdir, log_dir, 448) -- 0700
+    -- A missing log directory: create it with its parents (e.g. on a fresh $XDG_STATE_HOME).
+    pcall(mkdir_p, log_dir)
     f = io.open(log_path, "a")
   end
   if f then
