@@ -21,6 +21,7 @@ local ELEMENTS = {
   "rubric.elements.lists",
   "rubric.elements.quotes",
   "rubric.elements.rules",
+  "rubric.elements.inline",
 }
 
 ---@type boolean|nil
@@ -50,6 +51,7 @@ end
 ---@class rubric.render.Context
 ---@field buf integer
 ---@field root TSNode root of the `markdown` tree
+---@field inline TSNode[] roots of the `markdown_inline` trees that touch the rows to draw, in buffer order
 ---@field first integer first row to draw, 0-based
 ---@field last integer row after the last one to draw, 0-based exclusive
 ---@field reveal integer|nil row that shows its original text
@@ -131,21 +133,75 @@ function M.clear(buf)
   end
 end
 
-local function draw(buf, tree, ranges, reveal)
+---The roots of the `markdown_inline` trees of `parser` (one per paragraph, heading text or table
+---cell), each with its range. Only the regions parsed so far have a tree.
+---@param parser vim.treesitter.LanguageTree the `markdown` parser
+---@return { node: TSNode, first: integer, col: integer, last: integer }[] last: row after the root, exclusive
+local function inline_roots(parser)
+  local child = parser:children().markdown_inline
+  local roots = {}
+  if not child then
+    return roots
+  end
+  -- pairs(): the list of trees has holes where a region is not parsed yet.
+  for _, tree in pairs(child:trees()) do
+    local node = tree:root()
+    local start_row, start_col, end_row = node:range()
+    roots[#roots + 1] = { node = node, first = start_row, col = start_col, last = end_row + 1 }
+  end
+  return roots
+end
+
+---The inline roots that touch the rows `first` to `last` (exclusive), in buffer order.
+---@param roots { node: TSNode, first: integer, col: integer, last: integer }[]
+---@param first integer
+---@param last integer
+---@return TSNode[]
+local function inline_between(roots, first, last)
+  local found = {}
+  for _, root in ipairs(roots) do
+    if root.first < last and root.last > first then
+      found[#found + 1] = root
+    end
+  end
+  table.sort(found, function(a, b)
+    if a.first ~= b.first then
+      return a.first < b.first
+    end
+    return a.col < b.col
+  end)
+  local nodes = {}
+  for i, root in ipairs(found) do
+    nodes[i] = root.node
+  end
+  return nodes
+end
+
+---@param buf integer
+---@param parser vim.treesitter.LanguageTree the `markdown` parser
+---@param tree TSTree its tree
+---@param ranges { [1]: integer, [2]: integer }[]
+---@param reveal integer|nil
+local function draw(buf, parser, tree, ranges, reveal)
   M.clear(buf)
   local config = require("rubric.config").get()
   local root = tree:root()
+  local roots = inline_roots(parser)
+  local contexts = {}
+  for i, range in ipairs(ranges) do
+    contexts[i] = setmetatable({
+      buf = buf,
+      root = root,
+      inline = inline_between(roots, range[1], range[2]),
+      first = range[1],
+      last = range[2],
+      reveal = reveal,
+      config = config,
+    }, Context)
+  end
   for _, name in ipairs(ELEMENTS) do
     local element = require(name)
-    for _, range in ipairs(ranges) do
-      local ctx = setmetatable({
-        buf = buf,
-        root = root,
-        first = range[1],
-        last = range[2],
-        reveal = reveal,
-        config = config,
-      }, Context)
+    for _, ctx in ipairs(contexts) do
       element.render(ctx)
     end
   end
@@ -226,7 +282,7 @@ function M.render(buf, is_current, on_done)
     local reveal = M.reveal_row(buf)
     local tree = parser:trees()[1]
     if tree then
-      draw(buf, tree, M.ranges(buf), reveal)
+      draw(buf, parser, tree, M.ranges(buf), reveal)
     end
     if on_done then
       on_done(reveal)

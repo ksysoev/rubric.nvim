@@ -3,8 +3,8 @@
 Render Markdown in Neovim, in place: the most complete Markdown support, with extensions such as Mermaid diagrams and
 syntax-highlighted code blocks.
 
-> Early development: it renders headings, lists, checkboxes, block quotes, callouts and horizontal rules so far. The
-> design and roadmap are in
+> Early development: it renders headings, lists, checkboxes, block quotes, callouts, horizontal rules, emphasis, inline
+> code, links and images so far. The design and roadmap are in
 > [issue #1](https://github.com/ksysoev/rubric.nvim/issues/1).
 
 Requires Neovim 0.11 or later, with its bundled `markdown` and `markdown_inline` tree-sitter parsers.
@@ -22,6 +22,15 @@ text, in every mode. Rendering only adds extmarks: the text is never changed.
 - GitHub callouts (`> [!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]`, `[!CAUTION]`) show their glyph and title in
   their own color, which the quote's bars take too. A title written after the marker is kept.
 - Horizontal rules (`---`, `***`, `___`) show a line across the window.
+- Inline elements hide their markers:
+
+  | Markdown                                              | Shown as                                         |
+  | ----------------------------------------------------- | ------------------------------------------------ |
+  | `*a*`, `_a_`, `**a**`, `__a__`, `~~a~~`, also nested  | the text in italic, bold or struck through       |
+  | `` `code` ``                                          | the code on a background                         |
+  | `[text](url)`, `<url>`                                | `↗ text`; the URL is hidden                      |
+  | `[text][ref]`, `[text][]`, `[text]`                   | `↗ text`, when the buffer defines the label      |
+  | `![alt](src)`, `![alt][ref]` (label defined)          | `▨ alt` (the image itself is not shown)          |
 
 Commands and window options:
 
@@ -29,7 +38,7 @@ Commands and window options:
 - rubric sets `conceallevel` (2) and `concealcursor` (`v`) on windows that show a rendered buffer, and puts the
   previous values back when rendering is disabled or the window shows another buffer. Neovim's own tree-sitter
   conceals of Markdown (code fence lines, backticks, emphasis markers, link URLs) are turned off in rendered buffers,
-  so that text shows as written; other buffers keep them, and `:Rubric disable` brings them back.
+  so only what rubric renders itself is hidden; other buffers keep them, and `:Rubric disable` brings them back.
 
 ## Configuration
 
@@ -70,14 +79,26 @@ require("rubric").setup({
     caution = { glyph = "✖ ", title = "Caution", highlight = "RubricCalloutCaution" },
   },
   rules = { enabled = true, glyph = "─", highlight = "RubricRule" },
+  emphasis = { enabled = true, italic = "RubricItalic", bold = "RubricBold", strikethrough = "RubricStrikethrough" },
+  inline_code = { enabled = true, highlight = "RubricInlineCode" },
+  links = { enabled = true, glyph = "↗ ", highlight = "RubricLink" }, -- reference links and autolinks too
+  images = { enabled = true, glyph = "▨ ", highlight = "RubricImage" },
 })
 ```
 
-Every color is a highlight group linked to a standard one by default, so colorschemes apply: `RubricH1` to `RubricH6`
-(`@markup.heading.1.markdown` to `@markup.heading.6.markdown`, which fall back to `@markup.heading`), `RubricBullet`,
-`RubricCheckboxUnchecked`, `RubricCheckboxChecked`, `RubricCheckboxCustom`, `RubricQuote`, `RubricRule`, and
-`RubricCalloutNote`, `RubricCalloutTip`, `RubricCalloutImportant`, `RubricCalloutWarning` and `RubricCalloutCaution`
-(the `Diagnostic*` groups). See `:help rubric` for the details.
+Highlight groups, each linked to a standard group by default, so colorschemes apply:
+
+- `RubricH1` to `RubricH6`: `@markup.heading.1.markdown` to `@markup.heading.6.markdown` (which fall back to
+  `@markup.heading`).
+- `RubricBullet`, `RubricCheckboxUnchecked`, `RubricCheckboxChecked`, `RubricCheckboxCustom`, `RubricQuote`,
+  `RubricRule`.
+- `RubricCalloutNote`, `RubricCalloutTip`, `RubricCalloutImportant`, `RubricCalloutWarning`, `RubricCalloutCaution`:
+  the `Diagnostic*` groups.
+- `RubricItalic`, `RubricBold`, `RubricStrikethrough`: `@markup.italic`, `@markup.strong`, `@markup.strikethrough`.
+- `RubricInlineCode`: `ColorColumn`, for its background.
+- `RubricLink`, `RubricImage`: `@markup.link.label`.
+
+See `:help rubric` for the details.
 
 ## Development
 

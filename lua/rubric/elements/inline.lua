@@ -1,0 +1,312 @@
+---@brief Inline elements: emphasis, inline code, links and images.
+--- Emphasis (`*a*`, `_a_`, `**a**`, `__a__`, `~~a~~`) hides its markers and takes a highlight;
+--- nested emphasis takes each of its highlights. Inline code hides its backticks and takes a
+--- highlight with a background. A link (`[text](url)`, `[text][ref]`, `[text][]`, `[text]`,
+--- `<url>`, `<a@b.c>`) and an image (`![alt](src)`) show a glyph and their text; the brackets, the
+--- URL and the label are hidden. A reference link or image (`[text][ref]`, `[text][]`, `[text]`,
+--- `![alt][ref]`, `![alt][]`, `![alt]`) is one only when the buffer defines its label (`[ref]: url`;
+--- without a label of its own, the text is the label), as in CommonMark: tree-sitter reports every
+--- bracketed text as one, `array[i]` and `m[a][b]` included.
+
+local M = {}
+
+local QUERY = [[
+[
+  (emphasis)
+  (strong_emphasis)
+  (strikethrough)
+  (code_span)
+  (inline_link)
+  (full_reference_link)
+  (collapsed_reference_link)
+  (shortcut_link)
+  (uri_autolink)
+  (email_autolink)
+  (image)
+] @inline
+]]
+
+local DEFINITIONS_QUERY = "(link_reference_definition (link_label) @label)"
+
+---@type vim.treesitter.Query|nil
+local query
+---@type vim.treesitter.Query|nil
+local definitions_query
+
+local function get_query()
+  if not query then
+    query = vim.treesitter.query.parse("markdown_inline", QUERY)
+  end
+  return query
+end
+
+local function get_definitions_query()
+  if not definitions_query then
+    definitions_query = vim.treesitter.query.parse("markdown", DEFINITIONS_QUERY)
+  end
+  return definitions_query
+end
+
+---What draws one inline tree: the context, and where the tree's text starts on each row.
+---@class rubric.elements.inline.Painter
+---@field ctx rubric.render.Context
+---@field starts table<integer, integer> by row: the column the inline text starts at, after a
+---quote marker or a list item's indent. Rows the tree does not start a range on have none.
+local Painter = {}
+Painter.__index = Painter
+
+---@param ctx rubric.render.Context
+---@param root TSNode root of a `markdown_inline` tree
+---@return rubric.elements.inline.Painter
+local function new_painter(ctx, root)
+  local starts = {}
+  local start_row, _, end_row = root:range()
+  -- A tree of one row starts where its nodes do.
+  if end_row > start_row then
+    for _, range in ipairs(root:tree():included_ranges(false)) do
+      starts[range[1]] = range[2]
+    end
+  end
+  return setmetatable({ ctx = ctx, starts = starts }, Painter)
+end
+
+---Place `opts` (a conceal or a highlight) from (start_row, start_col) to (end_row, end_col), as
+---one extmark per row, so that the revealed row and the rows outside the drawn range get none.
+---The indent of a row the span continues on and the trailing whitespace of a row it continues
+---from are left out.
+---@param start_row integer
+---@param start_col integer
+---@param end_row integer
+---@param end_col integer
+---@param opts vim.api.keyset.set_extmark
+function Painter:span(start_row, start_col, end_row, end_col, opts)
+  local ctx = self.ctx
+  for row = math.max(start_row, ctx.first), math.min(end_row, ctx.last - 1) do
+    local line = ctx:line(row)
+    local from, to = start_col, end_col
+    if row ~= start_row then
+      from = (line:find("%S", (self.starts[row] or 0) + 1) or #line + 1) - 1
+    end
+    if row ~= end_row then
+      to = #line - #line:match("%s*$")
+    end
+    if to > from then
+      ctx:mark(row, from, vim.tbl_extend("force", opts, { end_col = to }))
+    end
+  end
+end
+
+---Show `glyph` at (row, col), unless it is empty.
+---@param row integer
+---@param col integer
+---@param glyph string
+---@param highlight string
+function Painter:glyph(row, col, glyph, highlight)
+  if glyph == "" or row < self.ctx.first or row >= self.ctx.last then
+    return
+  end
+  self.ctx:mark(row, col, {
+    virt_text = { { glyph, highlight } },
+    virt_text_pos = "inline",
+    right_gravity = false,
+  })
+end
+
+---The children of `node` of the type `type`.
+---@param node TSNode
+---@param type string
+---@return TSNode[]
+local function children_of(node, type)
+  local found = {}
+  for child in node:iter_children() do
+    if child:type() == type then
+      found[#found + 1] = child
+    end
+  end
+  return found
+end
+
+---The label a node gives, as CommonMark compares them: in lower case (non-ASCII letters too),
+---with each run of whitespace as one space. A `link_label` node has its brackets, which are
+---dropped; a link's text has none, so a `]` it ends with (`[foo\]]`) is its own.
+---@param ctx rubric.render.Context
+---@param node TSNode a `link_label`, `link_text` or `image_description` node
+---@return string
+local function label_of(ctx, node)
+  local label = vim.treesitter.get_node_text(node, ctx.buf)
+  if node:type() == "link_label" then
+    label = label:sub(2, -2)
+  end
+  return vim.fn.tolower((vim.trim(label):gsub("%s+", " ")))
+end
+
+---The labels of the last buffer asked for, at its `changedtick`.
+---@type { buf: integer, tick: integer, labels: table<string, boolean> }|nil
+local definitions
+
+---The labels the buffer defines (`[label]: url`), normalized. Read from the whole document,
+---once per change.
+---@param ctx rubric.render.Context
+---@return table<string, boolean>
+local function defined_labels(ctx)
+  local tick = vim.api.nvim_buf_get_changedtick(ctx.buf)
+  if definitions and definitions.buf == ctx.buf and definitions.tick == tick then
+    return definitions.labels
+  end
+  local labels = {}
+  for _, node in get_definitions_query():iter_captures(ctx.root, ctx.buf) do
+    labels[label_of(ctx, node)] = true
+  end
+  definitions = { buf = ctx.buf, tick = tick, labels = labels }
+  return labels
+end
+
+---Whether the link or image `node` has a target: its own destination (`[text](url)`), or a
+---definition of its label in the buffer. The label of a reference is its `link_label`
+---(`[text][ref]`), or else its text (`[text][]`, `[text]`).
+---@param ctx rubric.render.Context
+---@param node TSNode the whole link or image
+---@param text TSNode its `link_text` or `image_description`
+---@return boolean
+local function has_target(ctx, node, text)
+  if #children_of(node, "(") > 0 then
+    return true
+  end
+  local label = children_of(node, "link_label")[1] or text
+  return defined_labels(ctx)[label_of(ctx, label)] == true
+end
+
+local EMPHASIS_KEYS = { emphasis = "italic", strong_emphasis = "bold", strikethrough = "strikethrough" }
+
+---@param painter rubric.elements.inline.Painter
+---@param node TSNode
+local function render_emphasis(painter, node)
+  local opts = painter.ctx.config.emphasis
+  if not opts.enabled then
+    return
+  end
+  for _, delimiter in ipairs(children_of(node, "emphasis_delimiter")) do
+    local start_row, start_col, end_row, end_col = delimiter:range()
+    painter:span(start_row, start_col, end_row, end_col, { conceal = "" })
+  end
+  local start_row, start_col, end_row, end_col = node:range()
+  painter:span(start_row, start_col, end_row, end_col, { hl_group = opts[EMPHASIS_KEYS[node:type()]] })
+end
+
+---@param painter rubric.elements.inline.Painter
+---@param node TSNode
+local function render_code(painter, node)
+  local opts = painter.ctx.config.inline_code
+  if not opts.enabled then
+    return
+  end
+  local delimiters = children_of(node, "code_span_delimiter")
+  local open, close = delimiters[1], delimiters[#delimiters]
+  if #delimiters < 2 or not open or not close then
+    return
+  end
+  local open_row, open_col, open_end_row, open_end_col = open:range()
+  local close_row, close_col, close_end_row, close_end_col = close:range()
+  painter:span(open_row, open_col, open_end_row, open_end_col, { conceal = "" })
+  painter:span(open_end_row, open_end_col, close_row, close_col, { hl_group = opts.highlight })
+  painter:span(close_row, close_col, close_end_row, close_end_col, { conceal = "" })
+end
+
+---Draw a link or an image: hide everything but `text`, highlight it and put the glyph before it.
+---@param painter rubric.elements.inline.Painter
+---@param node TSNode the whole link or image
+---@param text TSNode its `link_text` or `image_description`
+---@param opts rubric.config.Links|rubric.config.Images
+local function render_text_link(painter, node, text, opts)
+  local start_row, start_col, end_row, end_col = node:range()
+  local text_row, text_col, text_end_row, text_end_col = text:range()
+  painter:span(start_row, start_col, text_row, text_col, { conceal = "" })
+  painter:glyph(start_row, start_col, opts.glyph, opts.highlight)
+  painter:span(text_row, text_col, text_end_row, text_end_col, { hl_group = opts.highlight })
+  painter:span(text_end_row, text_end_col, end_row, end_col, { conceal = "" })
+end
+
+---@param painter rubric.elements.inline.Painter
+---@param node TSNode
+local function render_link(painter, node)
+  local opts = painter.ctx.config.links
+  if not opts.enabled then
+    return
+  end
+  -- A link without text (`[](url)`) has nothing to show in place of its URL: it stays raw.
+  local text = children_of(node, "link_text")[1]
+  if not text then
+    return
+  end
+  -- A reference without a definition is text: `m[a][b]`, `array[i]`.
+  if not has_target(painter.ctx, node, text) then
+    return
+  end
+  render_text_link(painter, node, text, opts)
+end
+
+---@param painter rubric.elements.inline.Painter
+---@param node TSNode
+local function render_image(painter, node)
+  local ctx = painter.ctx
+  local opts = ctx.config.images
+  if not opts.enabled then
+    return
+  end
+  local text = children_of(node, "image_description")[1]
+  if not text then
+    return
+  end
+  if not has_target(ctx, node, text) then
+    return
+  end
+  render_text_link(painter, node, text, opts)
+end
+
+---@param painter rubric.elements.inline.Painter
+---@param node TSNode `<url>` or `<a@b.c>`, on one row
+local function render_autolink(painter, node)
+  local opts = painter.ctx.config.links
+  if not opts.enabled then
+    return
+  end
+  local row, start_col, end_row, end_col = node:range()
+  if end_row ~= row or end_col - start_col < 2 then
+    return
+  end
+  painter:span(row, start_col, row, start_col + 1, { conceal = "" })
+  painter:glyph(row, start_col, opts.glyph, opts.highlight)
+  painter:span(row, start_col + 1, row, end_col - 1, { hl_group = opts.highlight })
+  painter:span(row, end_col - 1, row, end_col, { conceal = "" })
+end
+
+---@type table<string, fun(painter: rubric.elements.inline.Painter, node: TSNode)>
+local RENDERERS = {
+  emphasis = render_emphasis,
+  strong_emphasis = render_emphasis,
+  strikethrough = render_emphasis,
+  code_span = render_code,
+  inline_link = render_link,
+  full_reference_link = render_link,
+  collapsed_reference_link = render_link,
+  shortcut_link = render_link,
+  uri_autolink = render_autolink,
+  email_autolink = render_autolink,
+  image = render_image,
+}
+
+---Draw the inline elements between `ctx.first` and `ctx.last`.
+---@param ctx rubric.render.Context
+function M.render(ctx)
+  for _, root in ipairs(ctx.inline) do
+    local painter = new_painter(ctx, root)
+    for _, node in get_query():iter_captures(root, ctx.buf, ctx.first, ctx.last) do
+      local render = RENDERERS[node:type()]
+      if render then
+        render(painter, node)
+      end
+    end
+  end
+end
+
+return M

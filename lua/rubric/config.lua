@@ -63,6 +63,26 @@ local M = {}
 ---@field glyph string repeated across the window
 ---@field highlight string highlight group of the line
 
+---@class rubric.config.Emphasis
+---@field enabled boolean render emphasis
+---@field italic string highlight group of `*text*` and `_text_`
+---@field bold string highlight group of `**text**` and `__text__`
+---@field strikethrough string highlight group of `~~text~~`
+
+---@class rubric.config.InlineCode
+---@field enabled boolean render inline code
+---@field highlight string highlight group of the code, without its backticks
+
+---@class rubric.config.Links
+---@field enabled boolean render links, reference links and autolinks
+---@field glyph string shown before the link's text
+---@field highlight string highlight group of the glyph and the link's text
+
+---@class rubric.config.Images
+---@field enabled boolean render images
+---@field glyph string shown before the image's alt text
+---@field highlight string highlight group of the glyph and the alt text
+
 ---@class rubric.Config
 ---@field log_level string|integer log level name or vim.log.levels number
 ---@field enabled boolean render buffers of the listed filetypes when they open
@@ -73,6 +93,10 @@ local M = {}
 ---@field quotes rubric.config.Quotes block quote bars
 ---@field callouts rubric.config.Callouts GitHub callouts (`> [!NOTE]`)
 ---@field rules rubric.config.Rules horizontal rules
+---@field emphasis rubric.config.Emphasis italic, bold and strikethrough text
+---@field inline_code rubric.config.InlineCode inline code
+---@field links rubric.config.Links links, reference links and autolinks
+---@field images rubric.config.Images images, shown as their alt text
 
 ---@type rubric.Config
 M.defaults = {
@@ -105,6 +129,15 @@ M.defaults = {
     caution = { glyph = "✖ ", title = "Caution", highlight = "RubricCalloutCaution" },
   },
   rules = { enabled = true, glyph = "─", highlight = "RubricRule" },
+  emphasis = {
+    enabled = true,
+    italic = "RubricItalic",
+    bold = "RubricBold",
+    strikethrough = "RubricStrikethrough",
+  },
+  inline_code = { enabled = true, highlight = "RubricInlineCode" },
+  links = { enabled = true, glyph = "↗ ", highlight = "RubricLink" },
+  images = { enabled = true, glyph = "▨ ", highlight = "RubricImage" },
 }
 
 ---The callout types, in the order GitHub documents them. Each is a key of `callouts`.
@@ -219,6 +252,26 @@ M.schema["rules.enabled"] = { type = "boolean" }
 -- The glyph is repeated to the window's width: an empty one cannot fill it.
 M.schema["rules.glyph"] = { type = validate_nonempty_string, desc = "a non-empty string" }
 M.schema["rules.highlight"] = { type = "string" }
+
+M.schema.emphasis = { type = validate_options, desc = OPTIONS_DESC }
+M.schema["emphasis.enabled"] = { type = "boolean" }
+M.schema["emphasis.italic"] = { type = "string" }
+M.schema["emphasis.bold"] = { type = "string" }
+M.schema["emphasis.strikethrough"] = { type = "string" }
+
+M.schema.inline_code = { type = validate_options, desc = OPTIONS_DESC }
+M.schema["inline_code.enabled"] = { type = "boolean" }
+M.schema["inline_code.highlight"] = { type = "string" }
+
+M.schema.links = { type = validate_options, desc = OPTIONS_DESC }
+M.schema["links.enabled"] = { type = "boolean" }
+M.schema["links.glyph"] = { type = "string" }
+M.schema["links.highlight"] = { type = "string" }
+
+M.schema.images = { type = validate_options, desc = OPTIONS_DESC }
+M.schema["images.enabled"] = { type = "boolean" }
+M.schema["images.glyph"] = { type = "string" }
+M.schema["images.highlight"] = { type = "string" }
 
 ---@type rubric.Config|nil
 local current

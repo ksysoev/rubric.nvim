@@ -21,6 +21,13 @@ M.LINKS = {
   RubricCalloutImportant = "DiagnosticHint",
   RubricCalloutWarning = "DiagnosticWarn",
   RubricCalloutCaution = "DiagnosticError",
+  RubricItalic = "@markup.italic",
+  RubricBold = "@markup.strong",
+  RubricStrikethrough = "@markup.strikethrough",
+  -- A group with a background in most colorschemes: inline code stands out by it.
+  RubricInlineCode = "ColorColumn",
+  RubricLink = "@markup.link.label",
+  RubricImage = "@markup.link.label",
 }
 
 ---Define the default links of rubric's groups.
