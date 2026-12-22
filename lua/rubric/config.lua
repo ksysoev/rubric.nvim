@@ -5,12 +5,38 @@
 
 local M = {}
 
+---@class rubric.config.Heading
+---@field glyph string shown in place of the `#` marks of an ATX heading
+---@field highlight string highlight group of the heading line
+
+---@class rubric.config.Headings
+---@field h1 rubric.config.Heading
+---@field h2 rubric.config.Heading
+---@field h3 rubric.config.Heading
+---@field h4 rubric.config.Heading
+---@field h5 rubric.config.Heading
+---@field h6 rubric.config.Heading
+
 ---@class rubric.Config
 ---@field log_level string|integer log level name or vim.log.levels number
+---@field enabled boolean render buffers of the listed filetypes when they open
+---@field filetypes string[] filetypes whose buffers are rendered
+---@field headings rubric.config.Headings per level: glyph and highlight
 
 ---@type rubric.Config
 M.defaults = {
   log_level = "warn",
+  enabled = true,
+  filetypes = { "markdown" },
+  -- Plain Unicode glyphs, so any font shows them.
+  headings = {
+    h1 = { glyph = "◉ ", highlight = "RubricH1" },
+    h2 = { glyph = "◎ ", highlight = "RubricH2" },
+    h3 = { glyph = "○ ", highlight = "RubricH3" },
+    h4 = { glyph = "◆ ", highlight = "RubricH4" },
+    h5 = { glyph = "◇ ", highlight = "RubricH5" },
+    h6 = { glyph = "• ", highlight = "RubricH6" },
+  },
 }
 
 ---@alias rubric.config.Validator string|string[]|fun(v: any): boolean, string?
@@ -25,6 +51,19 @@ local function validate_level(v)
   return require("rubric.log").parse_level(v) ~= nil
 end
 
+-- A non-empty list of strings. An empty table would merge as a dictionary and keep the default.
+local function validate_string_list(v)
+  if type(v) ~= "table" or next(v) == nil or not vim.islist(v) then
+    return false
+  end
+  for _, item in ipairs(v) do
+    if type(item) ~= "string" then
+      return false
+    end
+  end
+  return true
+end
+
 ---Schema keyed by dotted path. A `*` segment matches any key, e.g. "filetypes.*".
 ---@type table<string, rubric.config.SchemaEntry>
 M.schema = {
@@ -32,7 +71,20 @@ M.schema = {
     type = validate_level,
     desc = 'one of "trace", "debug", "info", "warn", "error", "off", or a vim.log.levels number',
   },
+  enabled = { type = "boolean" },
+  filetypes = {
+    type = validate_string_list,
+    desc = "a non-empty list of filetype names (set enabled = false to render none)",
+  },
+  headings = { type = "table" },
 }
+
+for level = 1, 6 do -- headings.h1 .. headings.h6
+  local prefix = "headings.h" .. level
+  M.schema[prefix] = { type = "table" }
+  M.schema[prefix .. ".glyph"] = { type = "string" }
+  M.schema[prefix .. ".highlight"] = { type = "string" }
+end
 
 ---@type rubric.Config|nil
 local current

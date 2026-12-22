@@ -145,6 +145,32 @@ end
 -- Built-in subcommands. Each closure requires its feature module only when it runs, so
 -- lazy loading keeps working.
 
+M.register("enable", {
+  desc = "Render the current buffer",
+  impl = function()
+    -- A missing parser is reported as a warning by attach, not as a failure.
+    require("rubric.attach").enable()
+    return true
+  end,
+})
+
+M.register("disable", {
+  desc = "Stop rendering the current buffer",
+  impl = function()
+    require("rubric.attach").disable()
+    return true
+  end,
+})
+
+M.register("toggle", {
+  desc = "Toggle rendering of the current buffer",
+  impl = function()
+    -- A missing parser is reported as a warning by attach, not as a failure.
+    require("rubric.attach").toggle()
+    return true
+  end,
+})
+
 M.register("health", {
   desc = "Run :checkhealth rubric",
   impl = function()
