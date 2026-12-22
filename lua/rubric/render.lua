@@ -21,6 +21,7 @@ local ELEMENTS = {
   "rubric.elements.lists",
   "rubric.elements.quotes",
   "rubric.elements.rules",
+  "rubric.elements.code",
   "rubric.elements.inline",
 }
 
@@ -74,6 +75,20 @@ end
 ---@param opts vim.api.keyset.set_extmark
 function Context:mark(row, col, opts)
   if row == self.reveal or not self:in_range(row) then
+    return
+  end
+  opts.strict = false
+  vim.api.nvim_buf_set_extmark(self.buf, M.ns, row, col, opts)
+end
+
+---Place an extmark in rubric's namespace on any of the context's rows, the revealed one too.
+---Only for decoration that hides or replaces no text (the band of a code block): the revealed
+---row must still show its original text.
+---@param row integer 0-based
+---@param col integer 0-based
+---@param opts vim.api.keyset.set_extmark
+function Context:decorate(row, col, opts)
+  if not self:in_range(row) then
     return
   end
   opts.strict = false
@@ -232,6 +247,16 @@ local function get_parser(buf)
     own_parsers[buf] = parser
   end
   return own_parsers[buf]
+end
+
+---Make the next parse of `buf` start over, injected languages included: a code block parsed
+---before its language got an alias (lua/rubric/languages.lua) has no injected tree until then.
+---@param buf integer
+function M.invalidate(buf)
+  local ok, parser = pcall(get_parser, buf)
+  if ok and parser then
+    pcall(parser.invalidate, parser, true)
+  end
 end
 
 ---Drop rubric's own parser of `buf`: its buffer is unloaded, which detaches the parser.

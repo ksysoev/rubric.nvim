@@ -146,6 +146,69 @@ T["setup()"]["merges the list, quote, callout and rule options"] = function()
   eq(helpers.notifications(child), {})
 end
 
+T["setup()"]["merges the code block aliases by their lower-case names"] = function()
+  local aliases = child.lua([[
+      require("rubric").setup({ code = { aliases = { SH = false, JS = "tsx", Mine = "lua" } } })
+      return require("rubric.config").get().code.aliases
+    ]])
+  -- A language is matched in any case, so a key in capitals is the default in lower case.
+  eq(aliases.sh, false)
+  eq(aliases.js, "tsx")
+  eq(aliases.mine, "lua")
+  eq({ aliases.SH, aliases.JS, aliases.Mine }, {})
+  eq(aliases.zsh, "bash")
+  -- What setup() was given is kept as it was (:checkhealth shows it).
+  eq(child.lua_get('require("rubric.config").user_opts().code.aliases.JS'), "tsx")
+  eq(helpers.notifications(child), {})
+end
+
+T["setup()"]["defaults of the code block options"] = function()
+  local code = child.lua_get('require("rubric.config").get().code')
+  local aliases = code.aliases
+  code.aliases = nil
+  eq(code, {
+    enabled = true,
+    width = "full",
+    label = true,
+    highlight = "RubricCode",
+    label_highlight = "RubricCodeLabel",
+  })
+  eq(aliases.sh, "bash")
+  eq(aliases.js, "javascript")
+  eq(aliases.yml, "yaml")
+  -- No alias names itself: that would be no alias.
+  for alias, parser in pairs(aliases) do
+    MiniTest.expect.no_equality(alias, parser)
+    eq({ alias, alias:match("^[%l%d_]+$") }, { alias, alias })
+  end
+end
+
+T["setup()"]["merges the code block options"] = function()
+  local config = child.lua([[
+      require("rubric").setup({
+        code = { width = "block", label = false, aliases = { sh = false, js = "typescript", mine = "lua" } },
+      })
+      return require("rubric.config").get()
+    ]])
+  eq(config.code.width, "block")
+  eq(config.code.label, false)
+  eq(config.code.highlight, "RubricCode")
+  -- The user's aliases are added to the defaults; false stays, and marks a removed one.
+  eq(config.code.aliases.sh, false)
+  eq(config.code.aliases.js, "typescript")
+  eq(config.code.aliases.mine, "lua")
+  eq(config.code.aliases.zsh, "bash")
+  eq(helpers.notifications(child), {})
+end
+
+T["setup()"]["rejects an alias whose name Neovim cannot look up"] = function()
+  local res = setup({ code = { aliases = { ["c++"] = "cpp" } } })
+  eq(res.ok, nil)
+  expect_contains(res.err, "code.aliases")
+  expect_contains(res.err, 'invalid alias "c++"')
+  eq(helpers.notifications(child)[1].level, vim.log.levels.ERROR)
+end
+
 T["setup()"]["rejects a list where a table of options is expected and keeps the previous config"] = function()
   local cases = {
     { name = "headings", opts = { headings = { "x" } }, path = "headings" },
@@ -166,6 +229,8 @@ T["setup()"]["rejects a list where a table of options is expected and keeps the 
     { name = "callouts.note", opts = { callouts = { note = { "x" } } }, path = "callouts.note" },
     { name = "callouts.caution", opts = { callouts = { caution = { "x" } } }, path = "callouts.caution" },
     { name = "rules", opts = { rules = { "x" } }, path = "rules" },
+    { name = "code", opts = { code = { "x" } }, path = "code" },
+    { name = "code.aliases", opts = { code = { aliases = { "bash" } } }, path = "code.aliases" },
     { name = "emphasis", opts = { emphasis = { "x" } }, path = "emphasis" },
     { name = "inline_code", opts = { inline_code = { "x" } }, path = "inline_code" },
     { name = "links", opts = { links = { "x" } }, path = "links" },
@@ -385,6 +450,55 @@ T["validate()"]["checks the list, quote, callout and rule options"] = function()
     }).unknown,
     { "bullets.glyph", "callouts.info", "checkboxes.custom.!.icon", "checkboxes.partial", "rules.width" }
   )
+end
+
+T["validate()"]["checks the code block options"] = function()
+  local function validate(opts)
+    return child.lua(
+      [[
+        local ok, err, unknown = require("rubric.config").validate(...)
+        return { ok = ok, err = err, unknown = unknown }
+      ]],
+      { opts }
+    )
+  end
+
+  local invalid = {
+    { code = true },
+    { code = { enabled = 1 } },
+    { code = { width = "wide" } },
+    { code = { width = 80 } },
+    { code = { label = "lua" } },
+    { code = { highlight = 1 } },
+    { code = { label_highlight = false } },
+    { code = { aliases = "sh" } },
+    { code = { aliases = { sh = 1 } } },
+    { code = { aliases = { sh = "" } } },
+    -- Only `false` removes an alias.
+    { code = { aliases = { sh = true } } },
+    { code = { aliases = { sh = { "bash" } } } },
+    { code = { aliases = { ["c++"] = "cpp" } } },
+    { code = { aliases = { ["objective-c"] = "objc" } } },
+    { code = { aliases = { [""] = "lua" } } },
+  }
+  for _, opts in ipairs(invalid) do
+    local res = validate(opts)
+    eq({ opts, res.ok }, { opts, false })
+    eq(res.unknown, {})
+  end
+
+  local valid = {
+    { code = { enabled = false, width = "block", label = false, highlight = "X", label_highlight = "Y" } },
+    { code = { width = "full" } },
+    { code = { aliases = { sh = false, objective_c = "objc", F90 = "fortran" } } },
+    { code = {} },
+    { code = { aliases = {} } },
+  }
+  for _, opts in ipairs(valid) do
+    eq({ opts, validate(opts) }, { opts, { ok = true, unknown = {} } })
+  end
+
+  eq(validate({ code = { icon = true, aliases = { sh = "bash" } } }).unknown, { "code.icon" })
 end
 
 T["validate()"]["returns ok, the first error and the unknown paths"] = function()

@@ -3,8 +3,8 @@
 Render Markdown in Neovim, in place: the most complete Markdown support, with extensions such as Mermaid diagrams and
 syntax-highlighted code blocks.
 
-> Early development: it renders headings, lists, checkboxes, block quotes, callouts, horizontal rules, emphasis, inline
-> code, links and images so far. The design and roadmap are in
+> Early development: it renders headings, lists, checkboxes, block quotes, callouts, horizontal rules, code blocks,
+> emphasis, inline code, links and images so far. The design and roadmap are in
 > [issue #1](https://github.com/ksysoev/rubric.nvim/issues/1).
 
 Requires Neovim 0.11 or later, with its bundled `markdown` and `markdown_inline` tree-sitter parsers.
@@ -22,6 +22,9 @@ text, in every mode. Rendering only adds extmarks: the text is never changed.
 - GitHub callouts (`> [!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]`, `[!CAUTION]`) show their glyph and title in
   their own color, which the quote's bars take too. A title written after the marker is kept.
 - Horizontal rules (`---`, `***`, `___`) show a line across the window.
+- Code blocks show on a background band, with their fences hidden and their language as a label. The code keeps the
+  colors of Neovim's tree-sitter highlighting, which needs a parser for the language; names such as `sh`, `js` and
+  `yml` are mapped to their parsers by an alias table. Indented code blocks get the band too.
 - Inline elements hide their markers:
 
   | Markdown                                              | Shown as                                         |
@@ -92,6 +95,20 @@ require("rubric").setup({
     caution = { glyph = "✖ ", title = "Caution", highlight = "RubricCalloutCaution" },
   },
   rules = { enabled = true, glyph = "─", highlight = "RubricRule" },
+  code = {
+    enabled = true,
+    width = "full", -- the band reaches the window's right edge; "block": the end of the block's longest line
+    label = true, -- show the language on the opening line
+    highlight = "RubricCode", -- the band
+    label_highlight = "RubricCodeLabel",
+    -- Names written after a fence, with the tree-sitter parser that reads the block. Add your own; `false`
+    -- removes one. They are registered with `vim.treesitter.language.register()`, unless the name is taken.
+    aliases = {
+      sh = "bash", shell = "bash", zsh = "bash", js = "javascript", jsx = "javascript", ts = "typescript",
+      py = "python", rb = "ruby", rs = "rust", yml = "yaml", md = "markdown", golang = "go", cs = "c_sharp",
+      csharp = "c_sharp", kt = "kotlin", viml = "vim", vimscript = "vim", jsonc = "json", docker = "dockerfile",
+    },
+  },
   emphasis = { enabled = true, italic = "RubricItalic", bold = "RubricBold", strikethrough = "RubricStrikethrough" },
   inline_code = { enabled = true, highlight = "RubricInlineCode" },
   links = { enabled = true, glyph = "↗ ", highlight = "RubricLink" }, -- reference links and autolinks too
@@ -109,6 +126,7 @@ Highlight groups, each linked to a standard group by default, so colorschemes ap
   `RubricRule`.
 - `RubricCalloutNote`, `RubricCalloutTip`, `RubricCalloutImportant`, `RubricCalloutWarning`, `RubricCalloutCaution`:
   the `Diagnostic*` groups.
+- `RubricCode`: `ColorColumn`, for the band of a code block. `RubricCodeLabel`: `@label`.
 - `RubricItalic`, `RubricBold`, `RubricStrikethrough`: `@markup.italic`, `@markup.strong`, `@markup.strikethrough`.
 - `RubricInlineCode`: `ColorColumn`, for its background.
 - `RubricLink`, `RubricImage`: `@markup.link.label`.

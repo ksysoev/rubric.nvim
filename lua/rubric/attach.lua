@@ -32,6 +32,11 @@ local user_disabled = {}
 ---@type table<integer, boolean>
 local user_enabled = {}
 
+---The registration of code block languages (`languages.generation()`) each buffer's parser was
+---last invalidated at. Kept while the buffer is not rendered: the aliases may change meanwhile.
+---@type table<integer, integer>
+local parsed_generation = {}
+
 local warned = false
 
 ---Whether Neovim's own Markdown conceals are turned off in `buf`. Not in a special buffer
@@ -226,9 +231,37 @@ local function create_global_autocmds()
       require("rubric.winopts").forget(tonumber(args.match) or -1)
     end,
   })
+  vim.api.nvim_create_autocmd("BufWipeout", {
+    group = global_group,
+    callback = function(args)
+      parsed_generation[args.buf] = nil
+    end,
+  })
   add("ColorScheme", function()
     require("rubric.highlights").setup()
   end)
+end
+
+---Register the aliases of code block languages and forget which languages have a parser: one
+---may have been installed since. None when code blocks are not rendered: the registration is
+---global to Neovim, so rubric then makes none, and takes back the ones it made.
+local function sync_languages()
+  local languages = require("rubric.languages")
+  local config = require("rubric.config").get().code
+  languages.register(config.enabled and config.aliases or {})
+  languages.reset()
+end
+
+---Make `buf` be parsed again when the aliases changed since it last was: highlighting may have
+---parsed it before, and its code blocks were then read with the aliases of that time. That holds
+---for every buffer, not only for the one rendered when the registration changed.
+---@param buf integer
+local function sync_parser(buf)
+  local generation = require("rubric.languages").generation()
+  if (parsed_generation[buf] or 0) ~= generation then
+    parsed_generation[buf] = generation
+    require("rubric.render").invalidate(buf)
+  end
 end
 
 local function buffer_group(buf)
@@ -311,6 +344,8 @@ function M.enable(buf, auto)
     return false
   end
   require("rubric.highlights").setup()
+  sync_languages()
+  sync_parser(buf)
   create_global_autocmds()
   attached[buf] = { auto = auto == true, reveal = false }
   create_buffer_autocmds(buf)
@@ -389,12 +424,14 @@ end
 ---may have rendered buffers with the defaults before setup() ran. Buffers the user enabled or
 ---disabled keep that choice. Rendered buffers get the keys of |rubric-keymaps| again.
 function M.refresh()
+  sync_languages()
   for _, buf in ipairs(vim.api.nvim_list_bufs()) do
     if vim.api.nvim_buf_is_loaded(buf) then
       local was_attached = attached[buf] ~= nil
       M.on_filetype(buf)
       -- enable() does not draw a buffer it renders already: draw it with the new options.
       if was_attached then
+        sync_parser(buf)
         render(buf)
       end
       -- The keys of the editing helpers may have changed too.

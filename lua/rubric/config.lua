@@ -64,6 +64,14 @@ local M = {}
 ---@field glyph string repeated across the window
 ---@field highlight string highlight group of the line
 
+---@class rubric.config.Code
+---@field enabled boolean
+---@field width "full"|"block" how far the band reaches: the window's right edge, or the block's longest line
+---@field label boolean show the language on the opening fence's line
+---@field highlight string highlight group of the band
+---@field label_highlight string highlight group of the language label
+---@field aliases table<string, string|false> info-string language to tree-sitter parser; false removes a default
+
 ---@class rubric.config.Emphasis
 ---@field enabled boolean render emphasis
 ---@field italic string highlight group of `*text*` and `_text_`
@@ -98,6 +106,7 @@ local M = {}
 ---@field quotes rubric.config.Quotes block quote bars
 ---@field callouts rubric.config.Callouts GitHub callouts (`> [!NOTE]`)
 ---@field rules rubric.config.Rules horizontal rules
+---@field code rubric.config.Code fenced and indented code blocks
 ---@field emphasis rubric.config.Emphasis italic, bold and strikethrough text
 ---@field inline_code rubric.config.InlineCode inline code
 ---@field links rubric.config.Links links, reference links and autolinks
@@ -136,6 +145,36 @@ M.defaults = {
     caution = { glyph = "✖ ", title = "Caution", highlight = "RubricCalloutCaution" },
   },
   rules = { enabled = true, glyph = "─", highlight = "RubricRule" },
+  code = {
+    enabled = true,
+    width = "full",
+    label = true,
+    highlight = "RubricCode",
+    label_highlight = "RubricCodeLabel",
+    -- Names people write after a fence that are not the name of the parser. The parsers are named
+    -- as nvim-treesitter names them.
+    aliases = {
+      sh = "bash",
+      shell = "bash",
+      zsh = "bash",
+      js = "javascript",
+      jsx = "javascript",
+      ts = "typescript",
+      py = "python",
+      rb = "ruby",
+      rs = "rust",
+      yml = "yaml",
+      md = "markdown",
+      golang = "go",
+      cs = "c_sharp",
+      csharp = "c_sharp",
+      kt = "kotlin",
+      viml = "vim",
+      vimscript = "vim",
+      jsonc = "json",
+      docker = "dockerfile",
+    },
+  },
   emphasis = {
     enabled = true,
     italic = "RubricItalic",
@@ -218,6 +257,29 @@ local function validate_custom_state(v)
   return validate_options(v) or v == false
 end
 
+local function validate_code_width(v)
+  return v == "full" or v == "block"
+end
+
+-- The alias table of code blocks. Its keys are the user's, and Neovim only looks up a language
+-- name made of letters, digits and `_`: any other key could never match.
+local function validate_aliases(v)
+  if not validate_options(v) then
+    return false
+  end
+  for key in pairs(v) do
+    if type(key) ~= "string" or not key:match("^[%w_]+$") then
+      return false, ("invalid alias %q"):format(tostring(key))
+    end
+  end
+  return true
+end
+
+-- The parser of an alias, or false to remove a default alias.
+local function validate_alias(v)
+  return validate_nonempty_string(v) or v == false
+end
+
 ---Schema keyed by dotted path. A `*` segment matches any key, e.g. "filetypes.*".
 ---@type table<string, rubric.config.SchemaEntry>
 M.schema = {
@@ -290,6 +352,21 @@ M.schema["rules.enabled"] = { type = "boolean" }
 -- The glyph is repeated to the window's width: an empty one cannot fill it.
 M.schema["rules.glyph"] = { type = validate_nonempty_string, desc = "a non-empty string" }
 M.schema["rules.highlight"] = { type = "string" }
+
+M.schema.code = { type = validate_options, desc = OPTIONS_DESC }
+M.schema["code.enabled"] = { type = "boolean" }
+M.schema["code.width"] = { type = validate_code_width, desc = '"full" or "block"' }
+M.schema["code.label"] = { type = "boolean" }
+M.schema["code.highlight"] = { type = "string" }
+M.schema["code.label_highlight"] = { type = "string" }
+M.schema["code.aliases"] = {
+  type = validate_aliases,
+  desc = "a table of aliases, not a list, whose keys are made of letters, digits and _",
+}
+M.schema["code.aliases.*"] = {
+  type = validate_alias,
+  desc = "the name of a tree-sitter parser, or false to remove the alias",
+}
 
 M.schema.emphasis = { type = validate_options, desc = OPTIONS_DESC }
 M.schema["emphasis.enabled"] = { type = "boolean" }
@@ -425,6 +502,25 @@ local function merge(dst, src)
   return dst
 end
 
+---`opts` with the keys of its code block aliases in lower case, as the names of the defaults are
+---and as a language name is matched: `SH = false` then removes the default `sh`. Of two keys
+---that differ in case only, the lower-case one is kept.
+---@param opts table valid options
+---@return table
+local function lower_alias_keys(opts)
+  local aliases = type(opts.code) == "table" and opts.code.aliases
+  if type(aliases) ~= "table" then
+    return opts
+  end
+  local lowered = {}
+  for _, key in ipairs(sorted_keys(aliases)) do
+    lowered[key:lower()] = aliases[key]
+  end
+  opts = vim.deepcopy(opts)
+  opts.code.aliases = lowered
+  return opts
+end
+
 ---Validate and apply user options over the defaults. Each call starts from the defaults
 ---again, so calling it twice does not stack. On a validation error the previous config is
 ---kept and an error is shown. Unknown options produce one warning.
@@ -445,7 +541,7 @@ function M.setup(opts)
   if #unknown > 0 then
     util.notify("unknown option(s): " .. table.concat(unknown, ", "), vim.log.levels.WARN)
   end
-  current = merge(vim.deepcopy(M.defaults), opts)
+  current = merge(vim.deepcopy(M.defaults), lower_alias_keys(opts))
   return true
 end
 
