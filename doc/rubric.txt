@@ -94,6 +94,9 @@ column. So the wrapped text has to be indented to leave the column free, for
 example with: >vim
     set breakindent breakindentopt=shift:2
 <
+A shift of 2 frees the column of one bar: each level of a nested quote needs
+2 more (`shift:4` for `> >`).
+
 In a window with 'nowrap' that is scrolled sideways, those bars stay at the
 left edge, over the text.
 
