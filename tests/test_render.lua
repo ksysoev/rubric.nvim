@@ -266,6 +266,24 @@ T["draws again after an element fails"] = function()
   eq(helpers.notifications(child), { DRAW_WARNING })
 end
 
+T["reports an element whose error changes once"] = function()
+  open_headings()
+  child.lua([[
+    _G.failures = 0
+    require("rubric.elements.headings").render = function()
+      _G.failures = _G.failures + 1
+      error("boom " .. _G.failures, 0)
+    end
+  ]])
+  child.cmd("normal! 2G")
+  child.cmd("normal! 3G")
+  child.cmd("normal! 4G")
+  eq(child.lua_get("_G.failures > 1"), true)
+  eq(helpers.notifications(child), {
+    { msg = "[rubric] render: cannot draw headings: boom 1", level = vim.log.levels.WARN },
+  })
+end
+
 T["draws the other elements when one fails"] = function()
   break_headings()
   -- A heading on row 0, list items on rows 4 and 5; the cursor on the blank line 2.

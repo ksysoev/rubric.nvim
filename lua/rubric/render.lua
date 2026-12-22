@@ -192,24 +192,25 @@ local function inline_between(roots, first, last)
   return nodes
 end
 
----Drawing errors already reported, by their notification line: each is shown once.
+---What already failed to draw ("headings", "the buffer"): each is reported once. Not by
+---message: one that carries a row or an address would be new on every render.
 ---@type table<string, boolean>
 local draw_failed = {}
 
----Report a caught drawing error once: a warning to the user and the full error in the log.
----Never throws (it runs in the parse callback of M.render): a report that fails is dropped.
+---Report a caught drawing error, once for each `what`: a warning to the user and the full
+---error in the log. Never throws (it runs in the parse callback of M.render): a report that
+---fails is dropped.
 ---@param what string what could not be drawn, e.g. "headings" or "the buffer"
 ---@param err any the caught error
 local function warn_draw_error(what, err)
-  local util = require("rubric.util")
-  local line = ("render: cannot draw %s: %s"):format(what, util.error_message(err))
-  if draw_failed[line] then
+  if draw_failed[what] then
     return
   end
-  draw_failed[line] = true
+  draw_failed[what] = true
+  local util = require("rubric.util")
   pcall(require("rubric.log").warn, "render: cannot draw %s: %s", what, tostring(err))
   -- vim.notify() may be a plugin's.
-  pcall(util.notify, line, vim.log.levels.WARN)
+  pcall(util.notify, ("render: cannot draw %s: %s"):format(what, util.error_message(err)), vim.log.levels.WARN)
 end
 
 ---Draw the rows of `ranges`. An element that fails is reported (warn_draw_error()) and skipped

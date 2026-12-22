@@ -235,8 +235,9 @@ warning is shown (and written to the |rubric-log|).
 Drawing errors ~
 When an element fails to draw (headings, lists, ...), the rest of the buffer
 is still rendered and one warning is shown, with the full error written to
-the |rubric-log|. Each distinct error is shown once per session, not on
-every render. The buffer is drawn in full again once the cause is gone.
+the |rubric-log|. An element that keeps failing is reported once per
+session, not on every render. The buffer is drawn in full again once the
+cause is gone.
 
                                                       *rubric-window-options*
 Window options ~
