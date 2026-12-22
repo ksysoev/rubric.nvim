@@ -27,8 +27,9 @@ Commands and window options:
 
 - `:Rubric enable`, `:Rubric disable`, `:Rubric toggle`: switch rendering for the current buffer.
 - rubric sets `conceallevel` (2) and `concealcursor` (`v`) on windows that show a rendered buffer, and puts the
-  previous values back when rendering is disabled or the window shows another buffer. `conceallevel` 2 also shows other conceal in those windows, such as Neovim's own hiding of code fence lines
-  and link URLs.
+  previous values back when rendering is disabled or the window shows another buffer. Neovim's own tree-sitter
+  conceals of Markdown (code fence lines, backticks, emphasis markers, link URLs) are turned off in rendered buffers,
+  so that text shows as written; other buffers keep them, and `:Rubric disable` brings them back.
 
 ## Configuration
 
