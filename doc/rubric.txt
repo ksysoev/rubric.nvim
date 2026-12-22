@@ -112,7 +112,8 @@ enabled ~
                                                     *rubric-config-filetypes*
 filetypes ~
     The filetypes whose buffers are rendered: a non-empty list of names,
-    default `{ "markdown" }`. Each is read as Markdown. A buffer whose
+    default `{ "markdown" }`. Each is read as Markdown. A compound filetype
+    such as "markdown.pandoc" is rendered when one of its parts is listed. A buffer whose
     filetype changes to one not listed stops being rendered, unless it was
     enabled with |:Rubric-enable|.
 

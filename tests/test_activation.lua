@@ -121,6 +121,24 @@ T["setup() after a lazy load decides again for rendered buffers"] = function()
   eq(has_marks(), false)
 end
 
+T["setup() redraws rendered buffers with the new options"] = function()
+  open_headings()
+  child.lua([[require("rubric").setup({ headings = { h1 = { glyph = "I " } } })]])
+  eq(helpers.marks_on(child, 0)[2].virt_text, { { "I ", "RubricH1" } })
+end
+
+T["renders a compound filetype with a listed part"] = function()
+  open_headings()
+  child.cmd("normal! 7G")
+  child.cmd("set filetype=markdown.pandoc")
+  eq(has_marks(), true)
+  child.lua([[require("rubric").setup({ filetypes = { "pandoc" } })]])
+  child.cmd("set filetype=text.pandoc")
+  eq(has_marks(), true)
+  child.cmd("set filetype=text")
+  eq(has_marks(), false)
+end
+
 T["setup() keeps a buffer enabled with :Rubric enable"] = function()
   child.lua([[require("rubric").setup({ enabled = false })]])
   open_headings()
@@ -176,6 +194,27 @@ T["window options"]["of a split in a new tab page are the user's after disable"]
   eq(winopts(), { 2, "v" })
   child.cmd("Rubric disable")
   eq(winopts(), { 1, "n" })
+end
+
+T["window options"]["of a window opened without entering it are left alone"] = function()
+  child.cmd("setlocal conceallevel=1 concealcursor=n")
+  open_headings()
+  -- Leave the rendered window for one that is not rendered, then open a float from there without
+  -- entering it. The float gets Neovim's values (the global ones), not the rendered window's.
+  child.cmd("vsplit tests/fixtures/heading.txt")
+  child.cmd("setlocal conceallevel=3 concealcursor=nc")
+  child.lua([[
+    local scratch = vim.api.nvim_create_buf(false, true)
+    _G.float = vim.api.nvim_open_win(scratch, false, { relative = "editor", row = 1, col = 1, width = 10, height = 2 })
+  ]])
+  eq(
+    child.lua_get([[{
+      vim.api.nvim_get_option_value("conceallevel", { scope = "local", win = _G.float }),
+      vim.api.nvim_get_option_value("concealcursor", { scope = "local", win = _G.float }),
+    }]]),
+    { 0, "" }
+  )
+  eq(winopts(), { 3, "nc" })
 end
 
 T["window options"]["of a split are the user's after disable"] = function()

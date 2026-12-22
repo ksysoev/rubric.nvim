@@ -96,13 +96,15 @@ function M.sync(win, rendered)
 end
 
 ---A new window split from `from` copies its options, rubric's values included: give it the
----values saved for `from`, so restoring it gives the user's own.
+---values saved for `from`, so restoring it gives the user's own. Only when `to` has rubric's
+---values: `from` is a guess (the window last left), and a window opened without leaving the
+---current one did not copy them. `to` is not marked as set by rubric: restore() then changes it
+---only while it still has rubric's values.
 ---@param from integer
 ---@param to integer
 function M.copy(from, to)
-  if originals[from] and not originals[to] then
+  if originals[from] and not originals[to] and vim.api.nvim_win_is_valid(to) and has_values(to) then
     originals[to] = vim.deepcopy(originals[from])
-    applied[to] = applied[from]
   end
 end
 

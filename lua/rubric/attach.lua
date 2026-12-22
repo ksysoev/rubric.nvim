@@ -271,13 +271,27 @@ function M.toggle(buf)
   return M.enable(buf)
 end
 
+---Whether `filetype` is in `filetypes`. A compound filetype ("markdown.pandoc") is listed when
+---one of its parts is, as Vim matches FileType autocommands.
+---@param filetype string
+---@param filetypes string[]
+---@return boolean
+function M.listed(filetype, filetypes)
+  for _, part in ipairs(vim.split(filetype, ".", { plain = true })) do
+    if vim.tbl_contains(filetypes, part) then
+      return true
+    end
+  end
+  return false
+end
+
 ---Handle a FileType event: render a buffer of a listed filetype, stop rendering one that
 ---got another filetype or that `enabled = false` no longer renders (unless the user enabled it
 ---with :Rubric enable).
 ---@param buf integer
 function M.on_filetype(buf)
   local config = require("rubric.config").get()
-  local wanted = config.enabled and vim.tbl_contains(config.filetypes, vim.bo[buf].filetype)
+  local wanted = config.enabled and M.listed(vim.bo[buf].filetype, config.filetypes)
   local state = attached[buf]
   if wanted and not user_disabled[buf] then
     M.enable(buf, true)
@@ -292,7 +306,12 @@ end
 function M.refresh()
   for _, buf in ipairs(vim.api.nvim_list_bufs()) do
     if vim.api.nvim_buf_is_loaded(buf) then
+      local was_attached = attached[buf] ~= nil
       M.on_filetype(buf)
+      -- enable() does not draw a buffer it renders already: draw it with the new options.
+      if was_attached then
+        render(buf)
+      end
     end
   end
 end
