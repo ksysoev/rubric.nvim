@@ -3,8 +3,8 @@
 Render Markdown in Neovim, in place: the most complete Markdown support, with extensions such as Mermaid diagrams and
 syntax-highlighted code blocks.
 
-> Early development: it renders headings, lists, checkboxes, block quotes, callouts, horizontal rules and code blocks
-> so far. The design and roadmap are in
+> Early development: it renders headings, lists, checkboxes, block quotes, callouts, horizontal rules, code blocks,
+> emphasis, inline code, links and images so far. The design and roadmap are in
 > [issue #1](https://github.com/ksysoev/rubric.nvim/issues/1).
 
 Requires Neovim 0.11 or later, with its bundled `markdown` and `markdown_inline` tree-sitter parsers.
@@ -25,6 +25,15 @@ text, in every mode. Rendering only adds extmarks: the text is never changed.
 - Code blocks show on a background band, with their fences hidden and their language as a label. The code keeps the
   colors of Neovim's tree-sitter highlighting, which needs a parser for the language; names such as `sh`, `js` and
   `yml` are mapped to their parsers by an alias table. Indented code blocks get the band too.
+- Inline elements hide their markers:
+
+  | Markdown                                              | Shown as                                         |
+  | ----------------------------------------------------- | ------------------------------------------------ |
+  | `*a*`, `_a_`, `**a**`, `__a__`, `~~a~~`, also nested  | the text in italic, bold or struck through       |
+  | `` `code` ``                                          | the code on a background                         |
+  | `[text](url)`, `<url>`                                | `↗ text`; the URL is hidden                      |
+  | `[text][ref]`, `[text][]`, `[text]`                   | `↗ text`, when the buffer defines the label      |
+  | `![alt](src)`, `![alt][ref]` (label defined)          | `▨ alt` (the image itself is not shown)          |
 
 Commands and window options:
 
@@ -32,7 +41,7 @@ Commands and window options:
 - rubric sets `conceallevel` (2) and `concealcursor` (`v`) on windows that show a rendered buffer, and puts the
   previous values back when rendering is disabled or the window shows another buffer. Neovim's own tree-sitter
   conceals of Markdown (code fence lines, backticks, emphasis markers, link URLs) are turned off in rendered buffers,
-  so that text shows as written; other buffers keep them, and `:Rubric disable` brings them back.
+  so only what rubric renders itself is hidden; other buffers keep them, and `:Rubric disable` brings them back.
 
 ## Configuration
 
@@ -87,15 +96,27 @@ require("rubric").setup({
       csharp = "c_sharp", kt = "kotlin", viml = "vim", vimscript = "vim", jsonc = "json", docker = "dockerfile",
     },
   },
+  emphasis = { enabled = true, italic = "RubricItalic", bold = "RubricBold", strikethrough = "RubricStrikethrough" },
+  inline_code = { enabled = true, highlight = "RubricInlineCode" },
+  links = { enabled = true, glyph = "↗ ", highlight = "RubricLink" }, -- reference links and autolinks too
+  images = { enabled = true, glyph = "▨ ", highlight = "RubricImage" },
 })
 ```
 
-Every color is a highlight group linked to a standard one by default, so colorschemes apply: `RubricH1` to `RubricH6`
-(`@markup.heading.1.markdown` to `@markup.heading.6.markdown`, which fall back to `@markup.heading`), `RubricBullet`,
-`RubricCheckboxUnchecked`, `RubricCheckboxChecked`, `RubricCheckboxCustom`, `RubricQuote`, `RubricRule`,
-`RubricCalloutNote`, `RubricCalloutTip`, `RubricCalloutImportant`, `RubricCalloutWarning` and `RubricCalloutCaution`
-(the `Diagnostic*` groups), and `RubricCode` (`ColorColumn`) and `RubricCodeLabel` (`@label`) for code blocks. See
-`:help rubric` for the details.
+Highlight groups, each linked to a standard group by default, so colorschemes apply:
+
+- `RubricH1` to `RubricH6`: `@markup.heading.1.markdown` to `@markup.heading.6.markdown` (which fall back to
+  `@markup.heading`).
+- `RubricBullet`, `RubricCheckboxUnchecked`, `RubricCheckboxChecked`, `RubricCheckboxCustom`, `RubricQuote`,
+  `RubricRule`.
+- `RubricCalloutNote`, `RubricCalloutTip`, `RubricCalloutImportant`, `RubricCalloutWarning`, `RubricCalloutCaution`:
+  the `Diagnostic*` groups.
+- `RubricCode`: `ColorColumn`, for the band of a code block. `RubricCodeLabel`: `@label`.
+- `RubricItalic`, `RubricBold`, `RubricStrikethrough`: `@markup.italic`, `@markup.strong`, `@markup.strikethrough`.
+- `RubricInlineCode`: `ColorColumn`, for its background.
+- `RubricLink`, `RubricImage`: `@markup.link.label`.
+
+See `:help rubric` for the details.
 
 ## Development
 

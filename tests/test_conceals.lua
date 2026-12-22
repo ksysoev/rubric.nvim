@@ -1,6 +1,8 @@
 -- Neovim's own tree-sitter Markdown conceals are off in rendered buffers, and only there
 -- (lua/rubric/conceals.lua). These cases run with tree-sitter highlighting on, so they compare
--- the text on the screen, never its colors.
+-- the text on the screen, never its colors. rubric hides emphasis markers, backticks and link
+-- URLs itself (lua/rubric/elements/inline.lua), so the cases run with its inline elements off,
+-- but for the one that shows both at work: what is hidden then is hidden by Neovim.
 
 local MiniTest = require("mini.test")
 local helpers = require("tests.helpers")
@@ -8,7 +10,27 @@ local helpers = require("tests.helpers")
 local eq = MiniTest.expect.equality
 local child = helpers.new_child()
 
-local T = MiniTest.new_set({ hooks = { pre_case = child.setup, post_once = child.stop } })
+-- rubric's inline elements, all off.
+local INLINE_OFF = {
+  emphasis = { enabled = false },
+  inline_code = { enabled = false },
+  links = { enabled = false },
+  images = { enabled = false },
+}
+
+local function inline_off()
+  child.lua("require('rubric').setup(...)", { INLINE_OFF })
+end
+
+local T = MiniTest.new_set({
+  hooks = {
+    pre_case = function()
+      child.setup()
+      inline_off()
+    end,
+    post_once = child.stop,
+  },
+})
 
 local FIXTURE = "tests/fixtures/conceals.md"
 
@@ -148,6 +170,21 @@ T["a rendered buffer shows what Neovim's Markdown queries conceal"] = function()
   eq(has_highlighter(), true)
 end
 
+T["rubric's inline elements hide their own markers, and the rest shows as written"] = function()
+  child.lua("require('rubric').setup()")
+  open()
+  local text = wait_screen(function(screen)
+    return has(screen, "Some emphasis and strong text.")
+  end)
+  eq(has(text, "Some emphasis and strong text."), true)
+  eq(has(text, "A code span and a ↗ link."), true)
+  -- What rubric does not render is not hidden by Neovim either.
+  eq(has(text, "&amp;"), true)
+  -- The fence is hidden by rubric's code block, which keeps its line.
+  eq(has(text, FENCE), false)
+  eq(conceal_lines_marks(), 0)
+end
+
 T["a rendered buffer's highlighter does not compute concealed lines"] = function()
   open()
   expect_markers_shown()
@@ -168,7 +205,7 @@ T["the global queries and other buffers keep their conceals"] = function()
   eq({ conceal_directives("markdown"), conceal_directives("markdown_inline") }, before)
 
   -- A second Markdown buffer that rubric does not render.
-  child.lua("require('rubric').setup({ enabled = false })")
+  child.lua("require('rubric').setup(vim.tbl_extend('error', { enabled = false }, ...))", { INLINE_OFF })
   local copy = child.fn.tempname() .. ".md"
   child.fn.writefile(child.fn.readfile(FIXTURE), copy)
   open(copy)
