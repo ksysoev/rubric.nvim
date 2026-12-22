@@ -17,7 +17,7 @@ T[":Rubric with an unknown subcommand"] = function()
   child.cmd("Rubric foo")
   eq(helpers.notifications(child), {
     {
-      msg = "[rubric] unknown subcommand 'foo'. Available: disable, enable, health, toggle, version",
+      msg = "[rubric] unknown subcommand 'foo'. Available: checkbox, disable, enable, health, toggle, version",
       level = vim.log.levels.ERROR,
     },
   })
@@ -27,14 +27,15 @@ T[":Rubric without a subcommand shows the usage"] = function()
   child.cmd("Rubric")
   eq(helpers.notifications(child), {
     {
-      msg = "[rubric] usage: :Rubric <subcommand> [args]. Subcommands: disable, enable, health, toggle, version",
+      msg = "[rubric] usage: :Rubric <subcommand> [args]. Subcommands: checkbox, disable, enable, health, toggle, version",
       level = vim.log.levels.INFO,
     },
   })
 end
 
 T["completes subcommands"] = function()
-  eq(child.fn.getcompletion("Rubric ", "cmdline"), { "disable", "enable", "health", "toggle", "version" })
+  eq(child.fn.getcompletion("Rubric ", "cmdline"), { "checkbox", "disable", "enable", "health", "toggle", "version" })
+  eq(child.fn.getcompletion("Rubric c", "cmdline"), { "checkbox" })
   eq(child.fn.getcompletion("Rubric v", "cmdline"), { "version" })
 end
 
