@@ -192,6 +192,29 @@ local function inline_between(roots, first, last)
   return nodes
 end
 
+---What already failed to draw ("headings", "the buffer"): each is reported once. Not by
+---message: one that carries a row or an address would be new on every render.
+---@type table<string, boolean>
+local draw_failed = {}
+
+---Report a caught drawing error, once for each `what`: a warning to the user and the full
+---error in the log. Never throws (it runs in the parse callback of M.render): a report that
+---fails is dropped.
+---@param what string what could not be drawn, e.g. "headings" or "the buffer"
+---@param err any the caught error
+local function warn_draw_error(what, err)
+  if draw_failed[what] then
+    return
+  end
+  draw_failed[what] = true
+  local util = require("rubric.util")
+  pcall(require("rubric.log").warn, "render: cannot draw %s: %s", what, tostring(err))
+  -- vim.notify() may be a plugin's.
+  pcall(util.notify, ("render: cannot draw %s: %s"):format(what, util.error_message(err)), vim.log.levels.WARN)
+end
+
+---Draw the rows of `ranges`. An element that fails is reported (warn_draw_error()) and skipped
+---for the rest of this draw: the other elements are still drawn.
 ---@param buf integer
 ---@param parser vim.treesitter.LanguageTree the `markdown` parser
 ---@param tree TSTree its tree
@@ -215,9 +238,14 @@ local function draw(buf, parser, tree, ranges, reveal)
     }, Context)
   end
   for _, name in ipairs(ELEMENTS) do
-    local element = require(name)
-    for _, ctx in ipairs(contexts) do
-      element.render(ctx)
+    local ok, err = pcall(function()
+      local element = require(name)
+      for _, ctx in ipairs(contexts) do
+        element.render(ctx)
+      end
+    end)
+    if not ok then
+      warn_draw_error(name:match("[^.]+$"), err)
     end
   end
 end
@@ -278,6 +306,7 @@ end
 
 ---Parse the visible part of `buf` and draw it. `on_done`, if given, is called with the revealed
 ---row once the marks are drawn: at once when the tree is up to date, later otherwise.
+---An error while drawing is caught and reported once, and `on_done` is still called.
 ---@param buf integer
 ---@param is_current fun(): boolean whether the buffer should still be drawn when parsing ends
 ---@param on_done? fun(reveal: integer|nil)
@@ -307,7 +336,12 @@ function M.render(buf, is_current, on_done)
     local reveal = M.reveal_row(buf)
     local tree = parser:trees()[1]
     if tree then
-      draw(buf, parser, tree, M.ranges(buf), reveal)
+      -- An error that leaves this callback keeps the range marked as being parsed in the
+      -- LanguageTree, so no later parse of it would draw: catch it here.
+      local ok, draw_err = pcall(draw, buf, parser, tree, M.ranges(buf), reveal)
+      if not ok then
+        warn_draw_error("the buffer", draw_err)
+      end
     end
     if on_done then
       on_done(reveal)
