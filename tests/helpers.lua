@@ -48,6 +48,75 @@ function M.edit(child, path)
   child.cmd("setlocal syntax=OFF")
 end
 
+---Rows (0-based, sorted, each once) of the child's buffer `buf` (default: current) that have
+---rubric extmarks.
+---@param child table
+---@param buf? integer
+---@return integer[]
+function M.mark_rows(child, buf)
+  return child.lua(
+    [=[
+      local buf = ... or 0
+      local ns = vim.api.nvim_get_namespaces().rubric
+      local rows, seen = {}, {}
+      if ns then
+        for _, mark in ipairs(vim.api.nvim_buf_get_extmarks(buf, ns, 0, -1, {})) do
+          if not seen[mark[2]] then
+            seen[mark[2]] = true
+            rows[#rows + 1] = mark[2]
+          end
+        end
+      end
+      table.sort(rows)
+      return rows
+    ]=],
+    { buf }
+  )
+end
+
+---The details of rubric's extmarks on `row` (0-based) of the current buffer, in placing order.
+---@param child table
+---@param row integer
+---@return table[]
+function M.marks_on(child, row)
+  return child.lua(
+    [[
+      local row = ...
+      local ns = vim.api.nvim_get_namespaces().rubric
+      local out = {}
+      local marks = vim.api.nvim_buf_get_extmarks(0, ns, { row, 0 }, { row, -1 }, { details = true })
+      -- Extmark ids grow, so sorting by id gives the placing order.
+      table.sort(marks, function(a, b)
+        return a[1] < b[1]
+      end)
+      for _, mark in ipairs(marks) do
+        local d = mark[4]
+        out[#out + 1] = {
+          col = mark[3],
+          end_col = d.end_col,
+          conceal = d.conceal,
+          hl_group = d.hl_group,
+          virt_text = d.virt_text,
+        }
+      end
+      return out
+    ]],
+    { row }
+  )
+end
+
+---Wait in the child, up to `timeout` ms (default 2000), until `cond` (Lua code returning a
+---boolean, run in the child) holds. Errors when it does not.
+---@param child table
+---@param cond string
+---@param timeout? integer
+function M.wait(child, cond, timeout)
+  local ok = child.lua(("return vim.wait(%d, function() return %s end, 10)"):format(timeout or 2000, cond))
+  if not ok then
+    error("timed out waiting for: " .. cond, 2)
+  end
+end
+
 ---Expect the child's screen to equal its reference screenshot in tests/screenshots/, named
 ---after the case. RUBRIC_UPDATE_SCREENSHOTS=1 rewrites the reference instead.
 ---@param child table

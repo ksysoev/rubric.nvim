@@ -1,0 +1,223 @@
+---@brief The drawing core: parse the visible part of a buffer and draw its elements as extmarks.
+--- Only the lines each window shows, plus MARGIN lines around them, are drawn. Parsing is
+--- asynchronous (LanguageTree:parse() with a callback), so a large file does not block the UI.
+--- The cursor line of the current window gets no marks at all: it shows its original text.
+--- Elements live in lua/rubric/elements/ and draw through a rubric.render.Context.
+
+local M = {}
+
+---Lines drawn above and below each window's visible range.
+M.MARGIN = 100
+
+M.ns = vim.api.nvim_create_namespace("rubric")
+
+-- The parsers rubric reads Markdown with: `markdown` for blocks, `markdown_inline` for inline
+-- elements. Both ship with Neovim.
+local PARSERS = { "markdown", "markdown_inline" }
+
+-- Element modules, in drawing order.
+local ELEMENTS = { "rubric.elements.headings" }
+
+---@type boolean|nil
+local parsers_found
+---@type string|nil
+local parsers_error
+
+---Whether both parsers can be loaded. Checked once per session.
+---@return boolean ok
+---@return string|nil err which parser is missing
+function M.parsers_ok()
+  if parsers_found == nil then
+    parsers_found = true
+    for _, lang in ipairs(PARSERS) do
+      -- 0.11 returns nil and a message for a missing parser; some versions throw instead.
+      local ok, added = pcall(vim.treesitter.language.add, lang)
+      if not (ok and added) then
+        parsers_found = false
+        parsers_error = ("tree-sitter parser %s not found"):format(lang)
+        break
+      end
+    end
+  end
+  return parsers_found, parsers_error
+end
+
+---@class rubric.render.Context
+---@field buf integer
+---@field root TSNode root of the `markdown` tree
+---@field first integer first row to draw, 0-based
+---@field last integer row after the last one to draw, 0-based exclusive
+---@field reveal integer|nil row that shows its original text
+---@field config rubric.Config
+local Context = {}
+Context.__index = Context
+
+---Place an extmark in rubric's namespace, unless `row` is the revealed row.
+---@param row integer 0-based
+---@param col integer 0-based
+---@param opts vim.api.keyset.set_extmark
+function Context:mark(row, col, opts)
+  if row == self.reveal then
+    return
+  end
+  opts.strict = false
+  vim.api.nvim_buf_set_extmark(self.buf, M.ns, row, col, opts)
+end
+
+---The text of `row`.
+---@param row integer 0-based
+---@return string
+function Context:line(row)
+  return vim.api.nvim_buf_get_lines(self.buf, row, row + 1, false)[1] or ""
+end
+
+---The row ranges to draw in `buf`: each window's visible range with MARGIN around it, sorted
+---and merged. Empty when no window shows the buffer.
+---@param buf integer
+---@return { [1]: integer, [2]: integer }[] 0-based, end exclusive
+function M.ranges(buf)
+  local count = vim.api.nvim_buf_line_count(buf)
+  local ranges = {}
+  for _, win in ipairs(vim.fn.win_findbuf(buf)) do
+    local top = vim.fn.line("w0", win) - 1
+    local bot = vim.fn.line("w$", win)
+    ranges[#ranges + 1] = { math.max(0, top - M.MARGIN), math.min(count, bot + M.MARGIN) }
+  end
+  table.sort(ranges, function(a, b)
+    return a[1] < b[1]
+  end)
+  local merged = {}
+  for _, range in ipairs(ranges) do
+    local prev = merged[#merged]
+    if prev and range[1] <= prev[2] then
+      prev[2] = math.max(prev[2], range[2])
+    else
+      merged[#merged + 1] = { range[1], range[2] }
+    end
+  end
+  return merged
+end
+
+---The row the current window's cursor is on, when that window shows `buf`.
+---@param buf integer
+---@return integer|nil 0-based
+function M.reveal_row(buf)
+  local win = vim.api.nvim_get_current_win()
+  if vim.api.nvim_win_get_buf(win) ~= buf then
+    return nil
+  end
+  return vim.api.nvim_win_get_cursor(win)[1] - 1
+end
+
+---Remove every rubric mark from `buf`.
+---@param buf integer
+function M.clear(buf)
+  if vim.api.nvim_buf_is_valid(buf) then
+    vim.api.nvim_buf_clear_namespace(buf, M.ns, 0, -1)
+  end
+end
+
+local function draw(buf, tree, ranges, reveal)
+  M.clear(buf)
+  local config = require("rubric.config").get()
+  local root = tree:root()
+  for _, name in ipairs(ELEMENTS) do
+    local element = require(name)
+    for _, range in ipairs(ranges) do
+      local ctx = setmetatable({
+        buf = buf,
+        root = root,
+        first = range[1],
+        last = range[2],
+        reveal = reveal,
+        config = config,
+      }, Context)
+      element.render(ctx)
+    end
+  end
+end
+
+---Markdown parsers of buffers whose own tree-sitter language is another one, by buffer.
+---@type table<integer, vim.treesitter.LanguageTree>
+local own_parsers = {}
+
+---The `markdown` parser of `buf`. A buffer whose filetype maps to markdown shares Neovim's
+---parser (the one highlighting uses). Any other buffer (a listed filetype such as "quarto",
+---or one enabled by :Rubric enable) gets a parser of rubric's own: get_parser() with another
+---language would replace the buffer's cached parser, taking it from its other users.
+---vim.treesitter._create_parser() is the only way to get a buffer parser that follows edits
+---without that cache (0.11 and 0.12); it is private, so it is called in a pcall.
+---@param buf integer
+---@return vim.treesitter.LanguageTree|nil
+local function get_parser(buf)
+  if vim.treesitter.language.get_lang(vim.bo[buf].filetype) == "markdown" then
+    return vim.treesitter.get_parser(buf, "markdown", { error = false })
+  end
+  if not own_parsers[buf] then
+    local ok, parser = pcall(vim.treesitter._create_parser, buf, "markdown")
+    if not ok or not parser then
+      require("rubric.log").warn("render: cannot create a markdown parser for buffer %d: %s", buf, parser)
+      return nil
+    end
+    own_parsers[buf] = parser
+  end
+  return own_parsers[buf]
+end
+
+---Drop rubric's own parser of `buf`: its buffer is unloaded, which detaches the parser.
+---@param buf integer
+function M.forget(buf)
+  own_parsers[buf] = nil
+end
+
+---Buffers whose parse failed, so the failure is logged once per buffer.
+---@type table<integer, boolean>
+local parse_failed = {}
+
+local function warn_parse_error(buf, err)
+  if not parse_failed[buf] then
+    parse_failed[buf] = true
+    require("rubric.log").warn("render: parsing buffer %d failed: %s", buf, tostring(err))
+  end
+end
+
+---Parse the visible part of `buf` and draw it. `on_done`, if given, is called with the revealed
+---row once the marks are drawn: at once when the tree is up to date, later otherwise.
+---@param buf integer
+---@param is_current fun(): boolean whether the buffer should still be drawn when parsing ends
+---@param on_done? fun(reveal: integer|nil)
+function M.render(buf, is_current, on_done)
+  local ranges = M.ranges(buf)
+  if #ranges == 0 then
+    return
+  end
+  local parser = get_parser(buf)
+  if not parser then
+    return
+  end
+  parser:parse({ ranges[1][1], ranges[#ranges][2] }, function(err, trees)
+    if not vim.api.nvim_buf_is_valid(buf) or not is_current() then
+      return
+    end
+    if err or not trees then
+      -- E.g. "TIMEOUT" past 'redrawtime'. Keep the marks drawn before, and report the attempt
+      -- as done, so moving the cursor on the same line does not parse again and again.
+      warn_parse_error(buf, err)
+      if on_done then
+        on_done(M.reveal_row(buf))
+      end
+      return
+    end
+    -- Ranges and the cursor are read again: they may have moved while the parse ran.
+    local reveal = M.reveal_row(buf)
+    local tree = parser:trees()[1]
+    if tree then
+      draw(buf, tree, M.ranges(buf), reveal)
+    end
+    if on_done then
+      on_done(reveal)
+    end
+  end)
+end
+
+return M

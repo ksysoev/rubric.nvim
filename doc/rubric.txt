@@ -5,11 +5,13 @@ CONTENTS                                                     *rubric-contents*
 
   1. Introduction .......................................... |rubric-introduction|
   2. Setup ................................................. |rubric-setup|
-  3. Configuration ......................................... |rubric-config|
-  4. Commands .............................................. |rubric-commands|
-  5. Health ................................................ |rubric-health|
-  6. Log file .............................................. |rubric-log|
-  7. Lua API ............................................... |rubric-api|
+  3. Rendering ............................................. |rubric-rendering|
+  4. Configuration ......................................... |rubric-config|
+  5. Commands .............................................. |rubric-commands|
+  6. Highlight groups ...................................... |rubric-highlights|
+  7. Health ................................................ |rubric-health|
+  8. Log file .............................................. |rubric-log|
+  9. Lua API ............................................... |rubric-api|
 
 ==============================================================================
 1. INTRODUCTION                                 *rubric* *rubric-introduction*
@@ -18,7 +20,7 @@ rubric.nvim renders Markdown in Neovim, in place: the most complete Markdown
 support, with extensions such as Mermaid diagrams and syntax-highlighted code
 blocks.
 
-This plugin is in early development and renders nothing yet. See the
+This plugin is in early development: it renders headings so far. See the
 roadmap: https://github.com/ksysoev/rubric.nvim/issues/1
 
 Requires Neovim >= 0.11, with its bundled tree-sitter parsers `markdown` and
@@ -32,29 +34,126 @@ rubric loads none of its modules at startup; they load on first use. >lua
     require("rubric").setup({})
 <
 ==============================================================================
-3. CONFIGURATION                                               *rubric-config*
+                                                           *rubric-activation*
+3. RENDERING                                               *rubric-rendering*
+
+A buffer whose 'filetype' is in |rubric-config-filetypes| is rendered when it
+opens, with no setup() call. |rubric-config-enabled| turns that off, and
+|:Rubric-enable|, |:Rubric-disable| and |:Rubric-toggle| switch one buffer.
+
+Rendering draws extmarks in the "rubric" namespace and never changes the
+text: `:write` writes the same file with rendering on and off. The cursor
+line shows its original text, in every mode; moving away renders it again.
+Extmarks belong to a buffer, not to a window, so when a buffer is shown in
+two windows the cursor line of the current window is the one shown raw, in
+both windows.
+
+Only the lines the windows show, plus 100 lines around them, are drawn;
+scrolling draws the new lines. After an edit the buffer is drawn again
+100 ms after the last change. rubric parses in the background, so its own
+work does not block the editor (see |rubric-window-options| for the cost
+of 'conceallevel' on very large files).
+
+Headings ~
+An ATX heading (`#` to `######`) shows its level's glyph in place of its `#`
+marks, and its line takes the level's highlight. A setext heading (text
+underlined with `===` or `---`) is highlighted as a level 1 or level 2
+heading. See |rubric-config-headings|.
+
+Parsers ~
+rubric reads Markdown with the `markdown` and `markdown_inline` tree-sitter
+parsers Neovim ships. When one is missing, buffers stay as they are and one
+warning is shown (and written to the |rubric-log|).
+
+                                                      *rubric-window-options*
+Window options ~
+A window that shows a rendered buffer gets 'conceallevel' 2 and
+'concealcursor' "v" (window-local). With "v", the other lines of a Visual
+selection stay rendered. The window's previous values come back when
+rendering is disabled and when the window shows another buffer, unless
+something else (that buffer's filetype plugin) has set them since.
+
+'conceallevel' 2 also turns on the conceal of other highlighting in the
+window: Neovim's own tree-sitter highlighting of Markdown hides the fence
+lines of code blocks and the URLs of links, for example. It also makes that
+highlighting slower on very large files: with 'conceallevel' above 0 Neovim
+works out which lines it conceals as it draws, which blocks opening a
+50,000-line file for about 400 ms and each edit for about 90 ms (`:set
+conceallevel=2` without rubric does the same).
+
+==============================================================================
+4. CONFIGURATION                                               *rubric-config*
 
 Pass a table to |rubric.setup()|. Each call starts from the defaults again.
+`enabled` and `filetypes` apply to the buffers already open too, except one
+switched with |:Rubric-enable| or |:Rubric-disable|, which keeps that choice.
 An invalid option keeps the previous config and shows an error; an unknown
 one shows a warning.
 
 Defaults: >lua
     {
       log_level = "warn",
+      enabled = true,
+      filetypes = { "markdown" },
+      headings = {
+        h1 = { glyph = "◉ ", highlight = "RubricH1" },
+        h2 = { glyph = "◎ ", highlight = "RubricH2" },
+        h3 = { glyph = "○ ", highlight = "RubricH3" },
+        h4 = { glyph = "◆ ", highlight = "RubricH4" },
+        h5 = { glyph = "◇ ", highlight = "RubricH5" },
+        h6 = { glyph = "• ", highlight = "RubricH6" },
+      },
     }
 <
+Tables merge: `headings = { h1 = { glyph = "# " } }` changes the level 1
+glyph only. Lists, like `filetypes`, replace the default.
+
                                                     *rubric-config-log_level*
 log_level ~
     The level of the log file (|rubric-log|): one of "trace", "debug",
     "info", "warn", "error", "off", or a |vim.log.levels| number.
     `$RUBRIC_LOG_LEVEL` overrides it.
 
+                                                      *rubric-config-enabled*
+enabled ~
+    Render buffers of the |rubric-config-filetypes| when they open (boolean,
+    default `true`). With `false`, |:Rubric-enable| still renders a buffer.
+
+                                                    *rubric-config-filetypes*
+filetypes ~
+    The filetypes whose buffers are rendered: a non-empty list of names,
+    default `{ "markdown" }`. Each is read as Markdown. A compound filetype
+    such as "markdown.pandoc" is rendered when it is listed, or one of its
+    parts is. A buffer whose filetype changes to one not listed stops being
+    rendered, unless it was enabled with |:Rubric-enable|.
+
+                                                     *rubric-config-headings*
+headings ~
+    Per level, `h1` to `h6`:
+    • `glyph`: the text shown in place of the `#` marks and the space after
+      them, e.g. "◉ ". "" shows nothing.
+    • `highlight`: the highlight group of the heading line and its glyph,
+      default `RubricH1` to `RubricH6` (|rubric-highlights|).
+
 ==============================================================================
-4. COMMANDS                                                  *rubric-commands*
+5. COMMANDS                                                  *rubric-commands*
 
                                                                      *:Rubric*
 :Rubric {subcommand} [args]
     Run a subcommand. Without one, list the subcommands.
+
+:Rubric enable                                         *:Rubric-enable*
+    Render the current buffer, whatever its filetype and |rubric-config|.
+    It stays rendered when it is loaded again or its filetype changes, until
+    |:Rubric-disable|.
+
+:Rubric disable                                       *:Rubric-disable*
+    Stop rendering the current buffer: it looks as without rubric, and its
+    windows get their options back. It stays disabled when its filetype is
+    set again, until |:Rubric-enable|.
+
+:Rubric toggle                                         *:Rubric-toggle*
+    Enable or disable the current buffer.
 
 :Rubric health                                         *:Rubric-health*
     Run `:checkhealth rubric`.
@@ -63,19 +162,36 @@ log_level ~
     Show rubric's version (|rubric.version()|).
 
 ==============================================================================
-5. HEALTH                                                      *rubric-health*
+6. HIGHLIGHT GROUPS                                        *rubric-highlights*
+
+Every color is a highlight group linked to a standard group by default, so
+colorschemes apply. Override one with |nvim_set_hl()| or `:highlight`.
+
+  Group        Default link                  Used for ~
+  RubricH1     @markup.heading.1.markdown    level 1 heading and glyph
+  RubricH2     @markup.heading.2.markdown    level 2
+  RubricH3     @markup.heading.3.markdown    level 3
+  RubricH4     @markup.heading.4.markdown    level 4
+  RubricH5     @markup.heading.5.markdown    level 5
+  RubricH6     @markup.heading.6.markdown    level 6
+
+A group a colorscheme does not define falls back to `@markup.heading`, which
+the default colorscheme links to |hl-Title|.
+
+==============================================================================
+7. HEALTH                                                      *rubric-health*
 
 `:checkhealth rubric` checks the Neovim version, the tree-sitter parsers and
 the config, and shows the log file and the version.
 
 ==============================================================================
-6. LOG FILE                                                       *rubric-log*
+8. LOG FILE                                                       *rubric-log*
 
 rubric logs to `stdpath("log")/rubric.log`, at the level of
 |rubric-config-log_level|, or of `$RUBRIC_LOG_LEVEL` when it is set.
 
 ==============================================================================
-7. LUA API                                                        *rubric-api*
+9. LUA API                                                        *rubric-api*
 
 rubric.setup({opts})                                          *rubric.setup()*
     Configure rubric (|rubric-config|). Returns true, or nil and the error.

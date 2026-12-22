@@ -1,0 +1,331 @@
+---@brief Which buffers are rendered, and when they are drawn again.
+--- plugin/rubric.lua calls `on_filetype()` for every FileType event; the :Rubric enable, disable
+--- and toggle subcommands call `enable()`, `disable()` and `toggle()`. A rendered buffer is drawn
+--- again when its text changes (after DEBOUNCE_MS), when the cursor moves to another line, when a
+--- window showing it scrolls or is resized, and when the current window changes (the cursor line
+--- of the current window is the one that shows its original text). See |rubric-activation|.
+
+local M = {}
+
+---Delay between the last change of the text and drawing again.
+M.DEBOUNCE_MS = 100
+
+---@class rubric.attach.State
+---@field timer? uv.uv_timer_t debounce timer
+---@field reveal? integer|false row revealed by the last draw (false: none)
+---@field auto boolean enabled because of its filetype, rather than by :Rubric enable
+
+---Rendered buffers.
+---@type table<integer, rubric.attach.State>
+local attached = {}
+
+---Buffers the user disabled with :Rubric disable or toggle: a later FileType event leaves them
+---alone.
+---@type table<integer, boolean>
+local user_disabled = {}
+
+---Buffers the user enabled with :Rubric enable or toggle: they stay rendered when they are
+---loaded again (`:edit`) or get another filetype.
+---@type table<integer, boolean>
+local user_enabled = {}
+
+local warned = false
+
+local function render(buf)
+  local state = attached[buf]
+  if not state then
+    return
+  end
+  require("rubric.render").render(buf, function()
+    return attached[buf] == state
+  end, function(reveal)
+    state.reveal = reveal or false
+  end)
+end
+
+local function stop_timer(state)
+  if state.timer then
+    state.timer:stop()
+    state.timer:close()
+    state.timer = nil
+  end
+end
+
+local function render_later(buf)
+  local state = attached[buf]
+  if not state then
+    return
+  end
+  if not state.timer then
+    state.timer = assert(vim.uv.new_timer())
+  end
+  state.timer:stop()
+  state.timer:start(
+    M.DEBOUNCE_MS,
+    0,
+    vim.schedule_wrap(function()
+      render(buf)
+    end)
+  )
+end
+
+-- The cursor moved: draw again only when it reached another line, so typing does not redraw on
+-- every key (TextChangedI does, after the debounce).
+local function on_cursor_moved(buf)
+  local state = attached[buf]
+  if state and state.reveal ~= require("rubric.render").reveal_row(buf) then
+    render(buf)
+  end
+end
+
+---Whether `buf` is rendered.
+---@param buf integer
+---@return boolean
+function M.is_enabled(buf)
+  return attached[buf] ~= nil
+end
+
+local function sync_windows(buf)
+  local winopts = require("rubric.winopts")
+  for _, win in ipairs(vim.fn.win_findbuf(buf)) do
+    winopts.sync(win, attached[buf] ~= nil)
+  end
+end
+
+---Draw every rendered buffer that a window shows: the revealed line follows the current window.
+local function render_visible()
+  for buf in pairs(attached) do
+    if #vim.fn.win_findbuf(buf) > 0 then
+      render(buf)
+    end
+  end
+end
+
+---Windows in a WinScrolled or WinResized event (`v:event` keys that are window ids).
+local function event_windows()
+  local wins = {}
+  for key in pairs(vim.v.event) do
+    local win = tonumber(key)
+    if win and vim.api.nvim_win_is_valid(win) then
+      wins[#wins + 1] = win
+    end
+  end
+  return wins
+end
+
+local function on_scrolled()
+  local seen = {}
+  for _, win in ipairs(event_windows()) do
+    local buf = vim.api.nvim_win_get_buf(win)
+    if attached[buf] and not seen[buf] then
+      seen[buf] = true
+      render(buf)
+    end
+  end
+end
+
+local function on_win_enter()
+  local win = vim.api.nvim_get_current_win()
+  require("rubric.winopts").sync(win, attached[vim.api.nvim_win_get_buf(win)] ~= nil)
+  render_visible()
+end
+
+local global_group
+
+---The window current before the last WinLeave.
+---@type integer|nil
+local last_window
+
+-- Autocommands for every window, created on the first enable().
+local function create_global_autocmds()
+  if global_group then
+    return
+  end
+  global_group = vim.api.nvim_create_augroup("rubric", { clear = true })
+  local function add(events, callback)
+    vim.api.nvim_create_autocmd(events, {
+      group = global_group,
+      callback = function()
+        callback()
+      end,
+    })
+  end
+  add({ "BufWinEnter", "WinEnter" }, on_win_enter)
+  add({ "WinScrolled", "WinResized" }, on_scrolled)
+  -- A split copies the options of the window it was split from, rubric's among them. That window
+  -- is the one last left: `winnr("#")` does not find it from a new tab page (`:tab split`).
+  add("WinLeave", function()
+    last_window = vim.api.nvim_get_current_win()
+  end)
+  add("WinNew", function()
+    if last_window then
+      require("rubric.winopts").copy(last_window, vim.api.nvim_get_current_win())
+    end
+  end)
+  -- Also for disabled buffers: unloading detaches rubric's own parser, which must not be reused.
+  vim.api.nvim_create_autocmd("BufUnload", {
+    group = global_group,
+    callback = function(args)
+      require("rubric.render").forget(args.buf)
+    end,
+  })
+  vim.api.nvim_create_autocmd("WinClosed", {
+    group = global_group,
+    callback = function(args)
+      require("rubric.winopts").forget(tonumber(args.match) or -1)
+    end,
+  })
+  add("ColorScheme", function()
+    require("rubric.highlights").setup()
+  end)
+end
+
+local function buffer_group(buf)
+  return "rubric.buf." .. buf
+end
+
+local function create_buffer_autocmds(buf)
+  local group = vim.api.nvim_create_augroup(buffer_group(buf), { clear = true })
+  local function add(events, callback)
+    vim.api.nvim_create_autocmd(events, {
+      group = group,
+      buffer = buf,
+      callback = function()
+        callback(buf)
+      end,
+    })
+  end
+  add({ "TextChanged", "TextChangedI", "TextChangedP" }, render_later)
+  add({ "CursorMoved", "CursorMovedI" }, on_cursor_moved)
+  -- Buffer numbers are not reused, so `user_disabled` and `user_enabled` need no cleanup.
+  add("BufUnload", M.detach)
+end
+
+---Stop rendering `buf`: remove its marks and autocommands, restore its windows' options. Unlike
+---disable(), a later FileType event may render it again.
+---@param buf integer
+function M.detach(buf)
+  local state = attached[buf]
+  if not state then
+    return
+  end
+  attached[buf] = nil
+  stop_timer(state)
+  pcall(vim.api.nvim_del_augroup_by_name, buffer_group(buf))
+  require("rubric.render").clear(buf)
+  if vim.api.nvim_buf_is_valid(buf) then
+    sync_windows(buf)
+  end
+end
+
+-- One warning per session for buffers opened with a missing parser; :Rubric enable is asked for,
+-- so it warns every time.
+local function warn_missing_parser(err, auto)
+  require("rubric.log").warn("not rendering: %s", err)
+  if not warned or not auto then
+    warned = true
+    require("rubric.util").notify(err .. ": Markdown is not rendered", vim.log.levels.WARN)
+  end
+end
+
+---Render `buf`. Does nothing when it is rendered already.
+---@param buf? integer default: the current buffer
+---@param auto? boolean enabled because of its filetype
+---@return boolean ok false when a parser is missing: the buffer stays raw, and a warning is shown
+function M.enable(buf, auto)
+  buf = buf or vim.api.nvim_get_current_buf()
+  if not auto then
+    user_disabled[buf] = nil
+    user_enabled[buf] = true
+  end
+  if attached[buf] then
+    attached[buf].auto = attached[buf].auto and auto == true
+    return true
+  end
+  local ok, err = require("rubric.render").parsers_ok()
+  if not ok then
+    warn_missing_parser(err --[[@as string]], auto)
+    return false
+  end
+  require("rubric.highlights").setup()
+  create_global_autocmds()
+  attached[buf] = { auto = auto == true, reveal = false }
+  create_buffer_autocmds(buf)
+  sync_windows(buf)
+  render(buf)
+  return true
+end
+
+---Stop rendering `buf` until :Rubric enable or toggle.
+---@param buf? integer default: the current buffer
+---@return boolean ok
+function M.disable(buf)
+  buf = buf or vim.api.nvim_get_current_buf()
+  user_disabled[buf] = true
+  user_enabled[buf] = nil
+  M.detach(buf)
+  return true
+end
+
+---Enable or disable `buf`.
+---@param buf? integer default: the current buffer
+---@return boolean ok
+function M.toggle(buf)
+  buf = buf or vim.api.nvim_get_current_buf()
+  if attached[buf] then
+    return M.disable(buf)
+  end
+  return M.enable(buf)
+end
+
+---Whether `filetype` is in `filetypes`. A compound filetype ("markdown.pandoc") is listed when
+---it is, or one of its parts is, as Vim matches FileType autocommands.
+---@param filetype string
+---@param filetypes string[]
+---@return boolean
+function M.listed(filetype, filetypes)
+  if vim.tbl_contains(filetypes, filetype) then
+    return true
+  end
+  for _, part in ipairs(vim.split(filetype, ".", { plain = true })) do
+    if vim.tbl_contains(filetypes, part) then
+      return true
+    end
+  end
+  return false
+end
+
+---Handle a FileType event: render a buffer of a listed filetype, stop rendering one that
+---got another filetype or that `enabled = false` no longer renders (unless the user enabled it
+---with :Rubric enable).
+---@param buf integer
+function M.on_filetype(buf)
+  local config = require("rubric.config").get()
+  local wanted = config.enabled and M.listed(vim.bo[buf].filetype, config.filetypes)
+  local state = attached[buf]
+  if user_enabled[buf] then
+    M.enable(buf)
+  elseif wanted and not user_disabled[buf] then
+    M.enable(buf, true)
+  elseif state and state.auto and not wanted then
+    M.detach(buf)
+  end
+end
+
+---Decide again for every loaded buffer, after setup() changed the options: a lazy-loaded plugin
+---may have rendered buffers with the defaults before setup() ran. Buffers the user enabled or
+---disabled keep that choice.
+function M.refresh()
+  for _, buf in ipairs(vim.api.nvim_list_bufs()) do
+    if vim.api.nvim_buf_is_loaded(buf) then
+      local was_attached = attached[buf] ~= nil
+      M.on_filetype(buf)
+      -- enable() does not draw a buffer it renders already: draw it with the new options.
+      if was_attached then
+        render(buf)
+      end
+    end
+  end
+end
+
+return M

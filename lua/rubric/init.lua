@@ -9,7 +9,13 @@ local M = {}
 ---@return boolean|nil ok
 ---@return string|nil err validation error, also shown to the user
 function M.setup(opts)
-  return require("rubric.config").setup(opts)
+  local ok, err = require("rubric.config").setup(opts)
+  -- Only when rendering has started: before that, nothing is rendered with the old options.
+  local attach = package.loaded["rubric.attach"]
+  if ok and attach then
+    attach.refresh()
+  end
+  return ok, err
 end
 
 ---rubric's version: the release it was installed from, or "dev". See |rubric.version()|.
