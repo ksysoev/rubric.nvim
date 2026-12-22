@@ -20,8 +20,9 @@ rubric.nvim renders Markdown in Neovim, in place: the most complete Markdown
 support, with extensions such as Mermaid diagrams and syntax-highlighted code
 blocks.
 
-This plugin is in early development: it renders headings so far. See the
-roadmap: https://github.com/ksysoev/rubric.nvim/issues/1
+This plugin is in early development: it renders headings, lists, checkboxes,
+block quotes, callouts and horizontal rules so far. See the roadmap:
+https://github.com/ksysoev/rubric.nvim/issues/1
 
 Requires Neovim >= 0.11, with its bundled tree-sitter parsers `markdown` and
 `markdown_inline`. rubric has no plugin dependencies.
@@ -58,6 +59,65 @@ An ATX heading (`#` to `######`) shows its level's glyph in place of its `#`
 marks, and its line takes the level's highlight. A setext heading (text
 underlined with `===` or `---`) is highlighted as a level 1 or level 2
 heading. See |rubric-config-headings|.
+
+                                                               *rubric-lists*
+Lists ~
+A bullet (`-`, `*` or `+`) shows a glyph in its place. The glyph tells the
+nesting level: the number of lists around the item, ordered ones included.
+After the last glyph the first comes again. The number of an ordered item
+stays as written. See |rubric-config-bullets|.
+
+                                                          *rubric-checkboxes*
+Checkboxes ~
+A task item shows the glyph of its state in place of its brackets: `[ ]`
+unchecked, `[x]` or `[X]` checked. On a bullet item the checkbox stands for
+the bullet, which is hidden: `- [ ] text` shows as "☐ text". An ordered item
+keeps its number.
+
+Other states are custom ones, named by the text between the brackets. `[-]`
+is defined by default, and more can be added. A custom state is read at the
+start of an item's text. A checkbox of any state needs a space and text
+after it: `- [-]` alone on its line is a bullet with its text. Each state
+can also highlight the text of its item, to dim what is done, for example.
+See |rubric-config-checkboxes|.
+
+                                                              *rubric-quotes*
+Block quotes ~
+Every `>` of a block quote shows a bar in its place: on each line of the
+quote, and one per level of a nested quote. A line that continues a quote
+without a `>` has no bar. See |rubric-config-quotes|.
+
+A long line that wraps has its bar on its first screen line only. With
+`quotes.repeat_linebreak` the bar is repeated on the others. It is then
+drawn over the `>`, at its window column, on top of whatever is in that
+column. So the wrapped text has to be indented to leave the column free, for
+example with: >vim
+    set breakindent breakindentopt=shift:2
+<
+A shift of 2 frees the column of one bar: each level of a nested quote needs
+2 more (`shift:4` for `> >`).
+
+In a window with 'nowrap' that is scrolled sideways, those bars stay at the
+left edge, over the text.
+
+                                                            *rubric-callouts*
+Callouts ~
+A block quote whose first line starts with `[!NOTE]`, `[!TIP]`,
+`[!IMPORTANT]`, `[!WARNING]` or `[!CAUTION]` is a callout, as on GitHub. The
+marker shows as the type's glyph and title, in the type's color, and the
+bars of the quote take that color too. The type is read in any case
+(`[!note]`). Text after the marker on its line is a title of your own: it
+is kept, in place of the type's title. A marker of another type (`[!X]`)
+stays as text, in a plain quote, and so does a marker indented as code
+(four columns or more). See |rubric-config-callouts|.
+
+                                                               *rubric-rules*
+Horizontal rules ~
+A thematic break (`---`, `***` or `___`) shows as a line across the window,
+drawn again when the window's width changes. When a buffer is in windows of
+different widths, the line reaches the edge of each. A rule written longer
+than the window is wide still takes the screen lines it wraps to, which are
+blank. See |rubric-config-rules|.
 
 Parsers ~
 rubric reads Markdown with the `markdown` and `markdown_inline` tree-sitter
@@ -114,10 +174,54 @@ Defaults: >lua
         h5 = { glyph = "◇ ", highlight = "RubricH5" },
         h6 = { glyph = "• ", highlight = "RubricH6" },
       },
+      bullets = {
+        enabled = true,
+        glyphs = { "•", "◦", "▪", "▫" },
+        highlight = "RubricBullet",
+      },
+      checkboxes = {
+        enabled = true,
+        unchecked = { glyph = "☐", highlight = "RubricCheckboxUnchecked" },
+        checked = { glyph = "☑", highlight = "RubricCheckboxChecked" },
+        custom = {
+          ["-"] = { glyph = "⊟", highlight = "RubricCheckboxCustom" },
+        },
+      },
+      quotes = {
+        enabled = true,
+        glyph = "┃",
+        highlight = "RubricQuote",
+        repeat_linebreak = false,
+      },
+      callouts = {
+        enabled = true,
+        note = {
+          glyph = "ℹ ", title = "Note", highlight = "RubricCalloutNote",
+        },
+        tip = {
+          glyph = "✦ ", title = "Tip", highlight = "RubricCalloutTip",
+        },
+        important = {
+          glyph = "❖ ", title = "Important",
+          highlight = "RubricCalloutImportant",
+        },
+        warning = {
+          glyph = "⚠ ", title = "Warning",
+          highlight = "RubricCalloutWarning",
+        },
+        caution = {
+          glyph = "✖ ", title = "Caution",
+          highlight = "RubricCalloutCaution",
+        },
+      },
+      rules = { enabled = true, glyph = "─", highlight = "RubricRule" },
     }
 <
 Tables merge: `headings = { h1 = { glyph = "# " } }` changes the level 1
-glyph only. Lists, like `filetypes`, replace the default.
+glyph only. Lists, like `filetypes` and `bullets.glyphs`, replace the
+default. Each of `bullets`, `checkboxes`, `quotes`, `callouts` and `rules`
+has `enabled` (boolean, default `true`): with `false` the element is left as
+text.
 
                                                     *rubric-config-log_level*
 log_level ~
@@ -145,6 +249,68 @@ headings ~
       them, e.g. "◉ ". "" shows nothing.
     • `highlight`: the highlight group of the heading line and its glyph,
       default `RubricH1` to `RubricH6` (|rubric-highlights|).
+
+                                                      *rubric-config-bullets*
+bullets ~
+    The bullets of unordered lists (|rubric-lists|):
+    • `enabled`: `false` leaves the bullets as written. Checkboxes are
+      still drawn.
+    • `glyphs`: a non-empty list, one glyph per nesting level. Deeper
+      levels start again from the first.
+    • `highlight`: the highlight group of the glyph.
+
+                                                   *rubric-config-checkboxes*
+checkboxes ~
+    Task items (|rubric-checkboxes|):
+    • `enabled`: `false` leaves the brackets as text, on an item drawn as
+      any other.
+    • `unchecked`, `checked`: the states of `[ ]` and `[x]`.
+    • `custom`: more states, each under the text between its brackets.
+      `false` removes a default one: `custom = { ["-"] = false }`.
+    A state is a table of:
+    • `glyph`: shown in place of the brackets. A custom state with no
+      glyph is not drawn.
+    • `highlight`: the highlight group of the glyph. A custom state with
+      none takes `RubricCheckboxCustom`.
+    • `text_highlight`: the highlight group of the item's text (its first
+      paragraph). Not set by default.
+    For example, to add `[!]` and dim what is done: >lua
+        require("rubric").setup({
+          checkboxes = {
+            checked = { text_highlight = "Comment" },
+            custom = { ["!"] = { glyph = "‼", highlight = "ErrorMsg" } },
+          },
+        })
+<
+                                                       *rubric-config-quotes*
+quotes ~
+    Block quotes (|rubric-quotes|):
+    • `enabled`: `false` leaves the `>` marks as written. Callout markers
+      are still drawn.
+    • `glyph`: the bar, shown in place of each `>`. It should be one cell
+      wide.
+    • `highlight`: the highlight group of the bar, outside a callout.
+    • `repeat_linebreak`: repeat the bar on every screen line of a wrapped
+      line (boolean, default `false`). See |rubric-quotes| for the options
+      it needs.
+
+                                                     *rubric-config-callouts*
+callouts ~
+    Callouts (|rubric-callouts|):
+    • `enabled`: `false` leaves the markers as text, in plain quotes.
+    Per type, `note`, `tip`, `important`, `warning` and `caution`:
+    • `glyph`: shown in place of the marker, before the title, e.g. "ℹ ".
+    • `title`: shown after the glyph when the line has no title of its
+      own.
+    • `highlight`: the highlight group of the glyph, the title and the
+      bars of the quote.
+
+                                                        *rubric-config-rules*
+rules ~
+    Horizontal rules (|rubric-rules|):
+    • `enabled`: `false` leaves the marks as written.
+    • `glyph`: repeated across the window. Not empty.
+    • `highlight`: the highlight group of the line.
 
 ==============================================================================
 5. COMMANDS                                                  *rubric-commands*
@@ -188,6 +354,22 @@ colorschemes apply. Override one with |nvim_set_hl()| or `:highlight`.
 
 A group a colorscheme does not define falls back to `@markup.heading`, which
 the default colorscheme links to |hl-Title|.
+
+  Group                     Default link             Used for ~
+  RubricBullet              @markup.list             bullet glyph
+  RubricCheckboxUnchecked   @markup.list.unchecked   `[ ]` glyph
+  RubricCheckboxChecked     @markup.list.checked     `[x]` glyph
+  RubricCheckboxCustom      @markup.list             custom state glyph
+  RubricQuote               @markup.quote            quote bar
+  RubricRule                @punctuation.special     horizontal rule
+  RubricCalloutNote         DiagnosticInfo           `[!NOTE]` callout
+  RubricCalloutTip          DiagnosticOk             `[!TIP]`
+  RubricCalloutImportant    DiagnosticHint           `[!IMPORTANT]`
+  RubricCalloutWarning      DiagnosticWarn           `[!WARNING]`
+  RubricCalloutCaution      DiagnosticError          `[!CAUTION]`
+
+A callout group colors the callout's glyph, its title and the bars of its
+quote.
 
 ==============================================================================
 7. HEALTH                                                      *rubric-health*

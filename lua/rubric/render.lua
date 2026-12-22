@@ -16,7 +16,12 @@ M.ns = vim.api.nvim_create_namespace("rubric")
 local PARSERS = { "markdown", "markdown_inline" }
 
 -- Element modules, in drawing order.
-local ELEMENTS = { "rubric.elements.headings" }
+local ELEMENTS = {
+  "rubric.elements.headings",
+  "rubric.elements.lists",
+  "rubric.elements.quotes",
+  "rubric.elements.rules",
+}
 
 ---@type boolean|nil
 local parsers_found
@@ -52,12 +57,21 @@ end
 local Context = {}
 Context.__index = Context
 
----Place an extmark in rubric's namespace, unless `row` is the revealed row.
+---Whether `row` is one this context draws. A node can reach into two drawn ranges (a list item
+---longer than the gap between two windows): each context draws its own rows of it.
+---@param row integer 0-based
+---@return boolean
+function Context:in_range(row)
+  return row >= self.first and row < self.last
+end
+
+---Place an extmark in rubric's namespace, unless `row` is the revealed row or outside the
+---context's rows (it would be drawn twice when another context has that row).
 ---@param row integer 0-based
 ---@param col integer 0-based
 ---@param opts vim.api.keyset.set_extmark
 function Context:mark(row, col, opts)
-  if row == self.reveal then
+  if row == self.reveal or not self:in_range(row) then
     return
   end
   opts.strict = false

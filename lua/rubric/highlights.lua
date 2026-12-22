@@ -6,12 +6,32 @@ local M = {}
 
 M.HEADING_LEVELS = 6
 
+---The default link of each group other than the heading ones.
+---@type table<string, string>
+M.LINKS = {
+  RubricBullet = "@markup.list",
+  RubricCheckboxUnchecked = "@markup.list.unchecked",
+  RubricCheckboxChecked = "@markup.list.checked",
+  RubricCheckboxCustom = "@markup.list",
+  RubricQuote = "@markup.quote",
+  RubricRule = "@punctuation.special",
+  -- The colors GitHub gives its callouts map to the diagnostic ones of a colorscheme.
+  RubricCalloutNote = "DiagnosticInfo",
+  RubricCalloutTip = "DiagnosticOk",
+  RubricCalloutImportant = "DiagnosticHint",
+  RubricCalloutWarning = "DiagnosticWarn",
+  RubricCalloutCaution = "DiagnosticError",
+}
+
 ---Define the default links of rubric's groups.
 function M.setup()
   for level = 1, M.HEADING_LEVELS do
     -- A group a colorscheme leaves undefined falls back to its parent: `@markup.heading.1.markdown`
     -- to `@markup.heading`, which the default colorscheme links to Title.
     vim.api.nvim_set_hl(0, "RubricH" .. level, { link = ("@markup.heading.%d.markdown"):format(level), default = true })
+  end
+  for group, link in pairs(M.LINKS) do
+    vim.api.nvim_set_hl(0, group, { link = link, default = true })
   end
 end
 
