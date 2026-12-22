@@ -3,8 +3,8 @@
 Render Markdown in Neovim, in place: the most complete Markdown support, with extensions such as Mermaid diagrams and
 syntax-highlighted code blocks.
 
-> Early development: it renders headings, lists, checkboxes, block quotes, callouts and horizontal rules so far. The
-> design and roadmap are in
+> Early development: it renders headings, lists, checkboxes, block quotes, callouts, horizontal rules and code blocks
+> so far. The design and roadmap are in
 > [issue #1](https://github.com/ksysoev/rubric.nvim/issues/1).
 
 Requires Neovim 0.11 or later, with its bundled `markdown` and `markdown_inline` tree-sitter parsers.
@@ -22,6 +22,9 @@ text, in every mode. Rendering only adds extmarks: the text is never changed.
 - GitHub callouts (`> [!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]`, `[!CAUTION]`) show their glyph and title in
   their own color, which the quote's bars take too. A title written after the marker is kept.
 - Horizontal rules (`---`, `***`, `___`) show a line across the window.
+- Code blocks show on a background band, with their fences hidden and their language as a label. The code keeps the
+  colors of Neovim's tree-sitter highlighting, which needs a parser for the language; names such as `sh`, `js` and
+  `yml` are mapped to their parsers by an alias table. Indented code blocks get the band too.
 
 Commands and window options:
 
@@ -70,14 +73,29 @@ require("rubric").setup({
     caution = { glyph = "✖ ", title = "Caution", highlight = "RubricCalloutCaution" },
   },
   rules = { enabled = true, glyph = "─", highlight = "RubricRule" },
+  code = {
+    enabled = true,
+    width = "full", -- the band reaches the window's right edge; "block": the end of the block's longest line
+    label = true, -- show the language on the opening line
+    highlight = "RubricCode", -- the band
+    label_highlight = "RubricCodeLabel",
+    -- Names written after a fence, with the tree-sitter parser that reads the block. Add your own; `false`
+    -- removes one. They are registered with `vim.treesitter.language.register()`, unless the name is taken.
+    aliases = {
+      sh = "bash", shell = "bash", zsh = "bash", js = "javascript", jsx = "javascript", ts = "typescript",
+      py = "python", rb = "ruby", rs = "rust", yml = "yaml", md = "markdown", golang = "go", cs = "c_sharp",
+      csharp = "c_sharp", kt = "kotlin", viml = "vim", vimscript = "vim", jsonc = "json", docker = "dockerfile",
+    },
+  },
 })
 ```
 
 Every color is a highlight group linked to a standard one by default, so colorschemes apply: `RubricH1` to `RubricH6`
 (`@markup.heading.1.markdown` to `@markup.heading.6.markdown`, which fall back to `@markup.heading`), `RubricBullet`,
-`RubricCheckboxUnchecked`, `RubricCheckboxChecked`, `RubricCheckboxCustom`, `RubricQuote`, `RubricRule`, and
+`RubricCheckboxUnchecked`, `RubricCheckboxChecked`, `RubricCheckboxCustom`, `RubricQuote`, `RubricRule`,
 `RubricCalloutNote`, `RubricCalloutTip`, `RubricCalloutImportant`, `RubricCalloutWarning` and `RubricCalloutCaution`
-(the `Diagnostic*` groups). See `:help rubric` for the details.
+(the `Diagnostic*` groups), and `RubricCode` (`ColorColumn`) and `RubricCodeLabel` (`@label`) for code blocks. See
+`:help rubric` for the details.
 
 ## Development
 
