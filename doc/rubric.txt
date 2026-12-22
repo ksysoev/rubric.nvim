@@ -232,6 +232,12 @@ rubric reads Markdown with the `markdown` and `markdown_inline` tree-sitter
 parsers Neovim ships. When one is missing, buffers stay as they are and one
 warning is shown (and written to the |rubric-log|).
 
+Drawing errors ~
+When an element fails to draw (headings, lists, ...), the rest of the buffer
+is still rendered and one warning is shown, with the full error written to
+the |rubric-log|. Each distinct error is shown once per session, not on
+every render. The buffer is drawn in full again once the cause is gone.
+
                                                       *rubric-window-options*
 Window options ~
 A window that shows a rendered buffer gets 'conceallevel' 2 and

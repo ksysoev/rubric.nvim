@@ -224,6 +224,93 @@ T["keeps its marks when parsing fails"] = function()
   eq(helpers.notifications(child), {})
 end
 
+-- Make the headings element throw "boom" from now on; _G.headings_render keeps the real one.
+local function break_headings()
+  child.lua([[
+    local headings = require("rubric.elements.headings")
+    _G.headings_render = _G.headings_render or headings.render
+    headings.render = function()
+      error("boom", 0)
+    end
+  ]])
+end
+
+local DRAW_WARNING = { msg = "[rubric] render: cannot draw headings: boom", level = vim.log.levels.WARN }
+
+T["draws again after an element fails"] = function()
+  open_headings()
+  eq(helpers.mark_rows(child), ALL_ROWS)
+  -- A log file of this case's own (as in tests/test_log.lua).
+  local log_path = child.lua([[
+    vim.env.XDG_STATE_HOME = vim.fn.tempname()
+    package.loaded["rubric.log"] = nil
+    return require("rubric.log").path()
+  ]])
+  break_headings()
+  -- The error does not reach the autocommand: child.cmd() would fail.
+  child.cmd("normal! 2G")
+  eq(helpers.mark_rows(child), {})
+  eq(helpers.notifications(child), { DRAW_WARNING })
+  -- The same error on later renders is not reported again.
+  child.cmd("normal! 3G")
+  child.cmd("normal! 4G")
+  eq(helpers.notifications(child), { DRAW_WARNING })
+  local logged = vim.tbl_filter(function(line)
+    return line:find("WARN  render: cannot draw headings: boom", 1, true) ~= nil
+  end, child.fn.readfile(log_path))
+  eq(#logged, 1)
+  -- Once the element works again, the next render draws all marks: no line count change needed.
+  child.lua([[require("rubric.elements.headings").render = _G.headings_render]])
+  child.cmd("normal! 7G")
+  eq(helpers.mark_rows(child), ALL_ROWS)
+  eq(helpers.notifications(child), { DRAW_WARNING })
+end
+
+T["draws the other elements when one fails"] = function()
+  break_headings()
+  -- A heading on row 0, list items on rows 4 and 5; the cursor on the blank line 2.
+  helpers.edit(child, "tests/fixtures/basic.md")
+  child.cmd("normal! 2G")
+  local rows = helpers.mark_rows(child)
+  eq(vim.tbl_contains(rows, 0), false)
+  eq(vim.tbl_contains(rows, 4), true)
+  eq(vim.tbl_contains(rows, 5), true)
+  eq(helpers.notifications(child), { DRAW_WARNING })
+end
+
+T["reports a drawing error as done"] = function()
+  open_headings()
+  local render = [[
+    _G.done = nil
+    require("rubric.render").render(vim.api.nvim_get_current_buf(), function()
+      return true
+    end, function(reveal)
+      _G.done = { reveal = reveal }
+    end)
+  ]]
+  -- An element fails.
+  break_headings()
+  child.lua(render)
+  helpers.wait(child, "_G.done ~= nil")
+  eq(child.lua_get("_G.done"), { reveal = 6 })
+  -- Drawing fails before any element runs.
+  child.lua([[
+    local config = require("rubric.config")
+    _G.config_get = config.get
+    config.get = function()
+      error("no config", 0)
+    end
+  ]])
+  child.lua(render)
+  helpers.wait(child, "_G.done ~= nil")
+  child.lua([[require("rubric.config").get = _G.config_get]])
+  eq(child.lua_get("_G.done"), { reveal = 6 })
+  eq(helpers.notifications(child), {
+    DRAW_WARNING,
+    { msg = "[rubric] render: cannot draw the buffer: no config", level = vim.log.levels.WARN },
+  })
+end
+
 T["leaves the buffer raw without a parser"] = function()
   -- As if Neovim had no markdown_inline parser.
   child.lua([[
