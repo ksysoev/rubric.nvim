@@ -1,0 +1,8 @@
+# vim.yml: the generated Neovim std (nvim.yml, `mise run std`) and its hand-kept additions.
+std = "vim"
+# .claude/: local agent worktrees, each a checkout of its own.
+exclude = [".tests/*", ".claude/*", ".git/*"]
+
+[lints]
+# Off by default in selene; keep functions under the default threshold (40).
+high_cyclomatic_complexity = "warn"

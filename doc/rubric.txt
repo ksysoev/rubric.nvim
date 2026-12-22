@@ -1,0 +1,86 @@
+*rubric.txt*  Render Markdown in Neovim, in place
+
+==============================================================================
+CONTENTS                                                     *rubric-contents*
+
+  1. Introduction .......................................... |rubric-introduction|
+  2. Setup ................................................. |rubric-setup|
+  3. Configuration ......................................... |rubric-config|
+  4. Commands .............................................. |rubric-commands|
+  5. Health ................................................ |rubric-health|
+  6. Log file .............................................. |rubric-log|
+  7. Lua API ............................................... |rubric-api|
+
+==============================================================================
+1. INTRODUCTION                                 *rubric* *rubric-introduction*
+
+rubric.nvim renders Markdown in Neovim, in place: the most complete Markdown
+support, with extensions such as Mermaid diagrams and syntax-highlighted code
+blocks.
+
+This plugin is in early development and renders nothing yet. See the
+roadmap: https://github.com/ksysoev/rubric.nvim/issues/1
+
+Requires Neovim >= 0.11, with its bundled tree-sitter parsers `markdown` and
+`markdown_inline`. rubric has no plugin dependencies.
+
+==============================================================================
+2. SETUP                                                        *rubric-setup*
+
+Calling setup() is optional: without it the defaults apply (|rubric-config|).
+rubric loads none of its modules at startup; they load on first use. >lua
+    require("rubric").setup({})
+<
+==============================================================================
+3. CONFIGURATION                                               *rubric-config*
+
+Pass a table to |rubric.setup()|. Each call starts from the defaults again.
+An invalid option keeps the previous config and shows an error; an unknown
+one shows a warning.
+
+Defaults: >lua
+    {
+      log_level = "warn",
+    }
+<
+                                                    *rubric-config-log_level*
+log_level ~
+    The level of the log file (|rubric-log|): one of "trace", "debug",
+    "info", "warn", "error", "off", or a |vim.log.levels| number.
+    `$RUBRIC_LOG_LEVEL` overrides it.
+
+==============================================================================
+4. COMMANDS                                                  *rubric-commands*
+
+                                                                     *:Rubric*
+:Rubric {subcommand} [args]
+    Run a subcommand. Without one, list the subcommands.
+
+:Rubric health                                         *:Rubric-health*
+    Run `:checkhealth rubric`.
+
+:Rubric version                                       *:Rubric-version*
+    Show rubric's version (|rubric.version()|).
+
+==============================================================================
+5. HEALTH                                                      *rubric-health*
+
+`:checkhealth rubric` checks the Neovim version, the tree-sitter parsers and
+the config, and shows the log file and the version.
+
+==============================================================================
+6. LOG FILE                                                       *rubric-log*
+
+rubric logs to `stdpath("log")/rubric.log`, at the level of
+|rubric-config-log_level|, or of `$RUBRIC_LOG_LEVEL` when it is set.
+
+==============================================================================
+7. LUA API                                                        *rubric-api*
+
+rubric.setup({opts})                                          *rubric.setup()*
+    Configure rubric (|rubric-config|). Returns true, or nil and the error.
+
+rubric.version()                                            *rubric.version()*
+    The version rubric was installed from, or "dev" for a git checkout.
+
+ vim:tw=78:ts=8:noet:ft=help:norl:
