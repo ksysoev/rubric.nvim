@@ -4,6 +4,8 @@
 --- again when its text changes (after DEBOUNCE_MS), when the cursor moves to another line, when a
 --- window showing it scrolls or is resized, and when the current window changes (the cursor line
 --- of the current window is the one that shows its original text). See |rubric-activation|.
+--- A rendered buffer also loses the conceals of Neovim's own Markdown highlighting
+--- (lua/rubric/conceals.lua), until it is detached.
 
 local M = {}
 
@@ -14,6 +16,7 @@ M.DEBOUNCE_MS = 100
 ---@field timer? uv.uv_timer_t debounce timer
 ---@field reveal? integer|false row revealed by the last draw (false: none)
 ---@field auto boolean enabled because of its filetype, rather than by :Rubric enable
+---@field conceals_pending? boolean a `conceals.apply()` is scheduled
 
 ---Rendered buffers.
 ---@type table<integer, rubric.attach.State>
@@ -36,6 +39,8 @@ local function render(buf)
   if not state then
     return
   end
+  -- Before every draw: tree-sitter highlighting may have started, or started again, since.
+  require("rubric.conceals").apply(buf)
   require("rubric.render").render(buf, function()
     return attached[buf] == state
   end, function(reveal)
@@ -130,6 +135,27 @@ local function on_win_enter()
   render_visible()
 end
 
+-- Tree-sitter highlighting started on a rendered buffer after it was enabled (a later
+-- `vim.treesitter.start()`) is noticed when a window showing the buffer is drawn. The highlighter
+-- cannot be replaced while Neovim draws, so that is scheduled.
+local function watch_highlighters()
+  vim.api.nvim_set_decoration_provider(require("rubric.render").ns, {
+    on_win = function(_, _, buf)
+      local state = attached[buf]
+      if not state or state.conceals_pending or not require("rubric.conceals").stale(buf) then
+        return
+      end
+      state.conceals_pending = true
+      vim.schedule(function()
+        state.conceals_pending = nil
+        if attached[buf] == state and vim.api.nvim_buf_is_loaded(buf) then
+          require("rubric.conceals").apply(buf)
+        end
+      end)
+    end,
+  })
+end
+
 local global_group
 
 ---The window current before the last WinLeave.
@@ -142,6 +168,7 @@ local function create_global_autocmds()
     return
   end
   global_group = vim.api.nvim_create_augroup("rubric", { clear = true })
+  watch_highlighters()
   local function add(events, callback)
     vim.api.nvim_create_autocmd(events, {
       group = global_group,
@@ -198,13 +225,17 @@ local function create_buffer_autocmds(buf)
   add({ "TextChanged", "TextChangedI", "TextChangedP" }, render_later)
   add({ "CursorMoved", "CursorMovedI" }, on_cursor_moved)
   -- Buffer numbers are not reused, so `user_disabled` and `user_enabled` need no cleanup.
-  add("BufUnload", M.detach)
+  add("BufUnload", function()
+    M.detach(buf, true)
+  end)
 end
 
 ---Stop rendering `buf`: remove its marks and autocommands, restore its windows' options. Unlike
----disable(), a later FileType event may render it again.
+---disable(), a later FileType event may render it again. The buffer gets the conceals of Neovim's
+---own Markdown highlighting back.
 ---@param buf integer
-function M.detach(buf)
+---@param unloading? boolean the buffer is being unloaded: its highlighting is left to Neovim
+function M.detach(buf, unloading)
   local state = attached[buf]
   if not state then
     return
@@ -213,6 +244,11 @@ function M.detach(buf)
   stop_timer(state)
   pcall(vim.api.nvim_del_augroup_by_name, buffer_group(buf))
   require("rubric.render").clear(buf)
+  if unloading then
+    require("rubric.conceals").forget(buf)
+  else
+    require("rubric.conceals").restore(buf)
+  end
   if vim.api.nvim_buf_is_valid(buf) then
     sync_windows(buf)
   end
@@ -252,7 +288,16 @@ function M.enable(buf, auto)
   attached[buf] = { auto = auto == true, reveal = false }
   create_buffer_autocmds(buf)
   sync_windows(buf)
+  local state = attached[buf]
   render(buf)
+  -- Once more after the other FileType autocommands: one of them may start tree-sitter
+  -- highlighting (Neovim's Markdown filetype plugin does), which would otherwise keep its
+  -- conceals until the next draw.
+  vim.schedule(function()
+    if attached[buf] == state and vim.api.nvim_buf_is_loaded(buf) then
+      require("rubric.conceals").apply(buf)
+    end
+  end)
   return true
 end
 

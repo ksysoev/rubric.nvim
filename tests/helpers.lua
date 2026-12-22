@@ -117,6 +117,18 @@ function M.wait(child, cond, timeout)
   end
 end
 
+---The text on the child's screen after a redraw, its rows joined with "\n" (no highlight
+---attributes: the same on every Neovim version, also with Neovim's own highlighting on).
+---@param child table
+---@return string
+function M.screen_text(child)
+  local rows = {}
+  for _, row in ipairs(child.get_screenshot().text) do
+    rows[#rows + 1] = table.concat(row)
+  end
+  return table.concat(rows, "\n")
+end
+
 ---Expect the child's screen to equal its reference screenshot in tests/screenshots/, named
 ---after the case. RUBRIC_UPDATE_SCREENSHOTS=1 rewrites the reference instead.
 ---@param child table
