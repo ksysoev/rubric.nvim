@@ -20,8 +20,9 @@ rubric.nvim renders Markdown in Neovim, in place: the most complete Markdown
 support, with extensions such as Mermaid diagrams and syntax-highlighted code
 blocks.
 
-This plugin is in early development: it renders headings so far. See the
-roadmap: https://github.com/ksysoev/rubric.nvim/issues/1
+This plugin is in early development: it renders headings, emphasis, inline
+code, links and images so far. See the roadmap:
+https://github.com/ksysoev/rubric.nvim/issues/1
 
 Requires Neovim >= 0.11, with its bundled tree-sitter parsers `markdown` and
 `markdown_inline`. rubric has no plugin dependencies.
@@ -59,6 +60,35 @@ marks, and its line takes the level's highlight. A setext heading (text
 underlined with `===` or `---`) is highlighted as a level 1 or level 2
 heading. See |rubric-config-headings|.
 
+                                                               *rubric-inline*
+Inline elements ~
+Each of these hides its markers and styles its text. They render inside
+headings and table cells too, and nest: `**bold _and italic_**` takes both
+highlights.
+
+  Markdown                       Shown as ~
+  `*a*`  `_a_`                     a, italic
+  `**a**`  `__a__`                 a, bold
+  `~~a~~`                          a, struck through
+  `` `a` ``                          a, on a background
+  `[text](url)`                    ↗ text
+  `[text][ref]`  `[text][]`        ↗ text
+  `[text]`                         ↗ text, when `[text]: url` is defined
+  `<http://url>`  `<a@b.c>`        ↗ http://url  ↗ a@b.c
+  `![alt](src)`  `![alt][ref]`     ▨ alt (the image itself is not shown)
+
+A `[text]` or `![alt]` with no label after it is a link only when the buffer
+defines it (`[text]: url`), as in CommonMark; `array[i]` stays as written.
+So do escaped markers (`\*a\*`), markers inside inline code, and a link or
+image with no text, such as `[](url)`. An element that wraps over several
+lines is rendered on each of them but the cursor line. Neovim wraps a long
+line by its full text, hidden markers and URLs included, so a rendered line
+can wrap before the window's edge.
+
+Each kind has an `enabled` option, and its glyph and highlights are options:
+|rubric-config-emphasis|, |rubric-config-inline_code|, |rubric-config-links|
+and |rubric-config-images|.
+
 Parsers ~
 rubric reads Markdown with the `markdown` and `markdown_inline` tree-sitter
 parsers Neovim ships. When one is missing, buffers stay as they are and one
@@ -75,8 +105,9 @@ something else (that buffer's filetype plugin) has set them since.
 'conceallevel' 2 would also turn on the conceals of Neovim's own tree-sitter
 highlighting of Markdown, which hides the fence lines of code blocks,
 backticks, emphasis markers, the URLs of links and HTML entities. rubric
-turns those conceals off in the buffers it renders: all of that shows as
-written, with its usual colors, until rubric renders it itself. That also
+turns those conceals off in the buffers it renders, and hides only what it
+renders itself (|rubric-inline|): the rest, such as fence lines and HTML
+entities, shows as written, with its usual colors. That also
 avoids their cost on very large files, where Neovim works out which lines
 are concealed as it draws. Other buffers keep Neovim's conceals, and
 |:Rubric-disable| brings them back. So does a special buffer ('buftype'
@@ -114,10 +145,20 @@ Defaults: >lua
         h5 = { glyph = "◇ ", highlight = "RubricH5" },
         h6 = { glyph = "• ", highlight = "RubricH6" },
       },
+      emphasis = {
+        enabled = true,
+        italic = "RubricItalic",
+        bold = "RubricBold",
+        strikethrough = "RubricStrikethrough",
+      },
+      inline_code = { enabled = true, highlight = "RubricInlineCode" },
+      links = { enabled = true, glyph = "↗ ", highlight = "RubricLink" },
+      images = { enabled = true, glyph = "▨ ", highlight = "RubricImage" },
     }
 <
 Tables merge: `headings = { h1 = { glyph = "# " } }` changes the level 1
-glyph only. Lists, like `filetypes`, replace the default.
+glyph only, and `links = { enabled = false }` only turns links off. Lists,
+like `filetypes`, replace the default.
 
                                                     *rubric-config-log_level*
 log_level ~
@@ -145,6 +186,39 @@ headings ~
       them, e.g. "◉ ". "" shows nothing.
     • `highlight`: the highlight group of the heading line and its glyph,
       default `RubricH1` to `RubricH6` (|rubric-highlights|).
+
+                                                      *rubric-config-emphasis*
+emphasis ~
+    Italic, bold and struck-through text (|rubric-inline|):
+    • `enabled`: render it (boolean, default `true`). With `false` it shows
+      as written, markers included.
+    • `italic`, `bold`, `strikethrough`: the highlight group of each,
+      default `RubricItalic`, `RubricBold` and `RubricStrikethrough`.
+
+                                                   *rubric-config-inline_code*
+inline_code ~
+    Inline code:
+    • `enabled`: render it (boolean, default `true`).
+    • `highlight`: the highlight group of the code, default
+      `RubricInlineCode`.
+
+                                                         *rubric-config-links*
+links ~
+    Links, reference links and autolinks:
+    • `enabled`: render them (boolean, default `true`).
+    • `glyph`: the text shown before the link's text, default "↗ ". ""
+      shows nothing.
+    • `highlight`: the highlight group of the glyph and the link's text,
+      default `RubricLink`.
+
+                                                        *rubric-config-images*
+images ~
+    Images, shown as their alt text:
+    • `enabled`: render them (boolean, default `true`).
+    • `glyph`: the text shown before the alt text, default "▨ ". "" shows
+      nothing.
+    • `highlight`: the highlight group of the glyph and the alt text,
+      default `RubricImage`.
 
 ==============================================================================
 5. COMMANDS                                                  *rubric-commands*
@@ -178,16 +252,24 @@ headings ~
 Every color is a highlight group linked to a standard group by default, so
 colorschemes apply. Override one with |nvim_set_hl()| or `:highlight`.
 
-  Group        Default link                  Used for ~
-  RubricH1     @markup.heading.1.markdown    level 1 heading and glyph
-  RubricH2     @markup.heading.2.markdown    level 2
-  RubricH3     @markup.heading.3.markdown    level 3
-  RubricH4     @markup.heading.4.markdown    level 4
-  RubricH5     @markup.heading.5.markdown    level 5
-  RubricH6     @markup.heading.6.markdown    level 6
+  Group                Default link                  Used for ~
+  RubricH1             @markup.heading.1.markdown    level 1 heading and glyph
+  RubricH2             @markup.heading.2.markdown    level 2
+  RubricH3             @markup.heading.3.markdown    level 3
+  RubricH4             @markup.heading.4.markdown    level 4
+  RubricH5             @markup.heading.5.markdown    level 5
+  RubricH6             @markup.heading.6.markdown    level 6
+  RubricItalic         @markup.italic                `*a*`, `_a_`
+  RubricBold           @markup.strong                `**a**`, `__a__`
+  RubricStrikethrough  @markup.strikethrough         `~~a~~`
+  RubricInlineCode     ColorColumn                   inline code
+  RubricLink           @markup.link.label            link text and glyph
+  RubricImage          @markup.link.label            image alt text and glyph
 
-A group a colorscheme does not define falls back to `@markup.heading`, which
-the default colorscheme links to |hl-Title|.
+A heading group a colorscheme does not define falls back to
+`@markup.heading`, which the default colorscheme links to |hl-Title|.
+`RubricInlineCode` links to |hl-ColorColumn| for its background; link it to
+another group, or give it a `bg`, to change how inline code stands out.
 
 ==============================================================================
 7. HEALTH                                                      *rubric-health*
