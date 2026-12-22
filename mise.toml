@@ -1,0 +1,36 @@
+# Dev tools and tasks for rubric.nvim. Run `mise trust && mise install` once, then:
+#   mise run fmt       -- format with StyLua
+#   mise run lint      -- check formatting (StyLua), lint (selene) and types (lua-language-server)
+#   mise run typecheck -- type check the LuaLS annotations (lua-language-server)
+#   mise run std       -- regenerate selene's Neovim std (nvim.yml) on a bump of the pinned Neovim
+# Neovim itself is not pinned here: the tasks use the `nvim` on PATH, or $RUBRIC_NVIM_BIN.
+# (Not $NVIM: inside a Neovim terminal it holds the parent's socket path.)
+
+[tools]
+stylua = "2.6.0"
+"aqua:Kampfkarren/selene" = "0.33.0"
+lua-language-server = "3.19.2"
+
+[tasks.typecheck]
+description = "Type check with lua-language-server at Hint level, opt-in groups on (.luarc.json)"
+# .luarc.json loads the Neovim runtime from $VIMRUNTIME, so take it from the nvim the tasks use.
+# Its logs go to .luals/.
+run = """
+VIMRUNTIME=$(${RUBRIC_NVIM_BIN:-nvim} --clean --headless +'lua io.stdout:write(vim.env.VIMRUNTIME)' +qa) || exit 1
+[ -n "$VIMRUNTIME" ] || { echo "typecheck: could not read VIMRUNTIME from nvim" >&2; exit 1; }
+export VIMRUNTIME
+lua-language-server --check=. --checklevel=Hint --check_format=pretty --logpath=.luals
+"""
+
+[tasks.lint]
+description = "Check formatting (StyLua), lint (selene) and types (lua-language-server)"
+run = ["stylua --check .", "selene .", { task = "typecheck" }]
+
+[tasks.std]
+description = "Regenerate selene's Neovim std (nvim.yml) with the pinned Neovim (scripts/selene_std.lua)"
+# The script refuses another Neovim than its PIN: set RUBRIC_NVIM_BIN to that nvim when yours differs.
+run = "${RUBRIC_NVIM_BIN:-nvim} --clean -l scripts/selene_std.lua nvim.yml"
+
+[tasks.fmt]
+description = "Format all Lua with StyLua"
+run = "stylua ."

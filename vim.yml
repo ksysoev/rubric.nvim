@@ -1,0 +1,6 @@
+# selene std for rubric.nvim: the generated Neovim std (nvim.yml, `mise run std`) and the names
+# it misses, kept by hand, each with why.
+---
+base: nvim
+name: vim
+globals: {}

@@ -1,0 +1,16 @@
+{
+  "$schema": "https://raw.githubusercontent.com/LuaLS/vscode-lua/master/setting/schema.json",
+  "runtime.version": "LuaJIT",
+  "runtime.path": ["lua/?.lua", "lua/?/init.lua"],
+  "workspace.library": ["$VIMRUNTIME", "${3rd}/luv/library"],
+  "workspace.checkThirdParty": false,
+  "workspace.ignoreDir": [".tests", ".luals", ".claude"],
+  "diagnostics.globals": ["vim"],
+  "diagnostics.groupFileStatus": {
+    "await": "Any",
+    "conventions": "Any",
+    "luadoc": "Any",
+    "strict": "Any",
+    "unused": "Any"
+  }
+}
