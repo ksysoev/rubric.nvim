@@ -76,7 +76,9 @@ local function mkdir_p(dir)
     path = parent
   end
   for i = #missing, 1, -1 do
-    if not vim.uv.fs_mkdir(missing[i], 448) then -- 0700
+    -- EEXIST: another process created it since the walk above, which is fine.
+    local ok, _, code = vim.uv.fs_mkdir(missing[i], 448) -- 0700
+    if not ok and code ~= "EEXIST" then
       return
     end
   end
