@@ -12,15 +12,19 @@ local T = MiniTest.new_set({ hooks = { pre_case = child.setup, post_once = child
 
 local FIXTURE = "tests/fixtures/conceals.md"
 
--- What Neovim's Markdown highlight queries conceal in tests/fixtures/conceals.md.
+-- What Neovim's Markdown highlight queries conceal in tests/fixtures/conceals.md, and rubric
+-- does not render itself.
 local MARKERS = {
   "*emphasis*",
   "**strong**",
   "`code`",
   "[link](http://example.com)",
   "&amp;",
-  "```lua",
 }
+
+-- The opening fence of the code block. Neovim's queries conceal its whole line; rubric hides its
+-- text and shows the language as a label on that line (lua/rubric/elements/code.lua).
+local FENCE = "```lua"
 
 local H1 = "◉ Title"
 
@@ -51,7 +55,7 @@ local function shows_none(text)
       return false
     end
   end
-  return true
+  return not has(text, FENCE)
 end
 
 -- Highlighting is parsed and drawn asynchronously: poll the screen until `pred(text)` holds.
@@ -78,6 +82,7 @@ local function expect_markers_hidden()
   for _, marker in ipairs(MARKERS) do
     eq({ marker, has(text, marker) }, { marker, false })
   end
+  eq({ FENCE, has(text, FENCE) }, { FENCE, false })
 end
 
 local function has_highlighter()
@@ -132,7 +137,11 @@ T["a rendered buffer shows what Neovim's Markdown queries conceal"] = function()
   eq(child.wo.conceallevel, 2)
   expect_markers_shown()
   local text = helpers.screen_text(child)
-  eq(has(text, "```\n") or has(text, "``` "), true)
+  -- The fence lines are not concealed as lines: they are rubric's rows of the code block, the
+  -- opening one with the label, between the blank line before the block and the code.
+  local rows = vim.tbl_map(vim.trim, vim.split(text, "\n"))
+  eq({ rows[6], rows[7], rows[8], rows[9], rows[10] }, { "", "lua", "local x = 1", "", "" })
+  eq(has(text, "```"), false)
   -- rubric's own rendering is unchanged.
   eq(has(text, H1), true)
   eq(has(text, "# Title"), false)
@@ -292,9 +301,8 @@ T["the buffer keeps its 'syntax'"] = function()
   -- Tree-sitter's conceals are off. Those of the syntax file, which 'syntax' loads (emphasis
   -- markers), are not rubric's to turn off.
   local text = wait_screen(function(screen)
-    return has(screen, "```lua") and has(screen, "(http://example.com)")
+    return has(screen, "(http://example.com)")
   end)
-  eq(has(text, "```lua"), true)
   eq(has(text, "(http://example.com)"), true)
   eq(conceal_lines_marks(), 0)
 
