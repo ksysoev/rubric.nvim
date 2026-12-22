@@ -38,6 +38,7 @@ local M = {}
 ---@field unchecked rubric.config.CheckboxState `[ ]`
 ---@field checked rubric.config.CheckboxState `[x]`
 ---@field custom table<string, rubric.config.CustomCheckboxState|false> by the text between the brackets
+---@field cycle string[] the states the checkbox toggle goes through, in order: each the text between the brackets
 
 ---@class rubric.config.Quotes
 ---@field enabled boolean
@@ -83,6 +84,10 @@ local M = {}
 ---@field glyph string shown before the image's alt text
 ---@field highlight string highlight group of the glyph and the alt text
 
+---The key of each editing helper: the left side of a mapping, or `false` for no key.
+---@class rubric.config.Keymaps
+---@field checkbox string|false toggle the checkbox of a list item
+
 ---@class rubric.Config
 ---@field log_level string|integer log level name or vim.log.levels number
 ---@field enabled boolean render buffers of the listed filetypes when they open
@@ -97,6 +102,7 @@ local M = {}
 ---@field inline_code rubric.config.InlineCode inline code
 ---@field links rubric.config.Links links, reference links and autolinks
 ---@field images rubric.config.Images images, shown as their alt text
+---@field keymaps rubric.config.Keymaps keys of the editing helpers, set in rendered buffers
 
 ---@type rubric.Config
 M.defaults = {
@@ -118,6 +124,7 @@ M.defaults = {
     unchecked = { glyph = "☐", highlight = "RubricCheckboxUnchecked" },
     checked = { glyph = "☑", highlight = "RubricCheckboxChecked" },
     custom = { ["-"] = { glyph = "⊟", highlight = "RubricCheckboxCustom" } },
+    cycle = { " ", "x" },
   },
   quotes = { enabled = true, glyph = "┃", highlight = "RubricQuote", repeat_linebreak = false },
   callouts = {
@@ -138,6 +145,7 @@ M.defaults = {
   inline_code = { enabled = true, highlight = "RubricInlineCode" },
   links = { enabled = true, glyph = "↗ ", highlight = "RubricLink" },
   images = { enabled = true, glyph = "▨ ", highlight = "RubricImage" },
+  keymaps = { checkbox = "<C-Space>" },
 }
 
 ---The callout types, in the order GitHub documents them. Each is a key of `callouts`.
@@ -171,6 +179,18 @@ end
 local function validate_nonempty_string(v)
   return type(v) == "string" and v ~= ""
 end
+
+-- A non-empty list of non-empty strings.
+local function validate_nonempty_string_list(v)
+  return validate_string_list(v) and not vim.tbl_contains(v, "")
+end
+
+-- The key of an editing helper: the left side of a mapping, or false for no key.
+local function validate_key(v)
+  return validate_nonempty_string(v) or v == false
+end
+
+local KEY_DESC = "a key (as in a mapping's left side), or false for no key"
 
 -- A table of options. A non-empty list is not one: it would replace the default table whole
 -- instead of merging into it.
@@ -224,6 +244,10 @@ M.schema["checkboxes.custom.*"] = {
   type = validate_custom_state,
   desc = "a table of options (glyph, highlight, text_highlight), not a list, or false to remove the state",
 }
+M.schema["checkboxes.cycle"] = {
+  type = validate_nonempty_string_list,
+  desc = 'a non-empty list of states, each the text between the brackets, e.g. { " ", "x" }',
+}
 for _, prefix in ipairs({ "checkboxes.unchecked", "checkboxes.checked", "checkboxes.custom.*" }) do
   M.schema[prefix] = M.schema[prefix] or { type = validate_options, desc = OPTIONS_DESC }
   M.schema[prefix .. ".glyph"] = { type = "string" }
@@ -272,6 +296,10 @@ M.schema.images = { type = validate_options, desc = OPTIONS_DESC }
 M.schema["images.enabled"] = { type = "boolean" }
 M.schema["images.glyph"] = { type = "string" }
 M.schema["images.highlight"] = { type = "string" }
+
+-- One key per editing helper (lua/rubric/keymaps.lua).
+M.schema.keymaps = { type = validate_options, desc = OPTIONS_DESC }
+M.schema["keymaps.checkbox"] = { type = validate_key, desc = KEY_DESC }
 
 ---@type rubric.Config|nil
 local current
