@@ -6,9 +6,21 @@ local M = {}
 
 M.HEADING_LEVELS = 6
 
----The groups of the inline elements and the group each links to by default.
+---The default link of each group other than the heading ones.
 ---@type table<string, string>
-M.INLINE = {
+M.LINKS = {
+  RubricBullet = "@markup.list",
+  RubricCheckboxUnchecked = "@markup.list.unchecked",
+  RubricCheckboxChecked = "@markup.list.checked",
+  RubricCheckboxCustom = "@markup.list",
+  RubricQuote = "@markup.quote",
+  RubricRule = "@punctuation.special",
+  -- The colors GitHub gives its callouts map to the diagnostic ones of a colorscheme.
+  RubricCalloutNote = "DiagnosticInfo",
+  RubricCalloutTip = "DiagnosticOk",
+  RubricCalloutImportant = "DiagnosticHint",
+  RubricCalloutWarning = "DiagnosticWarn",
+  RubricCalloutCaution = "DiagnosticError",
   RubricItalic = "@markup.italic",
   RubricBold = "@markup.strong",
   RubricStrikethrough = "@markup.strikethrough",
@@ -25,7 +37,7 @@ function M.setup()
     -- to `@markup.heading`, which the default colorscheme links to Title.
     vim.api.nvim_set_hl(0, "RubricH" .. level, { link = ("@markup.heading.%d.markdown"):format(level), default = true })
   end
-  for group, link in pairs(M.INLINE) do
+  for group, link in pairs(M.LINKS) do
     vim.api.nvim_set_hl(0, group, { link = link, default = true })
   end
 end

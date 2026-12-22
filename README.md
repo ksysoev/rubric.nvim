@@ -3,26 +3,36 @@
 Render Markdown in Neovim, in place: the most complete Markdown support, with extensions such as Mermaid diagrams and
 syntax-highlighted code blocks.
 
-> Early development: it renders headings, emphasis, inline code, links and images so far. The design and roadmap are
-> in [issue #1](https://github.com/ksysoev/rubric.nvim/issues/1).
+> Early development: it renders headings, lists, checkboxes, block quotes, callouts, horizontal rules, emphasis, inline
+> code, links and images so far. The design and roadmap are in
+> [issue #1](https://github.com/ksysoev/rubric.nvim/issues/1).
 
 Requires Neovim 0.11 or later, with its bundled `markdown` and `markdown_inline` tree-sitter parsers.
 
 ## Usage
 
-Markdown buffers are rendered when they open, with no `setup()` call. Headings show a level glyph in place of their
-`#` marks and a level highlight; setext headings are highlighted. Inline elements hide their markers:
+Markdown buffers are rendered when they open, with no `setup()` call. The line under the cursor shows its original
+text, in every mode. Rendering only adds extmarks: the text is never changed.
 
-| Markdown                                              | Shown as                                         |
-| ----------------------------------------------------- | ------------------------------------------------ |
-| `*a*`, `_a_`, `**a**`, `__a__`, `~~a~~`, also nested  | the text in italic, bold or struck through       |
-| `` `code` ``                                          | the code on a background                         |
-| `[text](url)`, `<url>`                                | `↗ text`; the URL is hidden                      |
-| `[text][ref]`, `[text][]`, `[text]`                   | `↗ text`, when the buffer defines the label      |
-| `![alt](src)`, `![alt][ref]` (label defined)          | `▨ alt` (the image itself is not shown)          |
+- Headings show a level glyph in place of their `#` marks and a level highlight; setext headings are highlighted.
+- Bullets (`-`, `*`, `+`) show a glyph per nesting level. Ordered list numbers stay as written.
+- Task items show a checkbox glyph for `[ ]` and `[x]`, in place of the bullet. Custom states such as `[-]` are set in
+  the config, and each state can highlight its item's text.
+- Block quotes show a bar for every `>`, on each line and nesting level.
+- GitHub callouts (`> [!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]`, `[!CAUTION]`) show their glyph and title in
+  their own color, which the quote's bars take too. A title written after the marker is kept.
+- Horizontal rules (`---`, `***`, `___`) show a line across the window.
+- Inline elements hide their markers:
 
-The line under the cursor shows its original text, in every mode. Rendering only adds extmarks: the text is never
-changed.
+  | Markdown                                              | Shown as                                         |
+  | ----------------------------------------------------- | ------------------------------------------------ |
+  | `*a*`, `_a_`, `**a**`, `__a__`, `~~a~~`, also nested  | the text in italic, bold or struck through       |
+  | `` `code` ``                                          | the code on a background                         |
+  | `[text](url)`, `<url>`                                | `↗ text`; the URL is hidden                      |
+  | `[text][ref]`, `[text][]`, `[text]`                   | `↗ text`, when the buffer defines the label      |
+  | `![alt](src)`, `![alt][ref]` (label defined)          | `▨ alt` (the image itself is not shown)          |
+
+Commands and window options:
 
 - `:Rubric enable`, `:Rubric disable`, `:Rubric toggle`: switch rendering for the current buffer.
 - rubric sets `conceallevel` (2) and `concealcursor` (`v`) on windows that show a rendered buffer, and puts the
@@ -47,7 +57,28 @@ require("rubric").setup({
     h5 = { glyph = "◇ ", highlight = "RubricH5" },
     h6 = { glyph = "• ", highlight = "RubricH6" },
   },
-  -- Each inline kind can be turned off alone: `links = { enabled = false }`.
+  -- Each element below has `enabled`: false leaves it as text.
+  bullets = { enabled = true, glyphs = { "•", "◦", "▪", "▫" }, highlight = "RubricBullet" }, -- a glyph per level
+  checkboxes = {
+    enabled = true,
+    -- A state may also have `text_highlight`, for the item's text: checked = { text_highlight = "Comment" }
+    unchecked = { glyph = "☐", highlight = "RubricCheckboxUnchecked" },
+    checked = { glyph = "☑", highlight = "RubricCheckboxChecked" },
+    -- Custom states, by the text between the brackets. Add your own; `false` removes one.
+    custom = { ["-"] = { glyph = "⊟", highlight = "RubricCheckboxCustom" } },
+  },
+  -- repeat_linebreak: also draw the bar on the screen lines a long line wraps to. It is drawn over the text
+  -- unless the wrapped lines are indented, e.g. `set breakindent breakindentopt=shift:2`.
+  quotes = { enabled = true, glyph = "┃", highlight = "RubricQuote", repeat_linebreak = false },
+  callouts = {
+    enabled = true,
+    note = { glyph = "ℹ ", title = "Note", highlight = "RubricCalloutNote" },
+    tip = { glyph = "✦ ", title = "Tip", highlight = "RubricCalloutTip" },
+    important = { glyph = "❖ ", title = "Important", highlight = "RubricCalloutImportant" },
+    warning = { glyph = "⚠ ", title = "Warning", highlight = "RubricCalloutWarning" },
+    caution = { glyph = "✖ ", title = "Caution", highlight = "RubricCalloutCaution" },
+  },
+  rules = { enabled = true, glyph = "─", highlight = "RubricRule" },
   emphasis = { enabled = true, italic = "RubricItalic", bold = "RubricBold", strikethrough = "RubricStrikethrough" },
   inline_code = { enabled = true, highlight = "RubricInlineCode" },
   links = { enabled = true, glyph = "↗ ", highlight = "RubricLink" }, -- reference links and autolinks too
@@ -59,6 +90,10 @@ Highlight groups, each linked to a standard group by default, so colorschemes ap
 
 - `RubricH1` to `RubricH6`: `@markup.heading.1.markdown` to `@markup.heading.6.markdown` (which fall back to
   `@markup.heading`).
+- `RubricBullet`, `RubricCheckboxUnchecked`, `RubricCheckboxChecked`, `RubricCheckboxCustom`, `RubricQuote`,
+  `RubricRule`.
+- `RubricCalloutNote`, `RubricCalloutTip`, `RubricCalloutImportant`, `RubricCalloutWarning`, `RubricCalloutCaution`:
+  the `Diagnostic*` groups.
 - `RubricItalic`, `RubricBold`, `RubricStrikethrough`: `@markup.italic`, `@markup.strong`, `@markup.strikethrough`.
 - `RubricInlineCode`: `ColorColumn`, for its background.
 - `RubricLink`, `RubricImage`: `@markup.link.label`.

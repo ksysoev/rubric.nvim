@@ -100,6 +100,102 @@ T["setup()"]["defaults of the rendering options"] = function()
   eq(glyphs, { "◉ ", "◎ ", "○ ", "◆ ", "◇ ", "• " })
 end
 
+T["setup()"]["defaults of the list, quote, callout and rule options"] = function()
+  local config = child.lua_get('require("rubric.config").get()')
+  eq(config.bullets, { enabled = true, glyphs = { "•", "◦", "▪", "▫" }, highlight = "RubricBullet" })
+  eq(config.checkboxes, {
+    enabled = true,
+    unchecked = { glyph = "☐", highlight = "RubricCheckboxUnchecked" },
+    checked = { glyph = "☑", highlight = "RubricCheckboxChecked" },
+    custom = { ["-"] = { glyph = "⊟", highlight = "RubricCheckboxCustom" } },
+  })
+  eq(config.quotes, { enabled = true, glyph = "┃", highlight = "RubricQuote", repeat_linebreak = false })
+  eq(config.callouts.enabled, true)
+  local titles = {}
+  for _, name in ipairs({ "note", "tip", "important", "warning", "caution" }) do
+    titles[#titles + 1] = config.callouts[name].glyph .. config.callouts[name].title
+  end
+  eq(titles, { "ℹ Note", "✦ Tip", "❖ Important", "⚠ Warning", "✖ Caution" })
+  eq(config.rules, { enabled = true, glyph = "─", highlight = "RubricRule" })
+end
+
+T["setup()"]["merges the list, quote, callout and rule options"] = function()
+  local config = child.lua([[
+      require("rubric").setup({
+        bullets = { glyphs = { "*" } },
+        checkboxes = {
+          checked = { text_highlight = "Comment" },
+          custom = { ["-"] = false, ["a.b"] = { glyph = "!" } },
+        },
+        quotes = { repeat_linebreak = true },
+        callouts = { tip = { title = "Hint" } },
+        rules = { glyph = "=" },
+      })
+      return require("rubric.config").get()
+    ]])
+  -- A list replaces the default one.
+  eq(config.bullets, { enabled = true, glyphs = { "*" }, highlight = "RubricBullet" })
+  eq(config.checkboxes.checked, { glyph = "☑", highlight = "RubricCheckboxChecked", text_highlight = "Comment" })
+  eq(config.checkboxes.unchecked, { glyph = "☐", highlight = "RubricCheckboxUnchecked" })
+  -- Custom states are the user's keys: none is reported as unknown, a dot in one is no path.
+  eq(config.checkboxes.custom, { ["-"] = false, ["a.b"] = { glyph = "!" } })
+  eq(config.quotes.repeat_linebreak, true)
+  eq(config.callouts.tip, { glyph = "✦ ", title = "Hint", highlight = "RubricCalloutTip" })
+  eq(config.rules, { enabled = true, glyph = "=", highlight = "RubricRule" })
+  eq(helpers.notifications(child), {})
+end
+
+T["setup()"]["rejects a list where a table of options is expected and keeps the previous config"] = function()
+  local cases = {
+    { name = "headings", opts = { headings = { "x" } }, path = "headings" },
+    { name = "headings.h1", opts = { headings = { h1 = { "x" } } }, path = "headings.h1" },
+    { name = "headings.h6", opts = { headings = { h6 = { "x" } } }, path = "headings.h6" },
+    { name = "bullets", opts = { bullets = { "x" } }, path = "bullets" },
+    { name = "checkboxes", opts = { checkboxes = { "x" } }, path = "checkboxes" },
+    { name = "checkboxes.unchecked", opts = { checkboxes = { unchecked = { "x" } } }, path = "checkboxes.unchecked" },
+    { name = "checkboxes.checked", opts = { checkboxes = { checked = { "x" } } }, path = "checkboxes.checked" },
+    { name = "checkboxes.custom", opts = { checkboxes = { custom = { "x" } } }, path = "checkboxes.custom" },
+    {
+      name = "a custom checkbox state",
+      opts = { checkboxes = { custom = { ["!"] = { "x" } } } },
+      path = "checkboxes.custom.!",
+    },
+    { name = "quotes", opts = { quotes = { "x" } }, path = "quotes" },
+    { name = "callouts", opts = { callouts = { "x" } }, path = "callouts" },
+    { name = "callouts.note", opts = { callouts = { note = { "x" } } }, path = "callouts.note" },
+    { name = "callouts.caution", opts = { callouts = { caution = { "x" } } }, path = "callouts.caution" },
+    { name = "rules", opts = { rules = { "x" } }, path = "rules" },
+    { name = "emphasis", opts = { emphasis = { "x" } }, path = "emphasis" },
+    { name = "inline_code", opts = { inline_code = { "x" } }, path = "inline_code" },
+    { name = "links", opts = { links = { "x" } }, path = "links" },
+    { name = "images", opts = { images = { "x" } }, path = "images" },
+  }
+
+  local previous = child.lua([[
+      require("rubric").setup({ log_level = "debug", bullets = { glyphs = { "*" } } })
+      return require("rubric.config").get()
+    ]])
+  for _, case in ipairs(cases) do
+    local res = child.lua(
+      [[
+        local ok, err = require("rubric").setup(...)
+        return { ok = ok, err = err, config = require("rubric.config").get() }
+      ]],
+      { case.opts }
+    )
+    eq({ case.name, res.ok }, { case.name, nil })
+    expect_contains(res.err, case.path .. ": expected")
+    expect_contains(res.err, "not a list")
+    eq({ case.name, res.config }, { case.name, previous })
+  end
+
+  local notes = helpers.notifications(child)
+  eq(#notes, #cases)
+  for _, note in ipairs(notes) do
+    eq(note.level, vim.log.levels.ERROR)
+  end
+end
+
 T["setup()"]["defaults of the inline options"] = function()
   local config = child.lua_get('require("rubric.config").get()')
   eq(config.emphasis, {
@@ -134,6 +230,81 @@ T["setup()"]["merges the inline options"] = function()
 end
 
 T["validate()"] = MiniTest.new_set()
+
+T["validate()"]["checks the list, quote, callout and rule options"] = function()
+  local function validate(opts)
+    return child.lua(
+      [[
+        local ok, err, unknown = require("rubric.config").validate(...)
+        return { ok = ok, err = err, unknown = unknown }
+      ]],
+      { opts }
+    )
+  end
+
+  local invalid = {
+    { bullets = true },
+    { bullets = { enabled = "no" } },
+    { bullets = { glyphs = {} } },
+    { bullets = { glyphs = "•" } },
+    { bullets = { glyphs = { "•", 1 } } },
+    { bullets = { highlight = 1 } },
+    { checkboxes = { enabled = 1 } },
+    { checkboxes = { unchecked = { glyph = 1 } } },
+    { checkboxes = { checked = { highlight = false } } },
+    { checkboxes = { checked = { text_highlight = 1 } } },
+    { checkboxes = { custom = "x" } },
+    { checkboxes = { custom = { ["!"] = "x" } } },
+    -- Only `false` removes a state.
+    { checkboxes = { custom = { ["!"] = true } } },
+    { checkboxes = { custom = { ["!"] = { glyph = 1 } } } },
+    { checkboxes = { custom = { ["!"] = { text_highlight = 1 } } } },
+    { quotes = { enabled = 1 } },
+    { quotes = { glyph = 1 } },
+    { quotes = { highlight = 1 } },
+    { quotes = { repeat_linebreak = "yes" } },
+    { callouts = { enabled = 1 } },
+    { callouts = { note = "x" } },
+    { callouts = { note = { glyph = 1 } } },
+    { callouts = { tip = { title = 1 } } },
+    { callouts = { caution = { highlight = 1 } } },
+    { rules = { enabled = 1 } },
+    { rules = { glyph = "" } },
+    { rules = { glyph = 1 } },
+    { rules = { highlight = 1 } },
+  }
+  for _, opts in ipairs(invalid) do
+    local res = validate(opts)
+    eq({ opts, res.ok }, { opts, false })
+    eq(res.unknown, {})
+  end
+
+  local valid = {
+    { bullets = { enabled = false, glyphs = { "" }, highlight = "X" } },
+    { checkboxes = { checked = { glyph = "v", highlight = "X", text_highlight = "Y" } } },
+    { checkboxes = { custom = { ["-"] = false, ["!"] = { glyph = "‼", highlight = "X", text_highlight = "Y" } } } },
+    { checkboxes = { custom = { ["a.b"] = { glyph = "!" } } } },
+    { quotes = { enabled = false, glyph = "", highlight = "X", repeat_linebreak = true } },
+    { callouts = { enabled = false, warning = { glyph = "", title = "", highlight = "X" } } },
+    { rules = { enabled = false, glyph = "=", highlight = "X" } },
+    -- An empty table is a table of options: it changes nothing.
+    { bullets = {}, checkboxes = { custom = { ["!"] = {} } }, callouts = { note = {} }, rules = {} },
+  }
+  for _, opts in ipairs(valid) do
+    eq({ opts, validate(opts) }, { opts, { ok = true, unknown = {} } })
+  end
+
+  -- A wrong key is unknown, in a custom state too; a callout type rubric does not know is one.
+  eq(
+    validate({
+      bullets = { glyph = "•" },
+      checkboxes = { custom = { ["!"] = { icon = "x" } }, partial = {} },
+      callouts = { info = { glyph = "i" } },
+      rules = { width = 3 },
+    }).unknown,
+    { "bullets.glyph", "callouts.info", "checkboxes.custom.!.icon", "checkboxes.partial", "rules.width" }
+  )
+end
 
 T["validate()"]["returns ok, the first error and the unknown paths"] = function()
   local function validate(opts)

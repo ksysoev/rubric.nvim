@@ -1,5 +1,6 @@
 -- Inline elements: emphasis, inline code, links, autolinks and images, their nesting, the
--- cursor-line reveal and their options (lua/rubric/elements/inline.lua).
+-- cursor-line reveal, their options, and how they render inside list items, quotes and callouts
+-- (lua/rubric/elements/inline.lua).
 
 local MiniTest = require("mini.test")
 local helpers = require("tests.helpers")
@@ -52,6 +53,15 @@ local function marks(row)
     end
   end
   return out
+end
+
+-- The first `count` rows of the screen, without their trailing spaces.
+local function screen_rows(count)
+  local rows = vim.split(helpers.screen_text(child), "\n")
+  for i = 1, count do
+    rows[i] = rows[i]:gsub("%s+$", "")
+  end
+  return vim.list_slice(rows, 1, count)
 end
 
 local HAS_MARKS = "#vim.api.nvim_buf_get_extmarks(0, vim.api.nvim_get_namespaces().rubric, {%d, 0}, {%d, -1}, {}) > 0"
@@ -149,9 +159,10 @@ end
 
 T["starts a wrapped element after the quote marker or the list indent"] = function()
   open_lines({ "> quote `code", "> span` end", "", "- item ~wrapped", "  text~ end" })
-  eq(marks(0), { "8-9 conceal", "9-13 RubricInlineCode" })
-  eq(marks(1), { "2-6 RubricInlineCode", "6-7 conceal" })
-  eq(marks(3), { "7-8 conceal", "7-15 RubricStrikethrough" })
+  -- The quote's bars and the item's bullet are drawn first (lua/rubric/elements/quotes.lua, lists.lua).
+  eq(marks(0), { "0-1 conceal", "0 glyph [┃] RubricQuote", "8-9 conceal", "9-13 RubricInlineCode" })
+  eq(marks(1), { "0-1 conceal", "0 glyph [┃] RubricQuote", "2-6 RubricInlineCode", "6-7 conceal" })
+  eq(marks(3), { "0-1 conceal", "0 glyph [•] RubricBullet", "7-8 conceal", "7-15 RubricStrikethrough" })
   eq(marks(4), { "6-7 conceal", "2-7 RubricStrikethrough" })
 end
 
@@ -405,6 +416,150 @@ local LINKED_IMAGE = {
 T["renders an image inside a link's text as both"] = function()
   open_lines({ "[![alt](src)](url)" })
   eq(marks(0), vim.list_extend(vim.deepcopy(LINKED_IMAGE.link), LINKED_IMAGE.image))
+end
+
+T["in blocks"] = MiniTest.new_set()
+
+T["in blocks"]["leaves a callout marker and a checkbox to their own elements"] = function()
+  open_lines({ "> [!NOTE]", "> body", "", "- [ ] todo", "- [x] done", "- [-] custom" })
+  -- tree-sitter reports `[!NOTE]` and `[-]` as shortcut links: without a definition they are none.
+  eq(
+    marks(0),
+    { "2-9 conceal", "2 glyph [ℹ Note] RubricCalloutNote", "0-1 conceal", "0 glyph [┃] RubricCalloutNote" }
+  )
+  eq(marks(3), { "0-2 conceal", "2-5 conceal", "2 glyph [☐] RubricCheckboxUnchecked" })
+  eq(marks(4), { "0-2 conceal", "2-5 conceal", "2 glyph [☑] RubricCheckboxChecked" })
+  eq(marks(5), { "0-2 conceal", "2-5 conceal", "2 glyph [⊟] RubricCheckboxCustom" })
+  eq(screen_rows(6), {
+    "┃ ℹ Note",
+    "┃ body",
+    "",
+    "☐ todo",
+    "☑ done",
+    "⊟ custom",
+  })
+end
+
+T["in blocks"]["renders inside list items and checkbox items after their marks"] = function()
+  child.lua("require('rubric').setup({ checkboxes = { checked = { text_highlight = 'Comment' } } })")
+  open_lines({
+    "- item **b** [link](url) `c`",
+    "  1. nested *i*",
+    "- [ ] task *em* <http://a.b>",
+    "- [x] ~~struck~~ `c`",
+  })
+  eq(marks(0), {
+    "0-1 conceal",
+    "0 glyph [•] RubricBullet",
+    "7-8 conceal",
+    "8-9 conceal",
+    "10-11 conceal",
+    "11-12 conceal",
+    "7-12 RubricBold",
+    "13-14 conceal",
+    "13 glyph [↗ ] RubricLink",
+    "14-18 RubricLink",
+    "18-24 conceal",
+    "25-26 conceal",
+    "26-27 RubricInlineCode",
+    "27-28 conceal",
+  })
+  eq(marks(1), { "12-13 conceal", "14-15 conceal", "12-15 RubricItalic" })
+  eq(marks(2), {
+    "0-2 conceal",
+    "2-5 conceal",
+    "2 glyph [☐] RubricCheckboxUnchecked",
+    "11-12 conceal",
+    "14-15 conceal",
+    "11-15 RubricItalic",
+    "16-17 conceal",
+    "16 glyph [↗ ] RubricLink",
+    "17-27 RubricLink",
+    "27-28 conceal",
+  })
+  -- The inline highlights are placed after the highlight of the item's text, inside it.
+  eq(marks(3), {
+    "0-2 conceal",
+    "2-5 conceal",
+    "2 glyph [☑] RubricCheckboxChecked",
+    "6-20 Comment",
+    "6-7 conceal",
+    "15-16 conceal",
+    "6-16 RubricStrikethrough",
+    "7-8 conceal",
+    "14-15 conceal",
+    "7-15 RubricStrikethrough",
+    "17-18 conceal",
+    "18-19 RubricInlineCode",
+    "19-20 conceal",
+  })
+  eq(screen_rows(4), {
+    "• item b ↗ link c",
+    "  1. nested i",
+    "☐ task em ↗ http://a.b",
+    "☑ struck c",
+  })
+end
+
+T["in blocks"]["renders inside quotes and callout titles after their marks"] = function()
+  open_lines({
+    "> quote *em* [l](u)",
+    "> > nested `c` ![alt](src)",
+    "",
+    "> [!TIP] A **bold** [link](u) and `c`",
+    "> more",
+  })
+  eq(marks(0), {
+    "0-1 conceal",
+    "0 glyph [┃] RubricQuote",
+    "8-9 conceal",
+    "11-12 conceal",
+    "8-12 RubricItalic",
+    "13-14 conceal",
+    "13 glyph [↗ ] RubricLink",
+    "14-15 RubricLink",
+    "15-19 conceal",
+  })
+  eq(marks(1), {
+    "0-1 conceal",
+    "0 glyph [┃] RubricQuote",
+    "2-3 conceal",
+    "2 glyph [┃] RubricQuote",
+    "11-12 conceal",
+    "12-13 RubricInlineCode",
+    "13-14 conceal",
+    "15-17 conceal",
+    "15 glyph [▨ ] RubricImage",
+    "17-20 RubricImage",
+    "20-26 conceal",
+  })
+  -- The callout hides its marker up to the title; the title's inline elements start after it.
+  eq(marks(3), {
+    "2-9 conceal",
+    "2 glyph [✦ ] RubricCalloutTip",
+    "9-37 RubricCalloutTip",
+    "0-1 conceal",
+    "0 glyph [┃] RubricCalloutTip",
+    "11-12 conceal",
+    "12-13 conceal",
+    "17-18 conceal",
+    "18-19 conceal",
+    "11-19 RubricBold",
+    "20-21 conceal",
+    "20 glyph [↗ ] RubricLink",
+    "21-25 RubricLink",
+    "25-29 conceal",
+    "34-35 conceal",
+    "35-36 RubricInlineCode",
+    "36-37 conceal",
+  })
+  eq(screen_rows(5), {
+    "┃ quote em ↗ l",
+    "┃ ┃ nested c ▨ alt",
+    "",
+    "┃ ✦ A bold ↗ link and c",
+    "┃ more",
+  })
 end
 
 T["reveal"] = MiniTest.new_set()
