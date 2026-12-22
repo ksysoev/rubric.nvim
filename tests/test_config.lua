@@ -145,6 +145,53 @@ T["setup()"]["merges the list, quote, callout and rule options"] = function()
   eq(helpers.notifications(child), {})
 end
 
+T["setup()"]["rejects a list where a table of options is expected and keeps the previous config"] = function()
+  local cases = {
+    { name = "headings", opts = { headings = { "x" } }, path = "headings" },
+    { name = "headings.h1", opts = { headings = { h1 = { "x" } } }, path = "headings.h1" },
+    { name = "headings.h6", opts = { headings = { h6 = { "x" } } }, path = "headings.h6" },
+    { name = "bullets", opts = { bullets = { "x" } }, path = "bullets" },
+    { name = "checkboxes", opts = { checkboxes = { "x" } }, path = "checkboxes" },
+    { name = "checkboxes.unchecked", opts = { checkboxes = { unchecked = { "x" } } }, path = "checkboxes.unchecked" },
+    { name = "checkboxes.checked", opts = { checkboxes = { checked = { "x" } } }, path = "checkboxes.checked" },
+    { name = "checkboxes.custom", opts = { checkboxes = { custom = { "x" } } }, path = "checkboxes.custom" },
+    {
+      name = "a custom checkbox state",
+      opts = { checkboxes = { custom = { ["!"] = { "x" } } } },
+      path = "checkboxes.custom.!",
+    },
+    { name = "quotes", opts = { quotes = { "x" } }, path = "quotes" },
+    { name = "callouts", opts = { callouts = { "x" } }, path = "callouts" },
+    { name = "callouts.note", opts = { callouts = { note = { "x" } } }, path = "callouts.note" },
+    { name = "callouts.caution", opts = { callouts = { caution = { "x" } } }, path = "callouts.caution" },
+    { name = "rules", opts = { rules = { "x" } }, path = "rules" },
+  }
+
+  local previous = child.lua([[
+      require("rubric").setup({ log_level = "debug", bullets = { glyphs = { "*" } } })
+      return require("rubric.config").get()
+    ]])
+  for _, case in ipairs(cases) do
+    local res = child.lua(
+      [[
+        local ok, err = require("rubric").setup(...)
+        return { ok = ok, err = err, config = require("rubric.config").get() }
+      ]],
+      { case.opts }
+    )
+    eq({ case.name, res.ok }, { case.name, nil })
+    expect_contains(res.err, case.path .. ": expected")
+    expect_contains(res.err, "not a list")
+    eq({ case.name, res.config }, { case.name, previous })
+  end
+
+  local notes = helpers.notifications(child)
+  eq(#notes, #cases)
+  for _, note in ipairs(notes) do
+    eq(note.level, vim.log.levels.ERROR)
+  end
+end
+
 T["validate()"] = MiniTest.new_set()
 
 T["validate()"]["checks the list, quote, callout and rule options"] = function()
@@ -203,6 +250,8 @@ T["validate()"]["checks the list, quote, callout and rule options"] = function()
     { quotes = { enabled = false, glyph = "", highlight = "X", repeat_linebreak = true } },
     { callouts = { enabled = false, warning = { glyph = "", title = "", highlight = "X" } } },
     { rules = { enabled = false, glyph = "=", highlight = "X" } },
+    -- An empty table is a table of options: it changes nothing.
+    { bullets = {}, checkboxes = { custom = { ["!"] = {} } }, callouts = { note = {} }, rules = {} },
   }
   for _, opts in ipairs(valid) do
     eq({ opts, validate(opts) }, { opts, { ok = true, unknown = {} } })

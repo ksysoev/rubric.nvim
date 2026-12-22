@@ -139,9 +139,17 @@ local function validate_nonempty_string(v)
   return type(v) == "string" and v ~= ""
 end
 
--- A custom checkbox state: its table, or false to remove a default one.
+-- A table of options. A non-empty list is not one: it would replace the default table whole
+-- instead of merging into it.
+local function validate_options(v)
+  return type(v) == "table" and (next(v) == nil or not vim.islist(v))
+end
+
+local OPTIONS_DESC = "a table of options, not a list"
+
+-- A custom checkbox state: its table of options, or false to remove a default one.
 local function validate_custom_state(v)
-  return type(v) == "table" or v == false
+  return validate_options(v) or v == false
 end
 
 ---Schema keyed by dotted path. A `*` segment matches any key, e.g. "filetypes.*".
@@ -156,17 +164,17 @@ M.schema = {
     type = validate_string_list,
     desc = "a non-empty list of filetype names (set enabled = false to render none)",
   },
-  headings = { type = "table" },
+  headings = { type = validate_options, desc = OPTIONS_DESC },
 }
 
 for level = 1, 6 do -- headings.h1 .. headings.h6
   local prefix = "headings.h" .. level
-  M.schema[prefix] = { type = "table" }
+  M.schema[prefix] = { type = validate_options, desc = OPTIONS_DESC }
   M.schema[prefix .. ".glyph"] = { type = "string" }
   M.schema[prefix .. ".highlight"] = { type = "string" }
 end
 
-M.schema.bullets = { type = "table" }
+M.schema.bullets = { type = validate_options, desc = OPTIONS_DESC }
 M.schema["bullets.enabled"] = { type = "boolean" }
 M.schema["bullets.glyphs"] = {
   type = validate_string_list,
@@ -174,39 +182,39 @@ M.schema["bullets.glyphs"] = {
 }
 M.schema["bullets.highlight"] = { type = "string" }
 
-M.schema.checkboxes = { type = "table" }
+M.schema.checkboxes = { type = validate_options, desc = OPTIONS_DESC }
 M.schema["checkboxes.enabled"] = { type = "boolean" }
-M.schema["checkboxes.custom"] = { type = "table" }
+M.schema["checkboxes.custom"] = { type = validate_options, desc = OPTIONS_DESC }
 -- The keys of `custom` are the user's: `*` matches each. They are not "open": a misspelled
 -- field of a state is still reported as unknown.
 M.schema["checkboxes.custom.*"] = {
   type = validate_custom_state,
-  desc = "a table (glyph, highlight, text_highlight), or false to remove the state",
+  desc = "a table of options (glyph, highlight, text_highlight), not a list, or false to remove the state",
 }
 for _, prefix in ipairs({ "checkboxes.unchecked", "checkboxes.checked", "checkboxes.custom.*" }) do
-  M.schema[prefix] = M.schema[prefix] or { type = "table" }
+  M.schema[prefix] = M.schema[prefix] or { type = validate_options, desc = OPTIONS_DESC }
   M.schema[prefix .. ".glyph"] = { type = "string" }
   M.schema[prefix .. ".highlight"] = { type = "string" }
   M.schema[prefix .. ".text_highlight"] = { type = "string", optional = true }
 end
 
-M.schema.quotes = { type = "table" }
+M.schema.quotes = { type = validate_options, desc = OPTIONS_DESC }
 M.schema["quotes.enabled"] = { type = "boolean" }
 M.schema["quotes.glyph"] = { type = "string" }
 M.schema["quotes.highlight"] = { type = "string" }
 M.schema["quotes.repeat_linebreak"] = { type = "boolean" }
 
-M.schema.callouts = { type = "table" }
+M.schema.callouts = { type = validate_options, desc = OPTIONS_DESC }
 M.schema["callouts.enabled"] = { type = "boolean" }
 for _, name in ipairs(M.CALLOUT_TYPES) do
   local prefix = "callouts." .. name
-  M.schema[prefix] = { type = "table" }
+  M.schema[prefix] = { type = validate_options, desc = OPTIONS_DESC }
   M.schema[prefix .. ".glyph"] = { type = "string" }
   M.schema[prefix .. ".title"] = { type = "string" }
   M.schema[prefix .. ".highlight"] = { type = "string" }
 end
 
-M.schema.rules = { type = "table" }
+M.schema.rules = { type = validate_options, desc = OPTIONS_DESC }
 M.schema["rules.enabled"] = { type = "boolean" }
 -- The glyph is repeated to the window's width: an empty one cannot fill it.
 M.schema["rules.glyph"] = { type = validate_nonempty_string, desc = "a non-empty string" }
