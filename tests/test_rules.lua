@@ -29,7 +29,7 @@ local function rule(row)
       local ns = vim.api.nvim_get_namespaces().rubric
       for _, mark in ipairs(vim.api.nvim_buf_get_extmarks(0, ns, { row, 0 }, { row, -1 }, { details = true })) do
         local d = mark[4]
-        if d.virt_text[1][2] ~= "RubricQuote" then
+        if d.virt_text_pos == "overlay" then
           return { col = mark[3], pos = d.virt_text_pos, text = d.virt_text[1][1], hl = d.virt_text[1][2] }
         end
       end
@@ -65,6 +65,46 @@ T["draws a rule inside a quote after the quote's bar"] = function()
   local res = rule(8)
   eq(res.col, 2)
   eq(res.hl, "RubricRule")
+end
+
+T["hides the marks after the first, which the line stands on"] = function()
+  open_rules()
+  eq(helpers.marks_on(child, 2)[2], { col = 1, end_col = 3, conceal = "" })
+  -- Inside a quote: the marks after the bar and the first one.
+  local marks = helpers.marks_on(child, 8)
+  eq(marks[#marks], { col = 3, end_col = 5, conceal = "" })
+end
+
+T["leaves no marks on the screen lines a long rule wraps to"] = function()
+  open_rules()
+  child.api.nvim_buf_set_lines(0, 2, 3, false, { ("-"):rep(70) })
+  helpers.wait(
+    child,
+    "#vim.api.nvim_buf_get_extmarks(0, vim.api.nvim_get_namespaces().rubric, {2, 0}, {2, -1}, {}) == 2"
+  )
+  local rows = vim.split(helpers.screen_text(child), "\n")
+  -- One line across the window; the rest of the rule's text takes a screen line, left blank.
+  eq(rows[3], ("─"):rep(helpers.COLUMNS))
+  eq(rows[4], (" "):rep(helpers.COLUMNS))
+  eq(rows[5], ("─"):rep(helpers.COLUMNS))
+  helpers.expect_screenshot(child)
+  child.wo.wrap = false
+  rows = vim.split(helpers.screen_text(child), "\n")
+  for row = 3, 5 do
+    eq(rows[row], ("─"):rep(helpers.COLUMNS))
+  end
+end
+
+T["reaches the edge of a window scrolled sideways"] = function()
+  open_rules()
+  child.wo.wrap = false
+  child.api.nvim_buf_set_lines(0, 0, 1, false, { "a line to scroll along" })
+  child.cmd("normal! 1G$3zl")
+  eq(child.fn.winsaveview().leftcol, 3)
+  local rows = vim.split(helpers.screen_text(child), "\n")
+  for row = 3, 5 do
+    eq(rows[row], ("─"):rep(helpers.COLUMNS))
+  end
 end
 
 T["follows the width of the window"] = function()

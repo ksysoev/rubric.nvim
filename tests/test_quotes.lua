@@ -24,16 +24,18 @@ local function setup(opts)
   child.lua([[require("rubric").setup(...)]], { opts })
 end
 
--- The bars on `row`: the column, glyph and highlight of each overlay mark, left to right.
+-- The bars on `row`: the column, glyph and highlight of the virtual text on each `>`, left to
+-- right.
 local function bars(row)
   return child.lua(
     [[
       local row = ...
       local ns = vim.api.nvim_get_namespaces().rubric
+      local line = vim.api.nvim_buf_get_lines(0, row, row + 1, false)[1]
       local out = {}
       for _, mark in ipairs(vim.api.nvim_buf_get_extmarks(0, ns, { row, 0 }, { row, -1 }, { details = true })) do
         local d = mark[4]
-        if d.virt_text_pos == "overlay" then
+        if d.virt_text and line:sub(mark[3] + 1, mark[3] + 1) == ">" then
           out[#out + 1] = { col = mark[3], glyph = d.virt_text[1][1], hl = d.virt_text[1][2] }
         end
       end
@@ -43,10 +45,11 @@ local function bars(row)
   )
 end
 
--- The marks on `row` that are not bars: a callout's header.
+-- The marks on `row` that are not on a `>`: a callout's header.
 local function header(row)
+  local line = child.api.nvim_buf_get_lines(0, row, row + 1, false)[1]
   return vim.tbl_filter(function(mark)
-    return not (mark.virt_text and mark.virt_text[1][1] == "┃")
+    return line:sub(mark.col + 1, mark.col + 1) ~= ">"
   end, helpers.marks_on(child, row))
 end
 
@@ -77,10 +80,26 @@ T["quotes"]["show a bar in a quote inside a list"] = function()
   eq(bars(9), { bar(2) })
 end
 
-T["quotes"]["only draw over the `>` itself"] = function()
+T["quotes"]["hide the `>` and show the bar in its place"] = function()
   open(QUOTES, 4)
-  -- An overlay with no conceal: the text keeps its columns.
-  eq(helpers.marks_on(child, 0), { { col = 0, virt_text = { { "┃", "RubricQuote" } } } })
+  eq(helpers.marks_on(child, 0), {
+    { col = 0, end_col = 1, conceal = "" },
+    { col = 0, virt_text = { { "┃", "RubricQuote" } } },
+  })
+end
+
+T["quotes"]["scroll sideways with their line"] = function()
+  open(QUOTES, 4)
+  child.wo.wrap = false
+  -- Three columns to the right, with the cursor on the last line of the nested quote.
+  child.cmd("normal! 7G$3zl")
+  eq(child.fn.winsaveview().leftcol, 3)
+  local rows = vim.split(helpers.screen_text(child), "\n")
+  -- No bar over the text: the outer bar and its space are left of the window.
+  eq(vim.trim(rows[1]), "quote")
+  eq(vim.trim(rows[5]), "outer")
+  eq(vim.trim(rows[6]), "┃ inner")
+  helpers.expect_screenshot(child)
 end
 
 T["quotes"]["take their glyph and highlight from the config"] = function()
@@ -109,16 +128,19 @@ T["quotes"]["show the cursor line raw"] = function()
   helpers.expect_screenshot(child)
 end
 
--- Whether every bar on `row` is repeated on the screen lines the row wraps to.
-local function repeats(row)
+-- How each mark on `row` is placed: a hidden range ("conceal"), or the position of its virtual
+-- text, with "+repeat" when it is repeated on the screen lines the row wraps to.
+local function placing(row)
   return child.lua(
     [[
       local row = ...
       local ns = vim.api.nvim_get_namespaces().rubric
       local out = {}
       for _, mark in ipairs(vim.api.nvim_buf_get_extmarks(0, ns, { row, 0 }, { row, -1 }, { details = true })) do
-        out[#out + 1] = mark[4].virt_text_repeat_linebreak == true
+        local d = mark[4]
+        out[#out + 1] = d.conceal and "conceal" or (d.virt_text_pos .. (d.virt_text_repeat_linebreak and "+repeat" or ""))
       end
+      table.sort(out)
       return out
     ]],
     { row }
@@ -127,13 +149,14 @@ end
 
 T["quotes"]["leave wrapped screen lines without a bar by default"] = function()
   open(WRAP, 2)
-  eq(repeats(2), { false })
+  eq(placing(2), { "conceal", "inline" })
 end
 
 T["quotes"]["repeat the bar on wrapped screen lines with repeat_linebreak"] = function()
   setup({ quotes = { repeat_linebreak = true } })
   open(WRAP, 2)
-  eq(repeats(2), { true })
+  -- Drawn over the `>`, which is not hidden.
+  eq(placing(2), { "overlay+repeat" })
   -- Indenting the wrapped screen lines makes room for the bar: without it the bar is drawn
   -- over the text.
   child.wo.breakindent = true
@@ -213,6 +236,22 @@ T["callouts"]["need the marker at the start of the quote's first line"] = functi
     eq(header(row), {})
     eq(bars(row), { bar(0) })
   end
+end
+
+T["callouts"]["leave a marker indented as code as text"] = function()
+  open(TITLES, 3)
+  -- Three columns of indentation after the `>` and its space are still a paragraph; one more
+  -- makes an indented code block.
+  child.api.nvim_buf_set_lines(0, 3, 5, false, { ">    [!NOTE]", "> text", "", ">      [!NOTE]", "> text" })
+  helpers.wait(
+    child,
+    "#vim.api.nvim_buf_get_extmarks(0, vim.api.nvim_get_namespaces().rubric, {6, 0}, {6, -1}, {}) > 0"
+  )
+  eq(header(3)[2], { col = 5, virt_text = { { "ℹ Note", "RubricCalloutNote" } } })
+  eq(bars(4), { bar(0, "RubricCalloutNote") })
+  eq(header(6), {})
+  eq(bars(6), { bar(0) })
+  eq(bars(7), { bar(0) })
 end
 
 T["callouts"]["take their glyph, title and highlight from the config"] = function()

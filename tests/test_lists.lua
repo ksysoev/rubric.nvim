@@ -27,11 +27,12 @@ local function setup(opts)
   child.lua([[require("rubric").setup(...)]], { opts })
 end
 
--- The marks on `row` whose highlight (of the virtual text or of the range) is not a quote's:
--- some fixture rows are inside a quote, whose bar is another element's.
+-- The marks on `row` that are not on a `>`: some fixture rows are inside a quote, whose bar is
+-- another element's.
 local function list_marks(row)
+  local line = child.api.nvim_buf_get_lines(0, row, row + 1, false)[1]
   return vim.tbl_filter(function(mark)
-    return not (mark.virt_text and mark.virt_text[1][2] == "RubricQuote")
+    return line:sub(mark.col + 1, mark.col + 1) ~= ">"
   end, helpers.marks_on(child, row))
 end
 
@@ -166,15 +167,17 @@ T["checkboxes"]["drop a custom state set to false"] = function()
   eq(helpers.notifications(child), {})
 end
 
-T["checkboxes"]["need a space or the line end after a custom state"] = function()
+T["checkboxes"]["need a space and text after a custom state"] = function()
   open_checkboxes()
-  child.api.nvim_buf_set_lines(0, 3, 5, false, { "- [-]", "- [-]text" })
+  -- As `[ ]` and `[x]` do for the parser: alone on its line, a state is the item's text.
+  child.api.nvim_buf_set_lines(0, 0, 5, false, { "- [ ]", "- [x] ", "- [-]", "- [-] ", "- [-]text" })
   helpers.wait(
     child,
     "#vim.api.nvim_buf_get_extmarks(0, vim.api.nvim_get_namespaces().rubric, {4, 0}, {4, -1}, {}) == 2"
   )
-  eq(list_marks(3), checkbox("⊟", "RubricCheckboxCustom"))
-  eq(list_marks(4), bullet(0, "•"))
+  for row = 0, 4 do
+    eq(list_marks(row), bullet(0, "•"))
+  end
 end
 
 T["checkboxes"]["take their glyphs and highlights from the config"] = function()

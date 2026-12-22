@@ -41,7 +41,7 @@ local M = {}
 
 ---@class rubric.config.Quotes
 ---@field enabled boolean
----@field glyph string the bar, drawn over each `>`
+---@field glyph string the bar, shown in place of each `>`
 ---@field highlight string highlight group of the bar
 ---@field repeat_linebreak boolean repeat the bar on the screen lines of a wrapped line
 

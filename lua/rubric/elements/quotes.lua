@@ -64,10 +64,16 @@ local function read_callout(ctx, quote)
   if not vim.tbl_contains(require("rubric.config").CALLOUT_TYPES, name) then
     return false
   end
+  -- Indented by four columns or more, the line is code (an indented_code_block), not a marker.
+  local col = marker_end + #indent
+  local text = quote:named_descendant_for_range(row, col, row, col + 1)
+  if not text or text:type() ~= "inline" then
+    return false
+  end
   return {
     config = ctx.config.callouts[name],
     row = row,
-    start_col = marker_end + #indent,
+    start_col = col,
     end_col = marker_end + after - 1,
   }
 end
@@ -121,7 +127,7 @@ local function quotes_around(node)
   return quotes
 end
 
----Draw a bar over each `>` of a prefix node.
+---Draw a bar in place of each `>` of a prefix node.
 ---@param ctx rubric.render.Context
 ---@param callouts rubric.elements.quotes.Callouts
 ---@param node TSNode a block_quote_marker or block_continuation
@@ -150,13 +156,18 @@ local function render_bars(ctx, callouts, node)
       break
     end
     local callout = callout_of(ctx, callouts, quote)
-    ctx:mark(row, start_col + pos - 1, {
-      virt_text = { { config.glyph, callout and callout.config.highlight or config.highlight } },
-      virt_text_pos = "overlay",
-      -- On the screen lines a long line wraps to, the bar is drawn over the text, unless
-      -- 'breakindent' indents them to leave room for it: off by default.
-      virt_text_repeat_linebreak = config.repeat_linebreak,
-    })
+    local col = start_col + pos - 1
+    local virt_text = { { config.glyph, callout and callout.config.highlight or config.highlight } }
+    if config.repeat_linebreak then
+      -- Only an overlay is repeated on the screen lines a long line wraps to. It is drawn at
+      -- a window column, over whatever is there: over the text on those screen lines, unless
+      -- 'breakindent' indents them, and in a window scrolled sideways ('nowrap').
+      ctx:mark(row, col, { virt_text = virt_text, virt_text_pos = "overlay", virt_text_repeat_linebreak = true })
+    else
+      -- Inline text in place of the hidden `>` scrolls with the line.
+      ctx:mark(row, col, { end_col = col + 1, conceal = "" })
+      ctx:mark(row, col, { virt_text = virt_text, virt_text_pos = "inline", right_gravity = false })
+    end
   end
 end
 

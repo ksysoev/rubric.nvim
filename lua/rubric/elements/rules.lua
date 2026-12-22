@@ -18,16 +18,14 @@ end
 ---The number of screen columns a rule must cover to reach the right edge of every window that
 ---shows `buf`. Extmarks belong to the buffer, so one line serves all its windows: it is as long
 ---as the widest needs, and Neovim cuts it at the edge of the narrower ones. A window scrolled
----sideways ('nowrap') needs the columns left of its first one too.
+---sideways ('nowrap') needs no more: a line that starts left of its first column is drawn from
+---that column.
 ---@param buf integer
 ---@return integer
 local function columns(buf)
   local width = 0
   for _, win in ipairs(vim.fn.win_findbuf(buf)) do
-    local info = vim.fn.getwininfo(win)[1]
-    if info then
-      width = math.max(width, info.width + (info.leftcol or 0))
-    end
+    width = math.max(width, vim.api.nvim_win_get_width(win))
   end
   return width
 end
@@ -48,9 +46,11 @@ function M.render(ctx)
       line = config.glyph:rep(math.ceil(columns(ctx.buf) / glyph_width))
     end
     local row, col = node:range()
-    -- Drawn over the marks rather than concealing them: an overlay is not wrapped, so the
-    -- line may be longer than the window.
+    -- Drawn over the first mark rather than inline: an overlay is not wrapped, so the line may
+    -- be longer than the window. The other marks are hidden: the line covers them on its own
+    -- screen line only, not on the ones a rule longer than the window wraps to.
     ctx:mark(row, col, { virt_text = { { line, config.highlight } }, virt_text_pos = "overlay" })
+    ctx:mark(row, col + 1, { end_col = #ctx:line(row), conceal = "" })
   end
 end
 

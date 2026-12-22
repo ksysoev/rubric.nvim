@@ -94,9 +94,10 @@ local function find_checkbox(ctx, item)
   end
   local row, _, _, marker_end = item.marker:range()
   local rest = ctx:line(row):sub(marker_end + 1)
-  local key, after = rest:match("^%[([^%]]+)%]()")
-  -- `[-]text` is not a checkbox, as `[ ]text` is not one for the parser.
-  if not key or not rest:sub(after, after):match("^%s?$") then
+  -- Whitespace and text follow a checkbox: `[-]text` and `[-]` alone are not checkboxes, as
+  -- `[ ]text` and `[ ]` alone are not for the parser.
+  local key, after = rest:match("^%[([^%]]+)%]()%s+%S")
+  if not key then
     return nil
   end
   local state = config.custom[key]

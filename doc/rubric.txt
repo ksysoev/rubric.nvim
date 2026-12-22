@@ -76,9 +76,10 @@ keeps its number.
 
 Other states are custom ones, named by the text between the brackets. `[-]`
 is defined by default, and more can be added. A custom state is read at the
-start of an item's text, followed by a space or the end of the line. Each
-state can also highlight the text of its item, to dim what is done, for
-example. See |rubric-config-checkboxes|.
+start of an item's text. A checkbox of any state needs a space and text
+after it: `- [-]` alone on its line is a bullet with its text. Each state
+can also highlight the text of its item, to dim what is done, for example.
+See |rubric-config-checkboxes|.
 
                                                               *rubric-quotes*
 Block quotes ~
@@ -87,11 +88,15 @@ quote, and one per level of a nested quote. A line that continues a quote
 without a `>` has no bar. See |rubric-config-quotes|.
 
 A long line that wraps has its bar on its first screen line only. With
-`quotes.repeat_linebreak` the bar is repeated on the others, where Neovim
-draws it over whatever is in that screen column. So the wrapped text has to
-be indented to leave the column free, for example with: >vim
+`quotes.repeat_linebreak` the bar is repeated on the others. It is then
+drawn over the `>`, at its window column, on top of whatever is in that
+column. So the wrapped text has to be indented to leave the column free, for
+example with: >vim
     set breakindent breakindentopt=shift:2
 <
+In a window with 'nowrap' that is scrolled sideways, those bars stay at the
+left edge, over the text.
+
                                                             *rubric-callouts*
 Callouts ~
 A block quote whose first line starts with `[!NOTE]`, `[!TIP]`,
@@ -100,14 +105,16 @@ marker shows as the type's glyph and title, in the type's color, and the
 bars of the quote take that color too. The type is read in any case
 (`[!note]`). Text after the marker on its line is a title of your own: it
 is kept, in place of the type's title. A marker of another type (`[!X]`)
-stays as text, in a plain quote. See |rubric-config-callouts|.
+stays as text, in a plain quote, and so does a marker indented as code
+(four columns or more). See |rubric-config-callouts|.
 
                                                                *rubric-rules*
 Horizontal rules ~
 A thematic break (`---`, `***` or `___`) shows as a line across the window,
 drawn again when the window's width changes. When a buffer is in windows of
-different widths, the line reaches the edge of each. See
-|rubric-config-rules|.
+different widths, the line reaches the edge of each. A rule written longer
+than the window is wide still takes the screen lines it wraps to, which are
+blank. See |rubric-config-rules|.
 
 Parsers ~
 rubric reads Markdown with the `markdown` and `markdown_inline` tree-sitter
@@ -277,7 +284,8 @@ quotes ~
     Block quotes (|rubric-quotes|):
     • `enabled`: `false` leaves the `>` marks as written. Callout markers
       are still drawn.
-    • `glyph`: the bar, drawn over each `>`. It should be one cell wide.
+    • `glyph`: the bar, shown in place of each `>`. It should be one cell
+      wide.
     • `highlight`: the highlight group of the bar, outside a callout.
     • `repeat_linebreak`: repeat the bar on every screen line of a wrapped
       line (boolean, default `false`). See |rubric-quotes| for the options
