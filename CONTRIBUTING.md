@@ -45,6 +45,10 @@ A spec file is `tests/test_<topic>.lua` and returns a mini.test set. Each case r
 - `helpers.notifications(child)`: the recorded notifications, `{ msg = ..., level = ... }`, oldest first.
 - `helpers.edit(child, path)`: edit a file with Neovim's own Markdown highlighting off (see Screenshots).
 - `helpers.expect_screenshot(child)`: compare the child's screen with its reference screenshot.
+- `helpers.mark_rows(child, buf?)`: the rows (0-based) that have rubric extmarks; `helpers.marks_on(child, row)`: the
+  details of the marks on a row, in placing order.
+- `helpers.wait(child, cond, timeout?)`: wait in the child until a Lua condition holds (parsing a large file is
+  asynchronous).
 
 ```lua
 local MiniTest = require("mini.test")
