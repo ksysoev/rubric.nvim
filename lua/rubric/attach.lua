@@ -231,6 +231,18 @@ local function create_global_autocmds()
   end)
 end
 
+---Register the aliases of code block languages and forget which languages have a parser: one
+---may have been installed since. None when code blocks are not rendered: the registration is
+---global to Neovim, so rubric then makes none, and takes back the ones it made.
+---@return boolean changed whether a registration changed
+local function sync_languages()
+  local languages = require("rubric.languages")
+  local config = require("rubric.config").get().code
+  local changed = languages.register(config.enabled and config.aliases or {})
+  languages.reset()
+  return changed
+end
+
 local function buffer_group(buf)
   return "rubric.buf." .. buf
 end
@@ -310,6 +322,11 @@ function M.enable(buf, auto)
     return false
   end
   require("rubric.highlights").setup()
+  if sync_languages() then
+    -- The first rendered buffer of the session: when its highlighting parsed it already, its
+    -- code blocks were read without the aliases.
+    require("rubric.render").invalidate(buf)
+  end
   create_global_autocmds()
   attached[buf] = { auto = auto == true, reveal = false }
   create_buffer_autocmds(buf)
@@ -387,12 +404,17 @@ end
 ---may have rendered buffers with the defaults before setup() ran. Buffers the user enabled or
 ---disabled keep that choice.
 function M.refresh()
+  local languages_changed = sync_languages()
   for _, buf in ipairs(vim.api.nvim_list_bufs()) do
     if vim.api.nvim_buf_is_loaded(buf) then
       local was_attached = attached[buf] ~= nil
       M.on_filetype(buf)
       -- enable() does not draw a buffer it renders already: draw it with the new options.
       if was_attached then
+        if languages_changed then
+          -- Its blocks were parsed with the aliases of before.
+          require("rubric.render").invalidate(buf)
+        end
         render(buf)
       end
     end

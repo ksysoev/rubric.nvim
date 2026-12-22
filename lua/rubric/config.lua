@@ -63,6 +63,14 @@ local M = {}
 ---@field glyph string repeated across the window
 ---@field highlight string highlight group of the line
 
+---@class rubric.config.Code
+---@field enabled boolean
+---@field width "full"|"block" how far the band reaches: the window's right edge, or the block's longest line
+---@field label boolean show the language on the opening fence's line
+---@field highlight string highlight group of the band
+---@field label_highlight string highlight group of the language label
+---@field aliases table<string, string|false> info-string language to tree-sitter parser; false removes a default
+
 ---@class rubric.Config
 ---@field log_level string|integer log level name or vim.log.levels number
 ---@field enabled boolean render buffers of the listed filetypes when they open
@@ -73,6 +81,7 @@ local M = {}
 ---@field quotes rubric.config.Quotes block quote bars
 ---@field callouts rubric.config.Callouts GitHub callouts (`> [!NOTE]`)
 ---@field rules rubric.config.Rules horizontal rules
+---@field code rubric.config.Code fenced and indented code blocks
 
 ---@type rubric.Config
 M.defaults = {
@@ -105,6 +114,36 @@ M.defaults = {
     caution = { glyph = "✖ ", title = "Caution", highlight = "RubricCalloutCaution" },
   },
   rules = { enabled = true, glyph = "─", highlight = "RubricRule" },
+  code = {
+    enabled = true,
+    width = "full",
+    label = true,
+    highlight = "RubricCode",
+    label_highlight = "RubricCodeLabel",
+    -- Names people write after a fence that are not the name of the parser. The parsers are named
+    -- as nvim-treesitter names them.
+    aliases = {
+      sh = "bash",
+      shell = "bash",
+      zsh = "bash",
+      js = "javascript",
+      jsx = "javascript",
+      ts = "typescript",
+      py = "python",
+      rb = "ruby",
+      rs = "rust",
+      yml = "yaml",
+      md = "markdown",
+      golang = "go",
+      cs = "c_sharp",
+      csharp = "c_sharp",
+      kt = "kotlin",
+      viml = "vim",
+      vimscript = "vim",
+      jsonc = "json",
+      docker = "dockerfile",
+    },
+  },
 }
 
 ---The callout types, in the order GitHub documents them. Each is a key of `callouts`.
@@ -150,6 +189,29 @@ local OPTIONS_DESC = "a table of options, not a list"
 -- A custom checkbox state: its table of options, or false to remove a default one.
 local function validate_custom_state(v)
   return validate_options(v) or v == false
+end
+
+local function validate_code_width(v)
+  return v == "full" or v == "block"
+end
+
+-- The alias table of code blocks. Its keys are the user's, and Neovim only looks up a language
+-- name made of letters, digits and `_`: any other key could never match.
+local function validate_aliases(v)
+  if not validate_options(v) then
+    return false
+  end
+  for key in pairs(v) do
+    if type(key) ~= "string" or not key:match("^[%w_]+$") then
+      return false, ("invalid alias %q"):format(tostring(key))
+    end
+  end
+  return true
+end
+
+-- The parser of an alias, or false to remove a default alias.
+local function validate_alias(v)
+  return validate_nonempty_string(v) or v == false
 end
 
 ---Schema keyed by dotted path. A `*` segment matches any key, e.g. "filetypes.*".
@@ -219,6 +281,21 @@ M.schema["rules.enabled"] = { type = "boolean" }
 -- The glyph is repeated to the window's width: an empty one cannot fill it.
 M.schema["rules.glyph"] = { type = validate_nonempty_string, desc = "a non-empty string" }
 M.schema["rules.highlight"] = { type = "string" }
+
+M.schema.code = { type = validate_options, desc = OPTIONS_DESC }
+M.schema["code.enabled"] = { type = "boolean" }
+M.schema["code.width"] = { type = validate_code_width, desc = '"full" or "block"' }
+M.schema["code.label"] = { type = "boolean" }
+M.schema["code.highlight"] = { type = "string" }
+M.schema["code.label_highlight"] = { type = "string" }
+M.schema["code.aliases"] = {
+  type = validate_aliases,
+  desc = "a table of aliases, not a list, whose keys are made of letters, digits and _",
+}
+M.schema["code.aliases.*"] = {
+  type = validate_alias,
+  desc = "the name of a tree-sitter parser, or false to remove the alias",
+}
 
 ---@type rubric.Config|nil
 local current
