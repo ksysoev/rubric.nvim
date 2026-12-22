@@ -51,8 +51,7 @@ both windows.
 Only the lines the windows show, plus 100 lines around them, are drawn;
 scrolling draws the new lines. After an edit the buffer is drawn again
 100 ms after the last change. rubric parses in the background, so its own
-work does not block the editor (see |rubric-window-options| for the cost
-of 'conceallevel' on very large files).
+work does not block the editor.
 
 Headings ~
 An ATX heading (`#` to `######`) shows its level's glyph in place of its `#`
@@ -73,13 +72,25 @@ selection stay rendered. The window's previous values come back when
 rendering is disabled and when the window shows another buffer, unless
 something else (that buffer's filetype plugin) has set them since.
 
-'conceallevel' 2 also turns on the conceal of other highlighting in the
-window: Neovim's own tree-sitter highlighting of Markdown hides the fence
-lines of code blocks and the URLs of links, for example. It also makes that
-highlighting slower on very large files: with 'conceallevel' above 0 Neovim
-works out which lines it conceals as it draws, which blocks opening a
-50,000-line file for about 400 ms and each edit for about 90 ms (`:set
-conceallevel=2` without rubric does the same).
+'conceallevel' 2 would also turn on the conceals of Neovim's own tree-sitter
+highlighting of Markdown, which hides the fence lines of code blocks,
+backticks, emphasis markers, the URLs of links and HTML entities. rubric
+turns those conceals off in the buffers it renders: all of that shows as
+written, with its usual colors, until rubric renders it itself. That also
+avoids their cost on very large files, where Neovim works out which lines
+are concealed as it draws. Other buffers keep Neovim's conceals, and
+|:Rubric-disable| brings them back. So does a special buffer ('buftype'
+set) rendered because of its filetype, such as the floating window of LSP
+hover, whose text is written for those conceals; |:Rubric-enable| in such a
+buffer turns them off. rubric does not start tree-sitter
+highlighting on a buffer that has none. A highlights query replaced with
+`vim.treesitter.query.set()` is not used in rendered buffers; query files
+on 'runtimepath' are.
+
+Not covered: the legacy syntax file, which highlights Markdown when
+tree-sitter highlighting is off (the default in Neovim 0.11), still hides
+emphasis markers; `let g:markdown_syntax_conceal = 0` turns that off. Other
+plugins' conceals show as they do with `:set conceallevel=2`.
 
 ==============================================================================
 4. CONFIGURATION                                               *rubric-config*
