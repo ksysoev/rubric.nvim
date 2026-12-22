@@ -1,0 +1,102 @@
+-- Config validation: valid, invalid and unknown options (lua/rubric/config.lua).
+
+local MiniTest = require("mini.test")
+local helpers = require("tests.helpers")
+
+local eq = MiniTest.expect.equality
+local child = helpers.new_child()
+
+local T = MiniTest.new_set({ hooks = { pre_case = child.setup, post_once = child.stop } })
+
+-- Call setup() in the child; return its results and the config after it.
+local function setup(opts)
+  return child.lua(
+    [[
+      local config = require("rubric.config")
+      local ok, err = require("rubric").setup(...)
+      return { ok = ok, err = err, log_level = config.get().log_level }
+    ]],
+    { opts }
+  )
+end
+
+local function expect_contains(text, part)
+  MiniTest.expect.no_equality(text:find(part, 1, true), nil)
+end
+
+T["setup()"] = MiniTest.new_set()
+
+T["setup()"]["applies valid options"] = function()
+  local res = setup({ log_level = "info" })
+  eq(res.ok, true)
+  eq(res.log_level, "info")
+  eq(helpers.notifications(child), {})
+end
+
+T["setup()"]["accepts a vim.log.levels number"] = function()
+  local res = setup({ log_level = vim.log.levels.ERROR })
+  eq(res.ok, true)
+  eq(res.log_level, vim.log.levels.ERROR)
+  eq(helpers.notifications(child), {})
+end
+
+T["setup()"]["without options uses the defaults"] = function()
+  local res = setup(nil)
+  eq(res.ok, true)
+  eq(res.log_level, "warn")
+  eq(helpers.notifications(child), {})
+end
+
+T["setup()"]["rejects an invalid value and keeps the previous config"] = function()
+  setup({ log_level = "debug" })
+  local res = setup({ log_level = "loud" })
+  eq(res.ok, nil)
+  expect_contains(res.err, "log_level")
+  eq(res.log_level, "debug")
+
+  local notes = helpers.notifications(child)
+  eq(#notes, 1)
+  eq(notes[1].level, vim.log.levels.ERROR)
+  expect_contains(notes[1].msg, "[rubric] invalid config: log_level")
+end
+
+T["setup()"]["rejects options that are not a table"] = function()
+  local res = setup("info")
+  eq(res.ok, nil)
+  eq(res.err, "config: expected table, got string")
+  eq(helpers.notifications(child)[1].level, vim.log.levels.ERROR)
+end
+
+T["setup()"]["warns once about unknown options"] = function()
+  local res = setup({ log_level = "info", nope = 1, deep = { er = true } })
+  eq(res.ok, true)
+  eq(res.log_level, "info")
+  eq(helpers.notifications(child), {
+    { msg = "[rubric] unknown option(s): deep, nope", level = vim.log.levels.WARN },
+  })
+end
+
+T["validate()"] = MiniTest.new_set()
+
+T["validate()"]["returns ok, the first error and the unknown paths"] = function()
+  local function validate(opts)
+    return child.lua(
+      [[
+        local ok, err, unknown = require("rubric.config").validate(...)
+        return { ok = ok, err = err, unknown = unknown }
+      ]],
+      { opts }
+    )
+  end
+
+  eq(validate({ log_level = 2 }), { ok = true, unknown = {} })
+  eq(validate({ log_level = 9 }).ok, false)
+  eq(validate({ a = { b = 1 }, c = 2 }), { ok = true, unknown = { "a", "c" } })
+  -- Unknown options are reported even when another option is invalid.
+  local res = validate({ log_level = "loud", x = 1 })
+  eq(res.ok, false)
+  expect_contains(res.err, "log_level")
+  eq(res.unknown, { "x" })
+end
+
+return T

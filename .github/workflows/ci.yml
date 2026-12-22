@@ -1,0 +1,63 @@
+# Lint and tests. Pull requests and main run the tests on Neovim 0.11 (the minimum, v0.11.7) and
+# on the lint job's Neovim (v0.12.6), on Linux. The `ci:full` label on a pull request runs the
+# full matrix instead: those two, stable and nightly, on Linux and macOS (CONTRIBUTING.md, CI).
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    # `labeled`: adding `ci:full` runs the full matrix.
+    types: [opened, synchronize, reopened, labeled]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    name: lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: rhysd/action-setup-vim@v1
+        with:
+          neovim: true
+          # The type check reads this Neovim's runtime. Keep it equal to PIN in
+          # scripts/selene_std.lua (tests/test_tooling.lua checks it).
+          version: v0.12.6
+      - uses: jdx/mise-action@v5
+      - run: mise run lint
+
+  test:
+    name: test (${{ matrix.os }}, ${{ matrix.nvim }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    # Nightly may break before a fix lands here: report it without failing the run.
+    continue-on-error: ${{ matrix.nvim == 'nightly' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: >-
+          ${{ fromJSON(contains(github.event.pull_request.labels.*.name, 'ci:full')
+          && '["ubuntu-latest", "macos-latest"]' || '["ubuntu-latest"]') }}
+        nvim: >-
+          ${{ fromJSON(contains(github.event.pull_request.labels.*.name, 'ci:full')
+          && '["v0.11.7", "v0.12.6", "stable", "nightly"]' || '["v0.11.7", "v0.12.6"]') }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: rhysd/action-setup-vim@v1
+        with:
+          neovim: true
+          version: ${{ matrix.nvim }}
+      - uses: jdx/mise-action@v5
+      # mini.test, fetched by scripts/test.sh at the tag pinned there.
+      - uses: actions/cache@v6
+        with:
+          path: .tests/mini.test
+          key: mini.test-${{ hashFiles('scripts/test.sh') }}
+      - run: mise run test
