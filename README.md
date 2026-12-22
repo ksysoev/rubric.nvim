@@ -32,6 +32,17 @@ text, in every mode. Rendering only adds extmarks: the text is never changed.
   | `[text][ref]`, `[text][]`, `[text]`                   | `↗ text`, when the buffer defines the label      |
   | `![alt](src)`, `![alt][ref]` (label defined)          | `▨ alt` (the image itself is not shown)          |
 
+Editing:
+
+- `<C-Space>` toggles the checkbox of the list item under the cursor, or of the selected lines in Visual mode. A list
+  item with no checkbox gets `[ ]`. In a selection, all task items are checked when one of them is unchecked, else
+  unchecked. A toggle is one undo step, and `.` repeats it.
+- `:Rubric checkbox` does the same from the command line, with a range: `:'<,'>Rubric checkbox`.
+- The key is set in rendered buffers only. Change it or turn it off with the `keymaps` option, or map
+  `<Plug>(rubric-checkbox)` yourself: `vim.keymap.set({ "n", "x" }, "<leader>x", "<Plug>(rubric-checkbox)")`.
+- Some terminals and tmux setups do not pass Ctrl-Space through to Neovim. When the key does nothing, map another
+  one.
+
 Commands and window options:
 
 - `:Rubric enable`, `:Rubric disable`, `:Rubric toggle`: switch rendering for the current buffer.
@@ -66,6 +77,8 @@ require("rubric").setup({
     checked = { glyph = "☑", highlight = "RubricCheckboxChecked" },
     -- Custom states, by the text between the brackets. Add your own; `false` removes one.
     custom = { ["-"] = { glyph = "⊟", highlight = "RubricCheckboxCustom" } },
+    -- The states the checkbox toggle goes through, in order. Add a custom one: { " ", "x", "-" }
+    cycle = { " ", "x" },
   },
   -- repeat_linebreak: also draw the bar on the screen lines a long line wraps to. It is drawn over the text
   -- unless the wrapped lines are indented, e.g. `set breakindent breakindentopt=shift:2`.
@@ -83,6 +96,8 @@ require("rubric").setup({
   inline_code = { enabled = true, highlight = "RubricInlineCode" },
   links = { enabled = true, glyph = "↗ ", highlight = "RubricLink" }, -- reference links and autolinks too
   images = { enabled = true, glyph = "▨ ", highlight = "RubricImage" },
+  -- The keys of the editing helpers, set in rendered buffers: a key, or false for no key.
+  keymaps = { checkbox = "<C-Space>" },
 })
 ```
 
