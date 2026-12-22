@@ -1,0 +1,210 @@
+-- Rendering: headings, the cursor-line reveal in each mode, two windows, the visible range,
+-- re-rendering after edits and a missing parser (lua/rubric/render.lua, lua/rubric/elements/).
+
+local MiniTest = require("mini.test")
+local helpers = require("tests.helpers")
+
+local eq = MiniTest.expect.equality
+local child = helpers.new_child()
+
+local T = MiniTest.new_set({ hooks = { pre_case = child.setup, post_once = child.stop } })
+
+local HEADINGS = "tests/fixtures/headings.md"
+
+-- Rows of tests/fixtures/headings.md (0-based) with marks: ATX h1..h6, then setext h1 and h2.
+local ALL_ROWS = { 0, 1, 2, 3, 4, 5, 7, 8, 10, 11 }
+
+local function without(rows, row)
+  return vim.tbl_filter(function(r)
+    return r ~= row
+  end, rows)
+end
+
+-- Open the fixture with the cursor on the blank line 7, which has nothing to reveal.
+local function open_headings()
+  helpers.edit(child, HEADINGS)
+  child.cmd("normal! 7G")
+end
+
+T["renders headings without setup()"] = function()
+  open_headings()
+  eq(helpers.mark_rows(child), ALL_ROWS)
+  helpers.expect_screenshot(child)
+end
+
+T["draws an ATX heading as glyph, conceal and highlight"] = function()
+  open_headings()
+  eq(helpers.marks_on(child, 1), {
+    { col = 0, end_col = 3, conceal = "", hl_group = nil, virt_text = nil },
+    { col = 0, end_col = nil, conceal = nil, hl_group = nil, virt_text = { { "◎ ", "RubricH2" } } },
+    { col = 0, end_col = 6, conceal = nil, hl_group = "RubricH2", virt_text = nil },
+  })
+end
+
+T["highlights setext headings"] = function()
+  open_headings()
+  for row, group in pairs({ [7] = "RubricH1", [8] = "RubricH1", [10] = "RubricH2", [11] = "RubricH2" }) do
+    local marks = helpers.marks_on(child, row)
+    eq(#marks, 1)
+    eq(marks[1].hl_group, group)
+  end
+end
+
+T["links the highlight groups to the heading groups"] = function()
+  open_headings()
+  for level = 1, 6 do
+    local hl = child.lua_get(('vim.api.nvim_get_hl(0, { name = "RubricH%d" })'):format(level))
+    eq(hl.link, ("@markup.heading.%d.markdown"):format(level))
+  end
+end
+
+T["reveal"] = MiniTest.new_set()
+
+T["reveal"]["shows the cursor line raw in normal mode"] = function()
+  open_headings()
+  child.cmd("normal! 2G")
+  eq(helpers.mark_rows(child), without(ALL_ROWS, 1))
+  helpers.expect_screenshot(child)
+  -- Moving away renders it again.
+  child.cmd("normal! 3G")
+  eq(helpers.mark_rows(child), without(ALL_ROWS, 2))
+end
+
+T["reveal"]["shows the cursor line raw in insert mode"] = function()
+  open_headings()
+  child.cmd("normal! 1G")
+  child.type_keys("i", "<Down>")
+  eq(child.fn.mode(), "i")
+  eq(helpers.mark_rows(child), without(ALL_ROWS, 1))
+  helpers.expect_screenshot(child)
+end
+
+T["reveal"]["shows the cursor line raw in visual mode"] = function()
+  open_headings()
+  child.cmd("normal! 1G")
+  child.type_keys("V", "j")
+  eq(child.fn.mode(), "V")
+  -- Only the cursor line, not the whole selection.
+  eq(helpers.mark_rows(child), without(ALL_ROWS, 1))
+  helpers.expect_screenshot(child)
+end
+
+T["reveal"]["follows the current window of a buffer in two windows"] = function()
+  open_headings()
+  child.cmd("normal! 1G")
+  child.cmd("split")
+  child.cmd("normal! 3G")
+  -- The current (top) window reveals row 2; the other one shows its cursor row 0 rendered.
+  eq(helpers.mark_rows(child), without(ALL_ROWS, 2))
+  child.cmd("wincmd w")
+  eq(child.fn.line("."), 1)
+  eq(helpers.mark_rows(child), without(ALL_ROWS, 0))
+  helpers.expect_screenshot(child)
+end
+
+T["re-renders after an edit"] = function()
+  open_headings()
+  -- A change off the cursor line, drawn after the debounce.
+  child.api.nvim_buf_set_lines(0, 12, 12, false, { "#### Added" })
+  helpers.wait(
+    child,
+    "#vim.api.nvim_buf_get_extmarks(0, vim.api.nvim_get_namespaces().rubric, {12, 0}, {12, -1}, {}) > 0"
+  )
+  eq(helpers.marks_on(child, 12)[2].virt_text, { { "◆ ", "RubricH4" } })
+  -- Typing a heading on the cursor line shows it raw until the cursor leaves the line.
+  child.type_keys("o", "## Typed", "<Esc>")
+  -- Past the debounce: still raw.
+  child.lua("vim.wait(300)")
+  eq(vim.tbl_contains(helpers.mark_rows(child), 7), false)
+  child.type_keys("k")
+  eq(vim.tbl_contains(helpers.mark_rows(child), 7), true)
+end
+
+T["never changes the text"] = function()
+  local original = table.concat(vim.fn.readfile(HEADINGS, "b"), "\n")
+  local out = child.lua_get("vim.fn.tempname()")
+  open_headings()
+  child.cmd("normal! 2G")
+  child.cmd("write " .. out)
+  eq(table.concat(vim.fn.readfile(out, "b"), "\n"), original)
+  eq(child.bo.modified, false)
+  child.cmd("Rubric disable")
+  child.cmd("write! " .. out)
+  eq(table.concat(vim.fn.readfile(out, "b"), "\n"), original)
+end
+
+T["renders only near the visible range of a large file"] = function()
+  local margin = child.lua_get('require("rubric.render").MARGIN')
+  local path = child.lua_get("vim.fn.tempname() .. '.md'")
+  child.lua(
+    [[
+      local lines = {}
+      for i = 1, 50000 do
+        lines[i] = i % 10 == 1 and ("## Heading " .. i) or ("text " .. i)
+      end
+      vim.fn.writefile(lines, ...)
+    ]],
+    { path }
+  )
+  child.cmd("edit " .. path)
+
+  local function expect_near_visible()
+    local top, bot = child.fn.line("w0") - 1, child.fn.line("w$")
+    local rows = helpers.mark_rows(child)
+    MiniTest.expect.no_equality(#rows, 0)
+    eq(rows[1] >= top - margin, true)
+    eq(rows[#rows] < bot + margin, true)
+  end
+
+  local has_marks = "#vim.api.nvim_buf_get_extmarks(0, vim.api.nvim_get_namespaces().rubric, { %d, 0 }, -1, {}) > 0"
+  helpers.wait(child, has_marks:format(0), 5000)
+  expect_near_visible()
+  -- Scrolling draws the new range.
+  child.cmd("normal! G")
+  helpers.wait(child, has_marks:format(49000), 5000)
+  expect_near_visible()
+  child.cmd("normal! 25000Gzz")
+  helpers.wait(
+    child,
+    has_marks:format(24000)
+      .. " and #vim.api.nvim_buf_get_extmarks(0, "
+      .. "vim.api.nvim_get_namespaces().rubric, 0, { 24000, 0 }, {}) == 0",
+    5000
+  )
+  expect_near_visible()
+end
+
+T["applies per-level glyphs and highlights"] = function()
+  child.lua([[require("rubric").setup({ headings = { h2 = { glyph = "II ", highlight = "Error" } } })]])
+  open_headings()
+  eq(helpers.marks_on(child, 1)[2].virt_text, { { "II ", "Error" } })
+  eq(helpers.marks_on(child, 1)[3].hl_group, "Error")
+  -- The other levels keep their defaults.
+  eq(helpers.marks_on(child, 0)[2].virt_text, { { "◉ ", "RubricH1" } })
+end
+
+T["leaves the buffer raw without a parser"] = function()
+  -- As if Neovim had no markdown_inline parser.
+  child.lua([[
+    local add = vim.treesitter.language.add
+    vim.treesitter.language.add = function(lang, ...)
+      if lang == "markdown_inline" then
+        return nil, "no parser for markdown_inline"
+      end
+      return add(lang, ...)
+    end
+  ]])
+  open_headings()
+  eq(helpers.mark_rows(child), {})
+  eq(child.wo.conceallevel, 0)
+  child.cmd("edit tests/fixtures/basic.md")
+  eq(helpers.mark_rows(child), {})
+  eq(helpers.notifications(child), {
+    {
+      msg = "[rubric] tree-sitter parser markdown_inline not found: Markdown is not rendered",
+      level = vim.log.levels.WARN,
+    },
+  })
+end
+
+return T

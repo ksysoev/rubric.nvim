@@ -76,6 +76,30 @@ T["setup()"]["warns once about unknown options"] = function()
   })
 end
 
+T["setup()"]["merges the rendering options"] = function()
+  local config = child.lua([[
+      require("rubric").setup({ enabled = false, filetypes = { "quarto" }, headings = { h3 = { glyph = "3 " } } })
+      return require("rubric.config").get()
+    ]])
+  eq(config.enabled, false)
+  eq(config.filetypes, { "quarto" })
+  eq(config.headings.h3, { glyph = "3 ", highlight = "RubricH3" })
+  eq(config.headings.h1, { glyph = "◉ ", highlight = "RubricH1" })
+  eq(helpers.notifications(child), {})
+end
+
+T["setup()"]["defaults of the rendering options"] = function()
+  local config = child.lua_get('require("rubric.config").get()')
+  eq(config.enabled, true)
+  eq(config.filetypes, { "markdown" })
+  local glyphs = {}
+  for level = 1, 6 do
+    glyphs[level] = config.headings["h" .. level].glyph
+    eq(config.headings["h" .. level].highlight, "RubricH" .. level)
+  end
+  eq(glyphs, { "◉ ", "◎ ", "○ ", "◆ ", "◇ ", "• " })
+end
+
 T["validate()"] = MiniTest.new_set()
 
 T["validate()"]["returns ok, the first error and the unknown paths"] = function()
@@ -92,6 +116,15 @@ T["validate()"]["returns ok, the first error and the unknown paths"] = function(
   eq(validate({ log_level = 2 }), { ok = true, unknown = {} })
   eq(validate({ log_level = 9 }).ok, false)
   eq(validate({ a = { b = 1 }, c = 2 }), { ok = true, unknown = { "a", "c" } })
+  eq(validate({ enabled = "yes" }).ok, false)
+  eq(validate({ filetypes = "markdown" }).ok, false)
+  eq(validate({ filetypes = {} }).ok, false)
+  eq(validate({ filetypes = { "markdown", 1 } }).ok, false)
+  eq(validate({ headings = { h1 = { glyph = 1 } } }).ok, false)
+  eq(validate({ headings = { h7 = { glyph = "7" }, h1 = { icon = "x" } } }), {
+    ok = true,
+    unknown = { "headings.h1.icon", "headings.h7" },
+  })
   -- Unknown options are reported even when another option is invalid.
   local res = validate({ log_level = "loud", x = 1 })
   eq(res.ok, false)
