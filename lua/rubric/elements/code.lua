@@ -277,11 +277,8 @@ end
 
 ---Draw the code blocks between `ctx.first` and `ctx.last`.
 ---@param ctx rubric.render.Context
-function M.render(ctx)
+local function draw(ctx)
   local config = ctx.config.code
-  if not config.enabled then
-    return
-  end
   for id, node in get_query():iter_captures(ctx.root, ctx.buf, ctx.first, ctx.last) do
     local block
     if get_query().captures[id] == "fenced" then
@@ -295,6 +292,23 @@ function M.render(ctx)
     for row = math.max(block.first, ctx.first), math.min(block.last, ctx.last - 1) do
       render_row(ctx, block, row, left, right, label)
     end
+  end
+end
+
+---Draw the code blocks between `ctx.first` and `ctx.last`.
+---@param ctx rubric.render.Context
+function M.render(ctx)
+  if not ctx.config.code.enabled then
+    return
+  end
+  if vim.api.nvim_get_current_buf() == ctx.buf then
+    draw(ctx)
+  else
+    -- The widths are measured with strdisplaywidth(), which takes 'tabstop' from the current
+    -- buffer: a buffer drawn while another one is current is measured as itself.
+    vim.api.nvim_buf_call(ctx.buf, function()
+      draw(ctx)
+    end)
   end
 end
 

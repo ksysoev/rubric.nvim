@@ -301,6 +301,30 @@ T["width"]["block keeps typed text before the padding"] = function()
   eq(parts(4).padding.chunks, { { (" "):rep(2), "RubricCode" } })
 end
 
+T["width"]["block measures tabs by the buffer's own 'tabstop' when another buffer is current"] = function()
+  setup({ code = { width = "block" } })
+  buffer({ "text", "", "```", "\tab", "123456", "```" })
+  child.bo.tabstop = 2
+  local buf = child.api.nvim_get_current_buf()
+  -- The padding of "\tab": 2 columns to the 6 of the longest line with a 'tabstop' of 2. With
+  -- the 8 of the new buffer the line would be the longest one, and have no padding.
+  local padding = ([[(function()
+    local ns = vim.api.nvim_get_namespaces().rubric
+    for _, mark in ipairs(vim.api.nvim_buf_get_extmarks(%d, ns, { 3, 0 }, { 3, -1 }, { details = true })) do
+      if mark[4].virt_text then
+        return #mark[4].virt_text[1][1]
+      end
+    end
+    return 0
+  end)()]]):format(buf)
+  helpers.wait(child, padding .. " == 2")
+  child.cmd("new")
+  eq(child.bo.tabstop, 8)
+  child.lua([[require("rubric.render").render(..., function() return true end)]], { buf })
+  child.lua("vim.wait(200)")
+  eq(child.lua_get(padding), 2)
+end
+
 T["width"]["block is no wider than a window that wraps"] = function()
   setup({ code = { width = "block" } })
   buffer({ "text", "", "```", ("x"):rep(70), "short", "```" })
