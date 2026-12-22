@@ -146,9 +146,11 @@ of a parser (`sh`, `js`, `yml`) are mapped to one by |rubric-code-aliases|.
 
 With `width = "block"` the band is made of spaces after each line. They are
 never wider than a window that wraps its lines, so a block with a line
-longer than the window has its band end at the window's edge. In a window
-with 'nowrap' the band is as wide as the longest line, and scrolls sideways
-with the text.
+longer than the window has its band end at the window's edge. The fence
+lines of such a block end a few columns before it: Neovim wraps a line by
+all of its text, the hidden fence included, and a longer band would put an
+empty screen line below them. In a window with 'nowrap' the band is as wide
+as the longest line, and scrolls sideways with the text.
 
                                                         *rubric-code-aliases*
 Language aliases ~
