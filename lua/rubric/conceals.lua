@@ -10,7 +10,13 @@
 --- buffer without a tree-sitter highlighter is left alone.
 ---
 --- `vim.treesitter.highlighter` is not a documented Neovim API: every use of it is in this
---- module, and guarded with `pcall`.
+--- module, and guarded with `pcall`. When it is not what this module expects, the buffer counts as
+--- having no highlighter and rubric's rendering goes on.
+---
+--- Neovim has no way to unregister the callbacks a highlighter put on its tree: each replacement
+--- leaves those of the old highlighter registered, as `vim.treesitter.stop()` followed by
+--- `vim.treesitter.start()` does. Replacements are therefore kept to the minimum: one when a
+--- Markdown highlighter is first seen, one to restore it.
 
 local M = {}
 
@@ -23,15 +29,31 @@ local CONCEAL_KEYS = { conceal = true, conceal_lines = true }
 
 local DIRECTIVE = "(#set!"
 
----The highlighters rubric created, by buffer. When a highlighter could not be replaced (an
----error, or no stripped query) it holds that highlighter instead, so that the replacement is not
----tried again on every draw.
+---The highlighter `apply()` saw last, by buffer: the one rubric created, or one it left alone
+---(not a Markdown tree, an error, no stripped query), so that the replacement is not tried again
+---on every draw.
 ---@type table<integer, vim.treesitter.highlighter>
 local ours = {}
 
----The stripped queries, by language, once read.
----@type table<string, string>|nil
-local cached_queries
+---The buffers whose `ours` highlighter rubric created: the only ones `restore()` replaces.
+---@type table<integer, boolean>
+local created = {}
+
+---The stripped queries, by language, with the list of files (joined) each was read from.
+---@type table<string, { files: string, text: string }>
+local cached_queries = {}
+
+---The tree-sitter highlighter of `buf`.
+---@param buf integer
+---@return vim.treesitter.highlighter|nil hl nil when the buffer has none, or when
+---`vim.treesitter.highlighter.active` is not the table it is expected to be
+local function active(buf)
+  local ok, hl = pcall(function()
+    local all = vim.treesitter.highlighter.active
+    return type(all) == "table" and all[buf] or nil
+  end)
+  return ok and hl or nil
+end
 
 ---The position after the quoted string that opens at `pos`. A backslash escapes the next
 ---character.
@@ -113,12 +135,11 @@ function M.strip(text)
   return table.concat(out)
 end
 
----The text of the highlight query Neovim uses for `lang`: its files on 'runtimepath', joined
+---The text of the highlight query Neovim uses for `lang`: its `files` on 'runtimepath', joined
 ---(as `vim.treesitter.query.get()` reads them, so `after/queries` and `;extends` files are in).
----@param lang string
+---@param files string[]
 ---@return string|nil text nil when there is no file, or one cannot be read
-local function read_query(lang)
-  local files = vim.treesitter.query.get_files(lang, "highlights")
+local function read_query(files)
   if #files == 0 then
     return nil
   end
@@ -135,84 +156,127 @@ local function read_query(lang)
 end
 
 ---The highlight queries of `markdown` and `markdown_inline` without their conceals, by language.
----Read once per session. A language whose query cannot be read, or does not parse once stripped,
----is left out: it keeps Neovim's query, conceals included.
+---A stripped query is kept for as long as the list of its files on 'runtimepath' is the same. A
+---language whose query cannot be read, or does not parse once stripped, is left out (and read
+---again the next time): it keeps Neovim's query, conceals included.
 ---
 ---A query set with `vim.treesitter.query.set()` cannot be read back: it is not used in rendered
 ---buffers, which get the query of the files on 'runtimepath'.
 ---@return table<string, string>
 function M.queries()
-  if cached_queries then
-    return cached_queries
-  end
   local queries = {}
   for _, lang in ipairs(LANGS) do
-    local ok, text = pcall(read_query, lang)
-    if ok and text then
-      local stripped = M.strip(text)
-      local parsed, err = pcall(vim.treesitter.query.parse, lang, stripped)
-      if parsed then
-        queries[lang] = stripped
-      else
-        require("rubric.log").warn("conceals: the %s highlights query does not parse: %s", lang, err)
-      end
+    local listed, files = pcall(vim.treesitter.query.get_files, lang, "highlights")
+    files = listed and files or {}
+    local key = table.concat(files, "\n")
+    local cached = cached_queries[lang]
+    if cached and cached.files == key then
+      queries[lang] = cached.text
     else
-      require("rubric.log").warn("conceals: no readable highlights query for %s: %s", lang, ok and "no file" or text)
+      cached_queries[lang] = nil
+      local ok, text = pcall(read_query, files)
+      if ok and text then
+        local stripped = M.strip(text)
+        local parsed, err = pcall(vim.treesitter.query.parse, lang, stripped)
+        if parsed then
+          queries[lang] = stripped
+          cached_queries[lang] = { files = key, text = stripped }
+        else
+          require("rubric.log").warn("conceals: the %s highlights query does not parse: %s", lang, err)
+        end
+      else
+        require("rubric.log").warn("conceals: no readable highlights query for %s: %s", lang, ok and "no file" or text)
+      end
     end
   end
-  cached_queries = queries
   return queries
 end
 
+---Whether `hl` highlights a Markdown tree (other languages injected into it included). False
+---for the highlighter of any other language, and when that cannot be told.
+---@param hl vim.treesitter.highlighter
+---@return boolean
+local function is_markdown(hl)
+  local ok, lang = pcall(function()
+    return hl.tree:lang()
+  end)
+  return ok and lang == "markdown"
+end
+
+---Give `buf` its 'syntax' value `syntax` back: creating a highlighter empties the option.
+---@param buf integer
+---@param syntax string|nil the value before the replacement
+local function keep_syntax(buf, syntax)
+  if syntax and syntax ~= "" and vim.api.nvim_buf_is_valid(buf) and vim.bo[buf].syntax ~= syntax then
+    pcall(function()
+      vim.bo[buf].syntax = syntax
+    end)
+  end
+end
+
 ---Replace the highlighter `hl` of `buf` with one for the same tree and `queries` (nil: Neovim's
----own). When that fails the buffer gets a default highlighter.
+---own). When that fails the buffer gets a default highlighter. The buffer keeps its 'syntax'.
 ---@param buf integer
 ---@param hl vim.treesitter.highlighter
 ---@param queries table<string, string>|nil
 ---@return vim.treesitter.highlighter|nil new the buffer's highlighter now
+---@return boolean replaced whether `new` is the highlighter asked for
 local function replace(buf, hl, queries)
-  local highlighter = vim.treesitter.highlighter
-  local tree = hl.tree
+  local tree, syntax
   local ok, result = pcall(function()
+    tree = hl.tree
+    syntax = vim.bo[buf].syntax
     -- destroy() first: new() returns the buffer's highlighter when it has one for the same tree.
     hl:destroy()
-    return highlighter.new(tree, queries and { queries = queries } or nil)
+    return vim.treesitter.highlighter.new(tree, queries and { queries = queries } or nil)
   end)
   if ok then
+    keep_syntax(buf, syntax)
     -- The new highlighter draws on the next redraw: ask for one (a private API, hence the pcall;
     -- without it the window is drawn again with the next change).
     pcall(vim.api.nvim__redraw, { buf = buf, valid = false })
-    return result
+    return result, true
   end
   require("rubric.log").warn("conceals: could not replace the highlighter of buffer %d: %s", buf, result)
-  if not highlighter.active[buf] then
-    pcall(highlighter.new, tree)
+  if tree and not active(buf) then
+    pcall(function()
+      vim.treesitter.highlighter.new(tree)
+    end)
   end
-  return highlighter.active[buf]
+  keep_syntax(buf, syntax)
+  return active(buf), false
 end
 
 ---Turn Neovim's Markdown conceals off in `buf`: replace its tree-sitter highlighter with one that
----uses `queries()`. Does nothing when the buffer has no tree-sitter highlighting, or has rubric's
----highlighter already, so it is cheap to call before every draw: that catches highlighting
----started, or started again, after the buffer was enabled.
+---uses `queries()`. Does nothing when the buffer has no tree-sitter highlighting, or a
+---highlighter it has seen already (rubric's own, or one that is not for Markdown and is left
+---alone), so it is cheap to call before every draw: that catches highlighting started, or started
+---again, after the buffer was enabled.
 ---
 ---Not to be called while Neovim draws (from a decoration provider): see `stale()`.
 ---@param buf integer
 function M.apply(buf)
-  local hl = vim.treesitter.highlighter.active[buf]
+  local hl = active(buf)
   if not hl then
     ours[buf] = nil
+    created[buf] = nil
     return
   end
   if hl == ours[buf] then
     return
   end
-  local queries = M.queries()
-  if next(queries) == nil then
-    ours[buf] = hl
+  ours[buf] = hl
+  created[buf] = nil
+  if not is_markdown(hl) then
     return
   end
-  ours[buf] = replace(buf, hl, queries)
+  local queries = M.queries()
+  if next(queries) == nil then
+    return
+  end
+  local new, replaced = replace(buf, hl, queries)
+  ours[buf] = new
+  created[buf] = replaced or nil
 end
 
 ---Whether `buf` has a tree-sitter highlighter that `apply()` has not seen: one started after the
@@ -220,7 +284,7 @@ end
 ---@param buf integer
 ---@return boolean
 function M.stale(buf)
-  local hl = vim.treesitter.highlighter.active[buf]
+  local hl = active(buf)
   return hl ~= nil and hl ~= ours[buf]
 end
 
@@ -229,8 +293,10 @@ end
 ---@param buf integer
 function M.restore(buf)
   local hl = ours[buf]
+  local ours_created = created[buf]
   ours[buf] = nil
-  if hl and vim.treesitter.highlighter.active[buf] == hl and vim.api.nvim_buf_is_loaded(buf) then
+  created[buf] = nil
+  if hl and ours_created and active(buf) == hl and vim.api.nvim_buf_is_loaded(buf) then
     replace(buf, hl, nil)
   end
 end
@@ -239,6 +305,7 @@ end
 ---@param buf integer
 function M.forget(buf)
   ours[buf] = nil
+  created[buf] = nil
 end
 
 return M

@@ -233,6 +233,118 @@ T["loading the buffer again keeps the conceals off"] = function()
   eq(helpers.notifications(child), {})
 end
 
+-- Lua code for the child: the current buffer's highlighter is the one kept in `_G.kept`.
+local SAME_HIGHLIGHTER = "vim.treesitter.highlighter.active[vim.api.nvim_get_current_buf()] == _G.kept"
+
+T["a highlighter that is not for Markdown is left alone"] = function()
+  local path = child.fn.tempname() .. ".lua"
+  child.fn.writefile({ "local x = 1", "return x" }, path)
+  child.cmd("edit " .. vim.fn.fnameescape(path))
+  child.lua("vim.treesitter.start()")
+  child.lua("_G.kept = vim.treesitter.highlighter.active[vim.api.nvim_get_current_buf()]")
+  eq(child.lua_get("_G.kept ~= nil"), true)
+
+  child.cmd("Rubric enable")
+  eq(child.lua_get("require('rubric.attach').is_enabled(vim.api.nvim_get_current_buf())"), true)
+  child.cmd("normal! G")
+  helpers.screen_text(child)
+  eq(child.lua_get(SAME_HIGHLIGHTER), true)
+  eq(child.lua_get("require('rubric.conceals').stale(vim.api.nvim_get_current_buf())"), false)
+
+  child.cmd("Rubric disable")
+  helpers.screen_text(child)
+  eq(child.lua_get(SAME_HIGHLIGHTER), true)
+end
+
+T["the buffer keeps its 'syntax'"] = function()
+  open()
+  expect_markers_shown()
+  child.cmd("Rubric disable")
+  child.lua("vim.bo.syntax = 'ON'")
+
+  child.cmd("Rubric enable")
+  child.cmd("normal! 2G")
+  eq(child.bo.syntax, "ON")
+  -- Tree-sitter's conceals are off. Those of the syntax file, which 'syntax' loads (emphasis
+  -- markers), are not rubric's to turn off.
+  local text = wait_screen(function(screen)
+    return has(screen, "```lua") and has(screen, "(http://example.com)")
+  end)
+  eq(has(text, "```lua"), true)
+  eq(has(text, "(http://example.com)"), true)
+  eq(conceal_lines_marks(), 0)
+
+  child.cmd("Rubric toggle")
+  eq(child.bo.syntax, "ON")
+  child.cmd("Rubric toggle")
+  eq(child.bo.syntax, "ON")
+  eq(conceal_lines_marks(), 0)
+end
+
+-- Lua code for the child that breaks `vim.treesitter.highlighter`, which is not a documented
+-- API, for rubric (Neovim's own highlighter keeps its reference to the module).
+local BROKEN_API = {
+  ["no active table"] = "vim.treesitter.highlighter.active = nil",
+  ["an active table of another type"] = "vim.treesitter.highlighter.active = 1",
+  ["no highlighter module"] = "rawset(vim.treesitter, 'highlighter', false)",
+}
+
+T["rendering goes on without the highlighter API"] = MiniTest.new_set()
+
+for name, code in pairs(BROKEN_API) do
+  T["rendering goes on without the highlighter API"][name] = function()
+    helpers.edit(child, FIXTURE)
+    child.cmd("normal! 2G")
+    child.lua(code)
+
+    eq(child.lua_get("require('rubric.conceals').stale(vim.api.nvim_get_current_buf())"), false)
+    child.lua("require('rubric.conceals').apply(vim.api.nvim_get_current_buf())")
+    child.cmd("Rubric toggle")
+    child.cmd("Rubric toggle")
+    child.cmd("normal! gg")
+    child.cmd("normal! 2G")
+    eq(has(helpers.screen_text(child), H1), true)
+    -- Neovim's own highlighter may complain about its broken module: rubric must not.
+    eq(has(child.cmd_capture("messages"), "rubric/conceals.lua"), false)
+    eq(helpers.notifications(child), {})
+  end
+end
+
+T["queries()"] = MiniTest.new_set()
+
+T["queries()"]["reads a query again when its list of files changes"] = function()
+  local conceals = "require('rubric.conceals')"
+  eq(child.lua_get(("%s.queries().markdown:find('rubric-extra', 1, true) == nil"):format(conceals)), true)
+
+  local dir = child.fn.tempname()
+  child.fn.mkdir(dir .. "/queries/markdown", "p")
+  child.fn.writefile(
+    { ";; extends", "; rubric-extra", '((atx_heading) @markup.heading (#set! conceal ""))' },
+    dir .. "/queries/markdown/highlights.scm"
+  )
+  child.cmd("set runtimepath+=" .. vim.fn.fnameescape(dir))
+
+  eq(child.lua_get(("%s.queries().markdown:find('rubric-extra', 1, true) ~= nil"):format(conceals)), true)
+  eq(conceal_directives("markdown", conceals .. ".queries().markdown"), 0)
+end
+
+T["queries()"]["does not keep a language that could not be read"] = function()
+  child.lua([[
+    _G.get_files = vim.treesitter.query.get_files
+    vim.treesitter.query.get_files = function(lang, name)
+      if lang == "markdown" then
+        return {}
+      end
+      return _G.get_files(lang, name)
+    end
+  ]])
+  eq(child.lua_get("type(require('rubric.conceals').queries().markdown)"), "nil")
+  eq(child.lua_get("type(require('rubric.conceals').queries().markdown_inline)"), "string")
+
+  child.lua("vim.treesitter.query.get_files = _G.get_files")
+  eq(child.lua_get("type(require('rubric.conceals').queries().markdown)"), "string")
+end
+
 T["strip()"] = MiniTest.new_set()
 
 local STRIP_CASES = {
