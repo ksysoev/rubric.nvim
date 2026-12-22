@@ -17,11 +17,62 @@ local M = {}
 ---@field h5 rubric.config.Heading
 ---@field h6 rubric.config.Heading
 
+---@class rubric.config.Bullets
+---@field enabled boolean
+---@field glyphs string[] per nesting level, shown in place of `-`, `*` and `+`; they repeat
+---@field highlight string highlight group of the glyph
+
+---@class rubric.config.CheckboxState
+---@field glyph string shown in place of the `[ ]`
+---@field highlight string highlight group of the glyph
+---@field text_highlight? string highlight group of the item's text
+
+---A state added by the user may leave fields out; `false` removes a default state.
+---@class rubric.config.CustomCheckboxState
+---@field glyph? string
+---@field highlight? string
+---@field text_highlight? string
+
+---@class rubric.config.Checkboxes
+---@field enabled boolean
+---@field unchecked rubric.config.CheckboxState `[ ]`
+---@field checked rubric.config.CheckboxState `[x]`
+---@field custom table<string, rubric.config.CustomCheckboxState|false> by the text between the brackets
+
+---@class rubric.config.Quotes
+---@field enabled boolean
+---@field glyph string the bar, drawn over each `>`
+---@field highlight string highlight group of the bar
+---@field repeat_linebreak boolean repeat the bar on the screen lines of a wrapped line
+
+---@class rubric.config.Callout
+---@field glyph string shown in place of the `[!TYPE]` marker, before the title
+---@field title string shown when the line has no title of its own
+---@field highlight string highlight group of the glyph, the title and the quote bar
+
+---@class rubric.config.Callouts
+---@field enabled boolean
+---@field note rubric.config.Callout
+---@field tip rubric.config.Callout
+---@field important rubric.config.Callout
+---@field warning rubric.config.Callout
+---@field caution rubric.config.Callout
+
+---@class rubric.config.Rules
+---@field enabled boolean
+---@field glyph string repeated across the window
+---@field highlight string highlight group of the line
+
 ---@class rubric.Config
 ---@field log_level string|integer log level name or vim.log.levels number
 ---@field enabled boolean render buffers of the listed filetypes when they open
 ---@field filetypes string[] filetypes whose buffers are rendered
 ---@field headings rubric.config.Headings per level: glyph and highlight
+---@field bullets rubric.config.Bullets bullet glyphs of unordered lists
+---@field checkboxes rubric.config.Checkboxes task list items
+---@field quotes rubric.config.Quotes block quote bars
+---@field callouts rubric.config.Callouts GitHub callouts (`> [!NOTE]`)
+---@field rules rubric.config.Rules horizontal rules
 
 ---@type rubric.Config
 M.defaults = {
@@ -37,7 +88,27 @@ M.defaults = {
     h5 = { glyph = "◇ ", highlight = "RubricH5" },
     h6 = { glyph = "• ", highlight = "RubricH6" },
   },
+  bullets = { enabled = true, glyphs = { "•", "◦", "▪", "▫" }, highlight = "RubricBullet" },
+  checkboxes = {
+    enabled = true,
+    unchecked = { glyph = "☐", highlight = "RubricCheckboxUnchecked" },
+    checked = { glyph = "☑", highlight = "RubricCheckboxChecked" },
+    custom = { ["-"] = { glyph = "⊟", highlight = "RubricCheckboxCustom" } },
+  },
+  quotes = { enabled = true, glyph = "┃", highlight = "RubricQuote", repeat_linebreak = false },
+  callouts = {
+    enabled = true,
+    note = { glyph = "ℹ ", title = "Note", highlight = "RubricCalloutNote" },
+    tip = { glyph = "✦ ", title = "Tip", highlight = "RubricCalloutTip" },
+    important = { glyph = "❖ ", title = "Important", highlight = "RubricCalloutImportant" },
+    warning = { glyph = "⚠ ", title = "Warning", highlight = "RubricCalloutWarning" },
+    caution = { glyph = "✖ ", title = "Caution", highlight = "RubricCalloutCaution" },
+  },
+  rules = { enabled = true, glyph = "─", highlight = "RubricRule" },
 }
+
+---The callout types, in the order GitHub documents them. Each is a key of `callouts`.
+M.CALLOUT_TYPES = { "note", "tip", "important", "warning", "caution" }
 
 ---@alias rubric.config.Validator string|string[]|fun(v: any): boolean, string?
 
@@ -64,6 +135,15 @@ local function validate_string_list(v)
   return true
 end
 
+local function validate_nonempty_string(v)
+  return type(v) == "string" and v ~= ""
+end
+
+-- A custom checkbox state: its table, or false to remove a default one.
+local function validate_custom_state(v)
+  return type(v) == "table" or v == false
+end
+
 ---Schema keyed by dotted path. A `*` segment matches any key, e.g. "filetypes.*".
 ---@type table<string, rubric.config.SchemaEntry>
 M.schema = {
@@ -85,6 +165,52 @@ for level = 1, 6 do -- headings.h1 .. headings.h6
   M.schema[prefix .. ".glyph"] = { type = "string" }
   M.schema[prefix .. ".highlight"] = { type = "string" }
 end
+
+M.schema.bullets = { type = "table" }
+M.schema["bullets.enabled"] = { type = "boolean" }
+M.schema["bullets.glyphs"] = {
+  type = validate_string_list,
+  desc = "a non-empty list of glyphs, one per nesting level (set enabled = false to show the marks)",
+}
+M.schema["bullets.highlight"] = { type = "string" }
+
+M.schema.checkboxes = { type = "table" }
+M.schema["checkboxes.enabled"] = { type = "boolean" }
+M.schema["checkboxes.custom"] = { type = "table" }
+-- The keys of `custom` are the user's: `*` matches each. They are not "open": a misspelled
+-- field of a state is still reported as unknown.
+M.schema["checkboxes.custom.*"] = {
+  type = validate_custom_state,
+  desc = "a table (glyph, highlight, text_highlight), or false to remove the state",
+}
+for _, prefix in ipairs({ "checkboxes.unchecked", "checkboxes.checked", "checkboxes.custom.*" }) do
+  M.schema[prefix] = M.schema[prefix] or { type = "table" }
+  M.schema[prefix .. ".glyph"] = { type = "string" }
+  M.schema[prefix .. ".highlight"] = { type = "string" }
+  M.schema[prefix .. ".text_highlight"] = { type = "string", optional = true }
+end
+
+M.schema.quotes = { type = "table" }
+M.schema["quotes.enabled"] = { type = "boolean" }
+M.schema["quotes.glyph"] = { type = "string" }
+M.schema["quotes.highlight"] = { type = "string" }
+M.schema["quotes.repeat_linebreak"] = { type = "boolean" }
+
+M.schema.callouts = { type = "table" }
+M.schema["callouts.enabled"] = { type = "boolean" }
+for _, name in ipairs(M.CALLOUT_TYPES) do
+  local prefix = "callouts." .. name
+  M.schema[prefix] = { type = "table" }
+  M.schema[prefix .. ".glyph"] = { type = "string" }
+  M.schema[prefix .. ".title"] = { type = "string" }
+  M.schema[prefix .. ".highlight"] = { type = "string" }
+end
+
+M.schema.rules = { type = "table" }
+M.schema["rules.enabled"] = { type = "boolean" }
+-- The glyph is repeated to the window's width: an empty one cannot fill it.
+M.schema["rules.glyph"] = { type = validate_nonempty_string, desc = "a non-empty string" }
+M.schema["rules.highlight"] = { type = "string" }
 
 ---@type rubric.Config|nil
 local current
