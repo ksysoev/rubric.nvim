@@ -16,7 +16,8 @@ in every mode. Rendering only adds extmarks: the text is never changed.
 
 - `:Rubric enable`, `:Rubric disable`, `:Rubric toggle`: switch rendering for the current buffer.
 - rubric sets `conceallevel` (2) and `concealcursor` (`v`) on windows that show a rendered buffer, and puts the
-  previous values back when rendering is disabled or the window shows another buffer.
+  previous values back when rendering is disabled or the window shows another buffer. `conceallevel` 2 also shows other conceal in those windows, such as Neovim's own hiding of code fence lines
+  and link URLs.
 
 ## Configuration
 

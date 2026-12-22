@@ -24,6 +24,11 @@ local attached = {}
 ---@type table<integer, boolean>
 local user_disabled = {}
 
+---Buffers the user enabled with :Rubric enable or toggle: they stay rendered when they are
+---loaded again (`:edit`) or get another filetype.
+---@type table<integer, boolean>
+local user_enabled = {}
+
 local warned = false
 
 local function render(buf)
@@ -192,7 +197,7 @@ local function create_buffer_autocmds(buf)
   end
   add({ "TextChanged", "TextChangedI", "TextChangedP" }, render_later)
   add({ "CursorMoved", "CursorMovedI" }, on_cursor_moved)
-  -- Buffer numbers are not reused, so `user_disabled` needs no cleanup.
+  -- Buffer numbers are not reused, so `user_disabled` and `user_enabled` need no cleanup.
   add("BufUnload", M.detach)
 end
 
@@ -231,6 +236,7 @@ function M.enable(buf, auto)
   buf = buf or vim.api.nvim_get_current_buf()
   if not auto then
     user_disabled[buf] = nil
+    user_enabled[buf] = true
   end
   if attached[buf] then
     attached[buf].auto = attached[buf].auto and auto == true
@@ -256,6 +262,7 @@ end
 function M.disable(buf)
   buf = buf or vim.api.nvim_get_current_buf()
   user_disabled[buf] = true
+  user_enabled[buf] = nil
   M.detach(buf)
   return true
 end
@@ -272,11 +279,14 @@ function M.toggle(buf)
 end
 
 ---Whether `filetype` is in `filetypes`. A compound filetype ("markdown.pandoc") is listed when
----one of its parts is, as Vim matches FileType autocommands.
+---it is, or one of its parts is, as Vim matches FileType autocommands.
 ---@param filetype string
 ---@param filetypes string[]
 ---@return boolean
 function M.listed(filetype, filetypes)
+  if vim.tbl_contains(filetypes, filetype) then
+    return true
+  end
   for _, part in ipairs(vim.split(filetype, ".", { plain = true })) do
     if vim.tbl_contains(filetypes, part) then
       return true
@@ -293,7 +303,9 @@ function M.on_filetype(buf)
   local config = require("rubric.config").get()
   local wanted = config.enabled and M.listed(vim.bo[buf].filetype, config.filetypes)
   local state = attached[buf]
-  if wanted and not user_disabled[buf] then
+  if user_enabled[buf] then
+    M.enable(buf)
+  elseif wanted and not user_disabled[buf] then
     M.enable(buf, true)
   elseif state and state.auto and not wanted then
     M.detach(buf)

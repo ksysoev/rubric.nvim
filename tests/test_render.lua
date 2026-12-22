@@ -201,6 +201,29 @@ T["keeps the parser of a buffer of another language"] = function()
   eq(child.lua_get("vim.treesitter.get_parser(0) == _G.lua_parser"), true)
 end
 
+T["keeps its marks when parsing fails"] = function()
+  open_headings()
+  -- Every parse fails from now on, as past 'redrawtime' ("TIMEOUT").
+  child.lua([[
+    _G.parses = 0
+    local LanguageTree = require("vim.treesitter.languagetree")
+    LanguageTree.parse = function(_, _, on_parse)
+      _G.parses = _G.parses + 1
+      if on_parse then
+        on_parse("TIMEOUT")
+      end
+    end
+  ]])
+  child.cmd("normal! 2G")
+  eq(child.lua_get("_G.parses"), 1)
+  -- Moving on the same line does not parse again.
+  child.type_keys("l", "l", "l")
+  eq(child.lua_get("_G.parses"), 1)
+  -- The marks drawn before stay.
+  eq(helpers.mark_rows(child), ALL_ROWS)
+  eq(helpers.notifications(child), {})
+end
+
 T["leaves the buffer raw without a parser"] = function()
   -- As if Neovim had no markdown_inline parser.
   child.lua([[

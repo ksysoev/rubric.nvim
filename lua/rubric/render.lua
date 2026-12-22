@@ -170,6 +170,17 @@ function M.forget(buf)
   own_parsers[buf] = nil
 end
 
+---Buffers whose parse failed, so the failure is logged once per buffer.
+---@type table<integer, boolean>
+local parse_failed = {}
+
+local function warn_parse_error(buf, err)
+  if not parse_failed[buf] then
+    parse_failed[buf] = true
+    require("rubric.log").warn("render: parsing buffer %d failed: %s", buf, tostring(err))
+  end
+end
+
 ---Parse the visible part of `buf` and draw it. `on_done`, if given, is called with the revealed
 ---row once the marks are drawn: at once when the tree is up to date, later otherwise.
 ---@param buf integer
@@ -185,7 +196,16 @@ function M.render(buf, is_current, on_done)
     return
   end
   parser:parse({ ranges[1][1], ranges[#ranges][2] }, function(err, trees)
-    if err or not trees or not vim.api.nvim_buf_is_valid(buf) or not is_current() then
+    if not vim.api.nvim_buf_is_valid(buf) or not is_current() then
+      return
+    end
+    if err or not trees then
+      -- E.g. "TIMEOUT" past 'redrawtime'. Keep the marks drawn before, and report the attempt
+      -- as done, so moving the cursor on the same line does not parse again and again.
+      warn_parse_error(buf, err)
+      if on_done then
+        on_done(M.reveal_row(buf))
+      end
       return
     end
     -- Ranges and the cursor are read again: they may have moved while the parse ran.

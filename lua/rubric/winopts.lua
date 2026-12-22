@@ -67,20 +67,18 @@ function M.apply(win)
   end
 end
 
----Put back the window's own values. Also when rubric's values came back without rubric (Neovim
----restoring them with a buffer that is no longer rendered).
+---Put back the window's own values, while the window has rubric's: values something else set
+---since (the ftplugin of the buffer the window shows now) are left alone. Also when rubric's
+---values came back without rubric (Neovim restoring them with a buffer no longer rendered).
 ---@param win integer
 function M.restore(win)
-  local was_applied = applied[win]
   applied[win] = nil
   local values = originals[win]
-  if not values or not vim.api.nvim_win_is_valid(win) then
+  if not values or not vim.api.nvim_win_is_valid(win) or not has_values(win) then
     return
   end
-  if was_applied or has_values(win) then
-    for name, value in pairs(values) do
-      set(win, name, value)
-    end
+  for name, value in pairs(values) do
+    set(win, name, value)
   end
 end
 

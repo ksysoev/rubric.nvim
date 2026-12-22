@@ -137,6 +137,32 @@ T["renders a compound filetype with a listed part"] = function()
   eq(has_marks(), true)
   child.cmd("set filetype=text")
   eq(has_marks(), false)
+  -- A compound filetype listed as a whole.
+  child.lua([[require("rubric").setup({ filetypes = { "markdown.pandoc" } })]])
+  child.cmd("set filetype=markdown.pandoc")
+  eq(has_marks(), true)
+end
+
+-- Unload the current buffer and edit it again.
+local function reload()
+  local name = child.api.nvim_buf_get_name(0)
+  child.cmd("edit tests/fixtures/basic.md")
+  child.cmd("bunload " .. vim.fn.fnameescape(name))
+  child.cmd("edit " .. vim.fn.fnameescape(name))
+  child.cmd("normal! G")
+end
+
+T[":Rubric enable lasts when the buffer is loaded again"] = function()
+  child.cmd("edit tests/fixtures/heading.txt")
+  child.cmd("normal! G")
+  child.cmd("Rubric enable")
+  eq(has_marks(), true)
+  reload()
+  eq(has_marks(), true)
+  -- And after :Rubric disable, it does not.
+  child.cmd("Rubric disable")
+  reload()
+  eq(has_marks(), false)
 end
 
 T["setup() keeps a buffer enabled with :Rubric enable"] = function()
@@ -163,7 +189,9 @@ T["window options"]["are restored when the window shows another buffer"] = funct
   child.cmd("setlocal conceallevel=1 concealcursor=n")
   open_headings()
   child.cmd("edit tests/fixtures/heading.txt")
-  eq(winopts(), { 1, "n" })
+  -- A buffer new to the window gets the global values, as without rubric (the `setlocal` values
+  -- belong to the buffer it was set with).
+  eq(winopts(), { 0, "" })
   child.cmd("buffer " .. vim.fn.fnameescape(HEADINGS))
   eq(winopts(), { 2, "v" })
 end
@@ -215,6 +243,14 @@ T["window options"]["of a window opened without entering it are left alone"] = f
     { 0, "" }
   )
   eq(winopts(), { 3, "nc" })
+end
+
+T["window options"]["set by the next buffer's ftplugin are kept"] = function()
+  open_headings()
+  -- As a filetype plugin that conceals does (typst, rust, ...).
+  child.cmd("autocmd FileType text setlocal conceallevel=1 concealcursor=c")
+  child.cmd("edit tests/fixtures/heading.txt")
+  eq(winopts(), { 1, "c" })
 end
 
 T["window options"]["of a split are the user's after disable"] = function()
