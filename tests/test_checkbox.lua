@@ -87,6 +87,15 @@ T["<C-Space>"]["leaves the cursor on the last column, and its column for the nex
   eq(cursor(), { 1, 8 })
 end
 
+T["<C-Space>"]["keeps the end-of-line column of `$` when it adds a checkbox"] = function()
+  open({ "- aaaa", "- b", "- [ ] cccccccc" })
+  child.type_keys("$", "<C-Space>")
+  eq(lines()[1], "- [ ] aaaa")
+  eq(cursor(), { 1, 9 })
+  child.type_keys("jj")
+  eq(cursor(), { 3, 13 })
+end
+
 T["<C-Space>"]["does nothing on an empty line"] = function()
   open({ "", "- [ ] todo" })
   child.type_keys("<C-Space>")
@@ -207,7 +216,7 @@ end
 T["<C-Space>"]["toggles the cursor line only on a closed fold, and so does ."] = function()
   open({ "- [ ] a", "- [ ] b", "- [ ] c", "- [ ] d", "- [ ] e" })
   child.cmd("2,4fold")
-  -- Not on the last character: there `l` does not move, and the operator leaves the fold alone.
+  -- The cursor can be anywhere on a line of the fold: the toggle takes that line, not the fold.
   child.api.nvim_win_set_cursor(0, { 3, 3 })
   eq(child.fn.foldclosed(3), 2)
   child.type_keys("<C-Space>")
@@ -376,6 +385,19 @@ T["keymaps"]["checkbox remaps the key"] = function()
   child.type_keys("<C-Space>")
   eq(lines(), { "- [x] todo", "- [ ] more" })
   eq(has_plug("n"), true)
+  eq(helpers.notifications(child), {})
+end
+
+T["keymaps"]["with <leader> are removed after a change of mapleader"] = function()
+  child.g.mapleader = ","
+  setup({ keymaps = { checkbox = "<leader>x" } })
+  open({ "- [ ] todo" })
+  eq(buffer_map(",x", "n"), PLUG)
+  eq(buffer_map(",x", "x"), PLUG)
+  child.g.mapleader = ";"
+  child.cmd("Rubric disable")
+  eq(buffer_map(",x", "n"), nil)
+  eq(buffer_map(",x", "x"), nil)
   eq(helpers.notifications(child), {})
 end
 

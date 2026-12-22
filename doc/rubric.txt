@@ -210,14 +210,14 @@ The rules:
   (|rubric-config-checkboxes|): unchecked, then checked, by default. After
   the last state the first comes again. A state that is not in the cycle,
   such as `[-]` by default, goes to the first one.
-• A list item with no checkbox gets `[ ]`. The cursor stays on its
-  character.
+• A list item with no checkbox gets the first state of `checkboxes.cycle`,
+  `[ ]` by default. The cursor stays on its character.
 • A line that is not the first line of a list item does not change.
 • In Visual mode all task items of the selection get the same state:
   checked when one of them is unchecked, else unchecked. With a longer
   cycle, they get the state after the earliest one among them. The other
   lines of the selection stay as they are. When no task item is selected,
-  the list items of the selection get `[ ]`.
+  the list items of the selection get the first state.
 • A toggle is one undo step, and `.` repeats it.
 
 The toggle reads the text of the lines, not what is rendered. So it works

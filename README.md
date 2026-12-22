@@ -35,8 +35,8 @@ text, in every mode. Rendering only adds extmarks: the text is never changed.
 Editing:
 
 - `<C-Space>` toggles the checkbox of the list item under the cursor, or of the selected lines in Visual mode. A list
-  item with no checkbox gets `[ ]`. In a selection, all task items are checked when one of them is unchecked, else
-  unchecked. A toggle is one undo step, and `.` repeats it.
+  item with no checkbox gets the first state of `checkboxes.cycle`, `[ ]` by default. In a selection, all task items
+  are checked when one of them is unchecked, else unchecked. A toggle is one undo step, and `.` repeats it.
 - `:Rubric checkbox` does the same from the command line, with a range: `:'<,'>Rubric checkbox`.
 - The key is set in rendered buffers only. Change it or turn it off with the `keymaps` option, or map
   `<Plug>(rubric-checkbox)` yourself: `vim.keymap.set({ "n", "x" }, "<leader>x", "<Plug>(rubric-checkbox)")`.

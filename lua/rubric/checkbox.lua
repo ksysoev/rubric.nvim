@@ -217,9 +217,13 @@ function M.operatorfunc(_)
     require("rubric.util").notify(err, vim.log.levels.ERROR)
   end
   -- Setting the cursor set the column it keeps on other lines to its own, which loses the one
-  -- of `$`. Put it back, unless the toggle moved the cursor with its text.
-  if from and from.win == win and vim.deep_equal(from.cursor, vim.api.nvim_win_get_cursor(win)) then
-    vim.fn.winrestview({ curswant = from.curswant })
+  -- of `$`. Put it back, unless the toggle moved the cursor with its text: then only the one of
+  -- `$`, the end of any line, still holds.
+  if from and from.win == win then
+    local moved = not vim.deep_equal(from.cursor, vim.api.nvim_win_get_cursor(win))
+    if not moved or from.curswant == vim.v.maxcol then
+      vim.fn.winrestview({ curswant = from.curswant })
+    end
   end
 end
 

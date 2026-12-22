@@ -20,7 +20,7 @@ M.helpers = {
 
 ---@class rubric.keymaps.Applied
 ---@field mode string
----@field lhs string
+---@field lhs string the key as Neovim keeps it: with `<leader>` as it was when the key was set
 ---@field plug string the right side `apply()` gave it
 
 ---The mappings `apply()` set, by buffer.
@@ -37,6 +37,7 @@ local reported = {}
 ---@param mode string
 ---@param lhs string
 ---@return string|nil rhs nil when the buffer has no mapping of its own on the key
+---@return string|nil resolved the mapping's left side as Neovim keeps it, with `<leader>` replaced
 local function buffer_rhs(buf, mode, lhs)
   -- maparg() reads the current buffer, and knows the key in any spelling.
   local ok, map = pcall(vim.api.nvim_buf_call, buf, function()
@@ -45,7 +46,7 @@ local function buffer_rhs(buf, mode, lhs)
   if not ok or type(map) ~= "table" or map.buffer ~= 1 then
     return nil
   end
-  return map.rhs or ""
+  return map.rhs or "", map.lhs
 end
 
 ---Tell the user, once per key, that the key of the helper `name` could not be mapped.
@@ -98,7 +99,10 @@ function M.apply(buf)
             report(name, lhs, err)
             break
           end
-          maps[#maps + 1] = { mode = mode, lhs = lhs, plug = helper.plug }
+          -- `<leader>` is read when the key is set: keep the key itself, so remove() finds
+          -- it after a change of `mapleader`.
+          local _, resolved = buffer_rhs(buf, mode, lhs)
+          maps[#maps + 1] = { mode = mode, lhs = resolved or lhs, plug = helper.plug }
         end
       end
     end
