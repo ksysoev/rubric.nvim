@@ -5,6 +5,17 @@ local MiniTest = require("mini.test")
 
 local files = vim.split(vim.env.RUBRIC_TEST_FILES or "", "\n", { trimempty = true })
 
+-- A case's id starts with its file's path as given, and its reference screenshot is named
+-- after the id: give every file as `tests/...`, relative to the repo root (the cwd), however
+-- it was typed (`./tests/...`, an absolute path), so it finds its reference.
+local root = vim.fs.normalize(vim.fn.getcwd()) .. "/"
+for i, file in ipairs(files) do
+  local full = vim.fs.normalize(vim.fn.fnamemodify(file, ":p"))
+  if vim.startswith(full, root) then
+    files[i] = full:sub(#root + 1)
+  end
+end
+
 ---@type table|nil
 local opts
 if #files > 0 then
