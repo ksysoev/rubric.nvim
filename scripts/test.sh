@@ -35,5 +35,7 @@ export RUBRIC_TEST_FILES="$files"
 export XDG_STATE_HOME="$PWD/.tests/xdg/state"
 export XDG_DATA_HOME="$PWD/.tests/xdg/data"
 export XDG_CACHE_HOME="$PWD/.tests/xdg/cache"
+# Neovim creates stdpath("log") only when its parent exists: create them, so the log is written.
+mkdir -p "$XDG_STATE_HOME" "$XDG_DATA_HOME" "$XDG_CACHE_HOME"
 
 exec "$NVIM_BIN" --headless --clean -u tests/minit.lua -c "luafile tests/run.lua"
