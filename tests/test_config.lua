@@ -234,6 +234,8 @@ T["setup()"]["rejects a list where a table of options is expected and keeps the 
     { name = "inline_code", opts = { inline_code = { "x" } }, path = "inline_code" },
     { name = "links", opts = { links = { "x" } }, path = "links" },
     { name = "images", opts = { images = { "x" } }, path = "images" },
+    { name = "tables", opts = { tables = { "x" } }, path = "tables" },
+    { name = "tables.border", opts = { tables = { border = { "│" } } }, path = "tables.border" },
   }
 
   local previous = child.lua([[
@@ -272,6 +274,43 @@ T["setup()"]["defaults of the inline options"] = function()
   eq(config.inline_code, { enabled = true, highlight = "RubricInlineCode" })
   eq(config.links, { enabled = true, glyph = "↗ ", highlight = "RubricLink" })
   eq(config.images, { enabled = true, glyph = "▨ ", highlight = "RubricImage" })
+end
+
+T["setup()"]["defaults and merge of the table options"] = function()
+  local border = {
+    top_left = "┌",
+    top = "─",
+    top_mid = "┬",
+    top_right = "┐",
+    left = "├",
+    horizontal = "─",
+    mid = "┼",
+    right = "┤",
+    bottom_left = "└",
+    bottom = "─",
+    bottom_mid = "┴",
+    bottom_right = "┘",
+    vertical = "│",
+  }
+  eq(child.lua_get('require("rubric.config").get()').tables, {
+    enabled = true,
+    border = border,
+    highlight = "RubricTableBorder",
+    header_highlight = "RubricTableHeader",
+  })
+  -- Every part of the border has a schema entry and a default.
+  local parts = child.lua_get('require("rubric.config").TABLE_BORDER_PARTS')
+  table.sort(parts)
+  local keys = vim.tbl_keys(border)
+  table.sort(keys)
+  eq(parts, keys)
+  local config = child.lua([[
+      require("rubric").setup({ tables = { border = { vertical = "┃" }, header_highlight = "Title" } })
+      return require("rubric.config").get()
+    ]])
+  border.vertical = "┃"
+  eq(config.tables, { enabled = true, border = border, highlight = "RubricTableBorder", header_highlight = "Title" })
+  eq(helpers.notifications(child), {})
 end
 
 T["setup()"]["merges the inline options"] = function()
@@ -466,6 +505,22 @@ T["validate()"]["returns ok, the first error and the unknown paths"] = function(
     }),
     { ok = true, unknown = { "emphasis.underline", "images.size", "inline_code.glyph", "links.icon" } }
   )
+  -- The table options: a part of the border is one character of one screen column.
+  eq(validate({ tables = false }).ok, false)
+  eq(validate({ tables = { enabled = 1 } }).ok, false)
+  eq(validate({ tables = { highlight = {} } }).ok, false)
+  eq(validate({ tables = { header_highlight = 1 } }).ok, false)
+  eq(validate({ tables = { border = "single" } }).ok, false)
+  for _, part in ipairs({ "", "--", "漢", "\t", 1 }) do
+    local border = validate({ tables = { border = { top = part } } })
+    eq({ part, border.ok }, { part, false })
+    expect_contains(border.err, "tables.border.top: expected one character that takes one screen column")
+  end
+  eq(validate({ tables = { border = { top = "═", mid = "╬" } } }), { ok = true, unknown = {} })
+  eq(validate({ tables = { border = { diagonal = "x" }, width = 1 } }), {
+    ok = true,
+    unknown = { "tables.border.diagonal", "tables.width" },
+  })
   -- Unknown options are reported even when another option is invalid.
   local res = validate({ log_level = "loud", x = 1 })
   eq(res.ok, false)
