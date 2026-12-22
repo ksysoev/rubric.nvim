@@ -126,12 +126,17 @@ local function children_of(node, type)
   return found
 end
 
----A link label as CommonMark compares them: without its brackets, in lower case (non-ASCII
----letters too), with each run of whitespace as one space.
----@param label string
+---The label a node gives, as CommonMark compares them: in lower case (non-ASCII letters too),
+---with each run of whitespace as one space. A `link_label` node has its brackets, which are
+---dropped; a link's text has none, so a `]` it ends with (`[foo\]]`) is its own.
+---@param ctx rubric.render.Context
+---@param node TSNode a `link_label`, `link_text` or `image_description` node
 ---@return string
-local function normalize(label)
-  label = label:gsub("^%[", ""):gsub("%]$", "")
+local function label_of(ctx, node)
+  local label = vim.treesitter.get_node_text(node, ctx.buf)
+  if node:type() == "link_label" then
+    label = label:sub(2, -2)
+  end
   return vim.fn.tolower((vim.trim(label):gsub("%s+", " ")))
 end
 
@@ -150,7 +155,7 @@ local function defined_labels(ctx)
   end
   local labels = {}
   for _, node in get_definitions_query():iter_captures(ctx.root, ctx.buf) do
-    labels[normalize(vim.treesitter.get_node_text(node, ctx.buf))] = true
+    labels[label_of(ctx, node)] = true
   end
   definitions = { buf = ctx.buf, tick = tick, labels = labels }
   return labels
@@ -168,7 +173,7 @@ local function has_target(ctx, node, text)
     return true
   end
   local label = children_of(node, "link_label")[1] or text
-  return defined_labels(ctx)[normalize(vim.treesitter.get_node_text(label, ctx.buf))] == true
+  return defined_labels(ctx)[label_of(ctx, label)] == true
 end
 
 local EMPHASIS_KEYS = { emphasis = "italic", strong_emphasis = "bold", strikethrough = "strikethrough" }

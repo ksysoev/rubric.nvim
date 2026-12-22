@@ -340,6 +340,16 @@ T["matches a label to its definition whatever the case, non-ASCII letters includ
   })
 end
 
+T["matches a label that ends with an escaped bracket"] = function()
+  open_lines({ "See [foo\\]] here.", "", "[foo\\]]: url" })
+  eq(marks(0), {
+    "4-5 conceal",
+    "4 glyph [↗ ] RubricLink",
+    "5-10 RubricLink",
+    "10-11 conceal",
+  })
+end
+
 T["shows autolinks as a glyph and their address"] = function()
   open_inline(18)
   -- Auto <http://example.com> and <a@b.c>.
