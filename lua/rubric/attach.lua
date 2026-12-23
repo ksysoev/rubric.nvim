@@ -3,8 +3,9 @@
 --- and toggle subcommands call `enable()`, `disable()` and `toggle()`. A rendered buffer is drawn
 --- again when its text changes (after DEBOUNCE_MS), when the cursor moves to another line, when a
 --- window showing it scrolls or is resized, when 'wrap' is set or the width its lines wrap at
---- changes otherwise (a table is drawn or not by it), and when the current window changes (the cursor line of the current window is the one that
---- shows its original text). See |rubric-activation|.
+--- changes otherwise (a table is drawn or not by it), and when the current window changes or
+--- shows the buffer anew (the cursor line of the current window is the one that shows its original
+--- text). See |rubric-activation|.
 --- A rendered buffer also loses the conceals of Neovim's own Markdown highlighting
 --- (lua/rubric/conceals.lua), until it is detached.
 
@@ -20,6 +21,7 @@ M.DEBOUNCE_MS = 100
 ---@field conceals_pending? boolean a `conceals.apply()` is scheduled
 ---@field limit? integer|false the width the buffer's lines wrap at (`util.wrap_width()`) at the last draw (false: no window wraps them)
 ---@field limit_pending? boolean a draw for another such width is scheduled
+---@field reveal_pending? boolean a look at the cursor line is scheduled (on_win_enter())
 
 ---Rendered buffers.
 ---@type table<integer, rubric.attach.State>
@@ -157,10 +159,26 @@ local function on_scrolled()
   end
 end
 
+-- A window was entered, or shows another buffer or one loaded again (`:edit`). Neovim may put the
+-- cursor on its line only after these events (BufWinEnter comes with the cursor on line 1), and
+-- without a CursorMoved when the window's cursor was at that position before: look at the cursor
+-- once more when the command is over.
 local function on_win_enter()
   local win = vim.api.nvim_get_current_win()
-  require("rubric.winopts").sync(win, attached[vim.api.nvim_win_get_buf(win)] ~= nil)
+  local buf = vim.api.nvim_win_get_buf(win)
+  require("rubric.winopts").sync(win, attached[buf] ~= nil)
   render_visible()
+  local state = attached[buf]
+  if state and not state.reveal_pending then
+    state.reveal_pending = true
+    vim.schedule(function()
+      state.reveal_pending = nil
+      -- Not when the current window shows another buffer by now: entering it drew this one.
+      if attached[buf] == state and vim.api.nvim_get_current_buf() == buf then
+        on_cursor_moved(buf)
+      end
+    end)
+  end
 end
 
 -- The width the lines of a buffer wrap at changes without an event when the text of a window
