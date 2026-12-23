@@ -377,6 +377,25 @@ local function get_parser(buf)
   return own_parsers[buf]
 end
 
+---The root of the `markdown` tree of `buf`, parsed now: the tree of the last draw may be behind
+---the text. Only the blocks are parsed (no range is given, so no injected language is), which is
+---what a reader of tables needs (lua/rubric/align.lua). For a buffer rubric renders: for another
+---one this would create a parser of rubric's own that nothing forgets.
+---@param buf integer
+---@return TSNode|nil root nil when the buffer has no parser or cannot be parsed
+function M.root(buf)
+  local parser = get_parser(buf)
+  if not parser then
+    return nil
+  end
+  local ok, trees = pcall(parser.parse, parser)
+  if not ok or type(trees) ~= "table" or not trees[1] then
+    require("rubric.log").warn("render: parsing buffer %d failed: %s", buf, tostring(trees))
+    return nil
+  end
+  return trees[1]:root()
+end
+
 ---Whether `query` has the pattern of queries/markdown/injections.scm.
 ---@param query vim.treesitter.Query|nil
 ---@return boolean

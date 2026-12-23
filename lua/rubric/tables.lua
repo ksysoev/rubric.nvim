@@ -302,4 +302,21 @@ function M.widths(tbl, measure)
   return widths
 end
 
+---The spaces left and right of a cell's content that has `extra` columns to spare. The renderer
+---and the aligner (lua/rubric/align.lua) both pad with it, so a table aligned in the source is
+---drawn as it is written.
+---@param align rubric.tables.Align
+---@param extra integer
+---@return integer left
+---@return integer right
+function M.padding(align, extra)
+  if align == "right" then
+    return extra, 0
+  elseif align == "center" then
+    local left = math.floor(extra / 2)
+    return left, extra - left
+  end
+  return 0, extra
+end
+
 return M

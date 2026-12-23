@@ -517,8 +517,10 @@ plugins' conceals show as they do with `:set conceallevel=2`.
 ==============================================================================
 4. EDITING                                                    *rubric-editing*
 
-rubric has keys that edit Markdown. They are set in the buffers rubric
-renders, and only there: the checkbox toggle and the list continuation.
+rubric has helpers that edit Markdown. They work in the buffers rubric
+renders, and only there; their commands work in any buffer. The checkbox
+toggle and the list continuation have keys; table auto-align
+(|rubric-table-align|) runs when insert mode is left.
 
                                                       *rubric-checkbox-toggle*
 Checkbox toggle ~
@@ -630,6 +632,72 @@ To turn the list continuation off, set its keys to `false`: >lua
       },
     })
 <
+
+                                                          *rubric-table-align*
+Table auto-align ~
+When insert mode is left with the cursor in a pipe table, rubric rewrites
+the table so that its pipes line up: >
+
+    | Name | Qty |             | Name       | Qty |
+    |:--|--:|                  |:-----------|----:|
+    watermelon | 120           | watermelon | 120 |
+    | apple                    | apple      |     |
+<
+|:Rubric-table-align| does the same for the table under the cursor, or for
+every table in a range, in any buffer. The `tables.auto_align` option
+(|rubric-config-tables|) turns the alignment on leaving insert mode off;
+the command still works. That alignment does not need tables to be drawn
+(`tables.enabled`).
+
+The rules:
+• A row is written as `| cell | cell |`: one space on each side of a cell,
+  and every cell padded to the width of its column. Whitespace after the
+  row is dropped, but for a carriage return that ends the line.
+• The delimiter row keeps its alignment colons, and its dashes fill the
+  columns: `|-----|:----|----:|:---:|`. The cells of a column are padded by
+  its alignment: `:--` and `---` left, `--:` right, `:-:` centered.
+• A row gets the leading and the trailing pipe it lacks, and an empty cell
+  for each column it lacks. A body row with more cells than the header
+  widens the header and the delimiter row.
+• A column is as wide as the widest of its cells in the header and the
+  body rows, and one column at least. The width of a cell is the display
+  width of its text as it is written: a wide character (CJK, most emoji)
+  counts as two columns, an escaped pipe (`\|`) is part of its cell. As in
+  GFM, a pipe in inline code separates two cells unless it is escaped. A
+  tab inside a cell's text is measured as if the cell started at the left
+  edge of the screen, so a table with one may not line up.
+• Markup counts as written, since the pipes are to line up in the source.
+  So a cell with a link or emphasis is wider in the source than it is
+  drawn (|rubric-tables|), and its column is drawn narrower than written.
+• A table in a block quote or in a list item is aligned too. What stands
+  before each of its rows (indentation, the `>` of a quote, a list marker)
+  is kept as it is.
+• The cursor stays in its cell, at the same offset in the cell's text. In
+  the padding of a cell or in an empty cell it goes to where the cell's
+  text starts, and on a pipe it stays on that pipe.
+• A table that is aligned already is not written: the buffer does not
+  change, and there is no undo step.
+• The alignment is one undo step. After an insert it is a step of its own:
+  `u` takes the alignment back and keeps what was typed, a second `u` takes
+  the typing back.
+• The window does not scroll.
+
+Leaving insert mode means reaching Normal mode, with <Esc> or otherwise,
+from Insert or Replace mode. CTRL-O, which runs one Normal mode command and
+goes on inserting (|i_CTRL-O|), does not align, unless that command ends
+the insert (|:stopinsert|). Nor does a mapping that runs |:normal| from
+insert mode: the insert goes on after it. Only the table on the cursor
+line is aligned, and only in the buffers rubric renders. The mark of the
+last insert (|'^|) stays at its column, so |gi| after an alignment may
+start at another place of the text.
+
+A table tree-sitter cannot read whole is left alone, as it is left
+undrawn: one with a row of empty cells (`||`) after its first body row,
+for instance. |:Rubric-table-align| then reports that there is no table to
+align; leaving insert mode reports nothing. A table that could not be read
+whole once it is aligned is left alone too, with no report: some rows of
+empty cells are read as they are written, and no longer when padded.
+
                                                               *rubric-keymaps*
 Keys ~
 The keys are buffer-local. A buffer gets them when rubric starts rendering
@@ -781,6 +849,7 @@ Defaults: >lua
         },
         highlight = "RubricTableBorder",
         header_highlight = "RubricTableHeader",
+        auto_align = true,
       },
       keymaps = {
         checkbox = "<C-Space>",
@@ -1084,6 +1153,10 @@ tables ~
       `RubricTableBorder`.
     • `header_highlight`: the highlight group of the header cells' text,
       default `RubricTableHeader`.
+    • `auto_align`: align the table under the cursor when insert mode is
+      left (|rubric-table-align|; boolean, default `true`). It is read
+      each time insert mode is left, and does not depend on `enabled`.
+      With `false`, |:Rubric-table-align| still aligns.
 
                                                       *rubric-config-keymaps*
 keymaps ~
@@ -1111,6 +1184,13 @@ keymaps ~
     as <C-Space> does (|rubric-checkbox-toggle|). `:'<,'>Rubric checkbox`
     toggles the last Visual selection. It works in any buffer, rendered or
     not.
+
+:[range]Rubric table align                        *:Rubric-table-align*
+    Align the pipe table under the cursor, or every table that has a row in
+    [range], as leaving insert mode does (|rubric-table-align|).
+    `:%Rubric table align` aligns every table of the buffer. It works in any
+    buffer, rendered or not, and with `tables.auto_align = false`. It
+    reports an error when there is no table to align.
 
 :Rubric enable                                         *:Rubric-enable*
     Render the current buffer, whatever its filetype and |rubric-config|.
