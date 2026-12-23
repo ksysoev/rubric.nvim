@@ -1,6 +1,7 @@
 ---@brief Which buffers are rendered, and when they are drawn again.
 --- plugin/rubric.lua calls `on_filetype()` for every FileType event; the :Rubric enable, disable
---- and toggle subcommands call `enable()`, `disable()` and `toggle()`. A rendered buffer is drawn
+--- and toggle subcommands call `enable()`, `disable()` and `toggle()`. A buffer the user enabled
+--- is rendered again when it is loaded again (`on_loaded()`). A rendered buffer is drawn
 --- again when its text changes (after DEBOUNCE_MS; whoever changes it, also while another buffer
 --- is current, and when it is read again from its file), when the cursor moves to another line,
 --- when a window showing it scrolls or is resized, when 'wrap' or another option that changes
@@ -319,6 +320,15 @@ local function create_global_autocmds()
       end,
     })
   end
+  -- Before on_win_enter(), which goes by whether the buffer is rendered. BufReadPost and BufNewFile
+  -- come for a buffer loaded without a window too (`bufload()`), BufWinEnter for one that reads
+  -- no file ('buftype' "nofile"): that one is rendered again only once a window shows it.
+  vim.api.nvim_create_autocmd({ "BufReadPost", "BufNewFile", "BufWinEnter" }, {
+    group = global_group,
+    callback = function(args)
+      M.on_loaded(args.buf)
+    end,
+  })
   add({ "BufWinEnter", "WinEnter" }, on_win_enter)
   add({ "WinScrolled", "WinResized" }, on_scrolled)
   -- A split copies the options of the window it was split from, rubric's among them. That window
@@ -571,6 +581,16 @@ function M.on_filetype(buf)
     M.enable(buf, true)
   elseif state and state.auto and not wanted then
     M.detach(buf)
+  end
+end
+
+---Handle a buffer that was loaded: render one the user enabled with :Rubric enable again.
+---Unloading it stopped that (BufUnload), and no FileType event follows the loading of a file
+---whose filetype is not detected.
+---@param buf integer
+function M.on_loaded(buf)
+  if user_enabled[buf] and not attached[buf] and vim.api.nvim_buf_is_loaded(buf) then
+    M.enable(buf)
   end
 end
 
