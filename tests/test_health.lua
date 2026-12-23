@@ -34,6 +34,21 @@ T["reports Neovim, the parsers and the default config"] = function()
   expect_line(report, "OK", "setup() not called, using the default config")
 end
 
+T["reports Mermaid rendering and the diagram types it supports"] = function()
+  local report = checkhealth()
+  -- The heading of the section of the check registered as "mermaid".
+  expect_line(report, "mermaid ~", "")
+  expect_line(report, "OK", "Mermaid diagrams are rendered as text")
+  expect_line(report, "supported diagram types:", "flowchart (flowchart, graph)")
+end
+
+T["reports that Mermaid rendering is off"] = function()
+  child.lua([[require("rubric").setup({ mermaid = { enabled = false } })]])
+  local report = checkhealth()
+  expect_line(report, "Mermaid diagrams are not rendered", "`mermaid.enabled` is false")
+  expect_line(report, "supported diagram types:", "flowchart (flowchart, graph)")
+end
+
 T["reports a valid config"] = function()
   child.lua([[require("rubric").setup({ log_level = "info" })]])
   expect_line(checkhealth(), "OK", "config is valid")
