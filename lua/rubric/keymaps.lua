@@ -14,6 +14,7 @@ local M = {}
 ---@field modes string[] the modes the key is mapped in
 ---@field desc string what the key does, for the mapping's description
 ---@field key? string the built-in key the helper stands for, which fallback() feeds
+---@field moves? boolean fallback() feeds the key the helper was moved to, when it was, and not `key`
 
 ---The editing helpers, by their key in the `keymaps` option.
 ---@type table<string, rubric.keymaps.Helper>
@@ -36,6 +37,20 @@ M.helpers = {
     modes = { "n" },
     key = "O",
     desc = "new list item above",
+  },
+  table_next = {
+    plug = "<Plug>(rubric-table-next)",
+    modes = { "n", "i" },
+    key = "<Tab>",
+    moves = true,
+    desc = "next table cell",
+  },
+  table_prev = {
+    plug = "<Plug>(rubric-table-prev)",
+    modes = { "n", "i" },
+    key = "<S-Tab>",
+    moves = true,
+    desc = "previous table cell",
   },
 }
 
@@ -243,20 +258,42 @@ function M.apply(buf)
   applied[buf] = maps
 end
 
----The global mapping of the key of `map` in its mode, copied to a private `<Plug>` mapping. It
----is looked up when the key is pressed: a plugin loaded later may have set it after rubric's.
+---The mapping apply() set in the current buffer for the helper `name`, in the current mode.
+---@param name string the helper's key in the `keymaps` option
+---@return rubric.keymaps.Applied|nil
+local function applied_map(name)
+  -- Replace mode has the mappings of Insert mode.
+  local mode = vim.api.nvim_get_mode().mode:sub(1, 1) == "n" and "n" or "i"
+  for _, entry in ipairs(applied[vim.api.nvim_get_current_buf()] or {}) do
+    if entry.name == name and entry.mode == mode then
+      return entry
+    end
+  end
+  return nil
+end
+
+---The global mapping of the key of `map` in its mode. It is looked up when the key is pressed: a
+---plugin loaded later may have set it after rubric's.
 ---@param map rubric.keymaps.Applied
----@return string|nil plug the `<Plug>` mapping to feed; nil when the key has no global mapping
-local function global_fallback(map)
+---@return table<string, any>|nil global as maparg() gives it; nil when the key has none
+local function global_map(map)
   for _, global in ipairs(vim.api.nvim_get_keymap(map.mode)) do
     local same = map.raw ~= nil and (global.lhsraw == map.raw or global.lhsrawalt == map.raw)
     -- A global mapping to the helper itself would only come back here.
     if same and global.rhs ~= map.plug then
-      local plug = fallback_plug(map.name)
-      return copy_map(global, plug, map.mode, map.name) and plug or nil
+      return global
     end
   end
   return nil
+end
+
+---The global mapping, in the current mode, of the key rubric set in the current buffer for the
+---helper `name`: what fallback() runs.
+---@param name string the helper's key in the `keymaps` option
+---@return table<string, any>|nil map as maparg() gives it; nil when there is none
+function M.other_mapping(name)
+  local map = applied_map(name)
+  return map and global_map(map)
 end
 
 ---Do what the key of the helper `name` does without rubric, in the current buffer: run a global
@@ -267,26 +304,25 @@ end
 ---@param name string the helper's key in the `keymaps` option
 function M.fallback(name)
   local helper = M.helpers[name]
-  local mode = helper.modes[1]
+  local map = applied_map(name)
+  local global = map and global_map(map)
   local plug
-  for _, entry in ipairs(applied[vim.api.nvim_get_current_buf()] or {}) do
-    if entry.name == name and entry.mode == mode then
-      plug = global_fallback(entry)
-    end
+  if map and global and copy_map(global, fallback_plug(name), map.mode, name) then
+    plug = fallback_plug(name)
   end
 
   -- Fed last, so read first: the keys are the one Normal mode command of CTRL-O in Insert mode,
   -- as the helper was.
   local now = vim.api.nvim_get_mode().mode
   local keys = now:sub(1, 2) == "ni" and termcodes("<C-o>") or ""
-  if mode == "n" and vim.v.count > 0 then
+  if now:sub(1, 1) == "n" and vim.v.count > 0 then
     keys = keys .. tostring(vim.v.count)
   end
   if plug then
     vim.api.nvim_feedkeys(termcodes(plug), "im", false)
   else
-    -- The built-in key, also for a helper moved to another key.
-    local key = termcodes(helper.key --[[@as string]])
+    -- The built-in key, also for a helper moved to another key, unless it is to act as that one.
+    local key = helper.moves and map and map.raw or termcodes(helper.key --[[@as string]])
     if (now == "i" or now == "R" or now == "Rv") and vim.fn.pumvisible() == 0 then
       -- A typed key expands the abbreviation before the cursor, a fed one does not: CTRL-]
       -- does. With the popup menu it would end the completion, and after CTRL-X it starts one.

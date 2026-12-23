@@ -386,9 +386,9 @@ T[":Rubric table align"]["writes nothing when the table is aligned"] = function(
   eq(helpers.notifications(child), {})
 end
 
-T[":Rubric table align"]["needs the word `align`"] = function()
+T[":Rubric table align"]["needs an action"] = function()
   open(RAW)
-  local usage = error_note("usage: :Rubric table align")[1]
+  local usage = error_note("usage: :Rubric table align|next|prev")[1]
   child.cmd("Rubric table")
   child.cmd("Rubric table foo")
   child.cmd("Rubric table align now")
@@ -398,11 +398,11 @@ end
 
 T[":Rubric table align"]["is completed"] = function()
   eq(child.fn.getcompletion("Rubric t", "cmdline"), { "table", "toggle" })
-  eq(child.fn.getcompletion("Rubric table ", "cmdline"), { "align" })
+  eq(child.fn.getcompletion("Rubric table ", "cmdline"), { "align", "next", "prev" })
   eq(child.fn.getcompletion("Rubric table a", "cmdline"), { "align" })
   eq(child.fn.getcompletion("Rubric table x", "cmdline"), {})
   eq(child.fn.getcompletion("Rubric table align ", "cmdline"), {})
-  eq(child.fn.getcompletion("%Rubric table ", "cmdline"), { "align" })
+  eq(child.fn.getcompletion("%Rubric table ", "cmdline"), { "align", "next", "prev" })
 end
 
 T[":Rubric table align"]["works in a buffer rubric does not render"] = function()

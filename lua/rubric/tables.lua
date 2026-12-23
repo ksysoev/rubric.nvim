@@ -132,6 +132,34 @@ local function read_cell(line, from, to)
   return { from = from, to = to, col = col, end_col = col + #text, text = text }
 end
 
+---Whether `line` has nothing but separators and whitespace from the byte column `col` on: a row
+---of empty cells.
+---@param line string
+---@param col integer
+---@return boolean
+local function has_empty_cells(line, col)
+  return line:find("^[|%s]*|[|%s]*$", col + 1) ~= nil
+end
+
+---The lines of a buffer with some text in every cell of the rows of empty cells: tree-sitter
+---reads such a row after the first body row of a table as a parse error, and the table without
+---it. A tree of the lines returned has all rows of the table, each on its row and starting at its
+---column. Read the table from the buffer with find(): it takes the cells from the buffer's lines.
+---@param lines string[]
+---@return string[]|nil filled nil when there is no row of empty cells
+function M.fill_empty_rows(lines)
+  local filled
+  for index, line in ipairs(lines) do
+    local prefix, cells = line:match("^([%s>]*)(|[|%s]*)$")
+    if prefix then
+      filled = filled or vim.list_slice(lines)
+      local _, pipes = cells:gsub("|", "")
+      filled[index] = prefix .. "|" .. ("x|"):rep(math.max(pipes - 1, 1))
+    end
+  end
+  return filled
+end
+
 ---Read a row node. The cells are the text between the separators tree-sitter found, taken from
 ---the line: the range of a cell node holds some of the whitespace around the content.
 ---@param buf integer
@@ -149,6 +177,13 @@ local function read_row(buf, node, kind)
     if not child:named() and child:type() == "|" then
       local _, pipe_col = child:range()
       pipes[#pipes + 1] = pipe_col
+    end
+  end
+  -- The tree may be one of other text for such a row (fill_empty_rows()).
+  if has_empty_cells(line, col) then
+    pipes = {}
+    for pipe in line:gmatch("()|") do
+      pipes[#pipes + 1] = pipe - 1
     end
   end
 
