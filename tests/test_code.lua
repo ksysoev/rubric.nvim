@@ -943,4 +943,151 @@ T["syntax fallback"]["draws the band when a syntax cannot be evaluated"] = funct
   eq(child.lua_get([[require("rubric.syntax").spans("python", { "def f():" }, 1, 1)[1][1].hl]]), "pythonStatement")
 end
 
+T["syntax fallback"]["colors again after an error that passes"] = function()
+  -- As under a text lock (E565): the lines of the block cannot be loaded, once.
+  child.lua([[
+    _G.set_lines = vim.api.nvim_buf_set_lines
+    _G.thrown = 0
+    vim.api.nvim_buf_set_lines = function(...)
+      if _G.thrown == 0 then
+        _G.thrown = 1
+        error("E565: Not allowed to change text or change window")
+      end
+      return _G.set_lines(...)
+    end
+  ]])
+  eq(child.lua_get([[require("rubric.syntax").spans("python", { "def f():" }, 1, 1)]]), vim.NIL)
+  eq(child.lua_get("_G.thrown"), 1)
+  eq(child.lua_get([[require("rubric.syntax").stats().evaluated]]), 0)
+  eq(child.lua_get([[require("rubric.syntax").usable("python")]]), true)
+  -- The same lines once more: nothing was kept of the call that failed.
+  eq(child.lua_get([[require("rubric.syntax").spans("python", { "def f():" }, 1, 1)[1][1].hl]]), "pythonStatement")
+  child.lua([[vim.api.nvim_buf_set_lines = _G.set_lines]])
+  open(SYNTAX, 2)
+  eq(colors(3), { { 0, 3, "pythonStatement" }, { 4, 5, "pythonFunction" } })
+  expect_no_errors()
+end
+
+T["syntax fallback"]["shows no label for a syntax that fails to load, until setup()"] = function()
+  child.lua([[
+    _G.cmd = vim.cmd
+    _G.loads = 0
+    vim.cmd = setmetatable({}, {
+      __index = _G.cmd,
+      __call = function(_, command)
+        if command == "setlocal syntax=python" then
+          _G.loads = _G.loads + 1
+          error("E484: Can't open file syntax/python.vim")
+        end
+        return _G.cmd(command)
+      end,
+    })
+  ]])
+  open(SYNTAX, 2)
+  helpers.wait(child, "require('rubric.syntax').usable('python') == false")
+  -- Drawn again: a block that is not colored is a band with no label.
+  child.cmd("normal! 7G")
+  child.cmd("normal! 2G")
+  helpers.wait(
+    child,
+    [[(function()
+      local ns = vim.api.nvim_get_namespaces().rubric
+      for _, mark in ipairs(vim.api.nvim_buf_get_extmarks(0, ns, { 2, 0 }, { 2, -1 }, { details = true })) do
+        if mark[4].virt_text then
+          return false
+        end
+      end
+      return true
+    end)()]]
+  )
+  eq(parts(2), { band = full_band(0), hidden = { 0, 9 } })
+  eq(colors(3), {})
+  -- Not tried again on a redraw.
+  local loads = child.lua_get("_G.loads")
+  child.cmd("normal! 7G")
+  child.cmd("normal! 2G")
+  child.lua("vim.wait(200)")
+  eq(child.lua_get("_G.loads"), loads)
+  expect_no_errors()
+  -- setup() tries the syntax again.
+  child.lua([[vim.cmd = _G.cmd]])
+  setup({})
+  wait_colors(3)
+  eq(colors(3), { { 0, 3, "pythonStatement" }, { 4, 5, "pythonFunction" } })
+  eq(parts(2).label, { col = 0, text = "python", hl = LABEL_HL })
+  expect_no_errors()
+end
+
+T["syntax fallback"]["shows no label with :syntax off"] = function()
+  child.cmd("syntax off")
+  buffer(PYTHON)
+  wait_marks()
+  -- Neovim's tree-sitter highlighting, which 0.12 starts for Markdown, may turn syntax on again.
+  child.cmd("syntax off")
+  child.cmd("normal! 2G")
+  child.cmd("normal! 1G")
+  child.lua("vim.wait(200)")
+  eq(child.lua_get([[require("rubric.syntax").available()]]), false)
+  eq(parts(2), { band = full_band(0), hidden = { 0, 9 } })
+  eq(colors(3), {})
+  expect_no_errors()
+end
+
+T["syntax fallback"]["evaluates and caches nothing while the Syntax event is ignored"] = function()
+  local spans = [[require("rubric.syntax").spans("python", { "def f():" }, 1, 1)]]
+  for _, value in ipairs({ "all", "Syntax", "BufEnter,syntax", "ALL" }) do
+    child.o.eventignore = value
+    eq({ value, child.lua_get(spans) }, { value, vim.NIL })
+  end
+  eq(child.lua_get([[require("rubric.syntax").stats().evaluated]]), 0)
+  child.o.eventignore = "BufEnter"
+  eq(child.lua_get(spans .. "[1][1].hl"), "pythonStatement")
+  -- What is cached is still given.
+  child.o.eventignore = "all"
+  eq(child.lua_get(spans .. "[1][1].hl"), "pythonStatement")
+  eq(child.lua_get([[require("rubric.syntax").spans("python", { "x = 1" }, 1, 1)]]), vim.NIL)
+  child.o.eventignore = ""
+  eq(child.lua_get([[require("rubric.syntax").spans("python", { "x = 1" }, 1, 1)[1][1].hl]]), "pythonNumber")
+  expect_no_errors()
+end
+
+T["syntax fallback"]["finds the syntax of a name that is a file extension"] = function()
+  eq(child.lua_get([[require("rubric.languages").syntax("tsx")]]), "typescriptreact")
+  -- The default aliases, registered when a buffer is enabled.
+  buffer({ "text" })
+  local expected = { cs = "cs", sh = "bash", py = "python", rs = "rust", yml = "yaml", python = "python" }
+  for name, syntax in pairs(expected) do
+    eq({ name, child.lua_get([[require("rubric.languages").syntax(...)]], { name }) }, { name, syntax })
+  end
+  for _, name in ipairs({ "nolang", "{.python}", "c++" }) do
+    eq({ name, child.lua_get([[require("rubric.languages").syntax(...)]], { name }) }, { name, vim.NIL })
+  end
+  expect_no_errors()
+end
+
+T["syntax fallback"]["lets an alias override a syntax file that has the name"] = function()
+  -- syntax/tf.vim is TinyFugue's.
+  buffer({ "text", "", "```tf", 'resource "a" "b" {}', "```" })
+  wait_marks()
+  eq(child.lua_get([[require("rubric.languages").syntax("tf")]]), "tf")
+  setup({ code = { aliases = { tf = "terraform" } } })
+  eq(get_lang("tf"), "terraform")
+  eq(child.lua_get([[require("rubric.languages").syntax("tf")]]), "terraform")
+  helpers.wait(
+    child,
+    [[(function()
+      local ns = vim.api.nvim_get_namespaces().rubric
+      for _, mark in ipairs(vim.api.nvim_buf_get_extmarks(0, ns, { 3, 0 }, { 3, -1 }, { details = true })) do
+        if mark[4].hl_group == "hclBlockType" then
+          return true
+        end
+      end
+      return false
+    end)()]]
+  )
+  eq(colors(3)[1], { 0, 8, "hclBlockType" })
+  eq(parts(2).label, { col = 0, text = "tf", hl = LABEL_HL })
+  expect_no_errors()
+end
+
 return T

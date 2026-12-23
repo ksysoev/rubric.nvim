@@ -169,19 +169,26 @@ local function has_syntax_file(name)
 end
 
 ---The names a syntax file of the language `lang` may have, in the order they are tried: the
----name itself, the parser it is an alias of (`rs` is `rust`) and that parser's filetypes
----(`c_sharp` is `cs`).
+---parser the name is registered to (`rs` is `rust`; an explicit choice, so an alias wins over a
+---syntax file that happens to have the name), the name itself, that parser's filetypes
+---(`c_sharp` is `cs`) and, last, the filetype of a file with the name as its extension (`tsx`
+---is `typescriptreact`).
 ---@param lang string a normalized name
 ---@return string[]
 local function syntax_candidates(lang)
-  local candidates = { lang }
+  local candidates = {}
   local target = vim.treesitter.language.get_lang(lang)
   if target and target ~= lang then
     candidates[#candidates + 1] = target
   end
+  candidates[#candidates + 1] = lang
   local ok, filetypes = pcall(vim.treesitter.language.get_filetypes, target or lang)
   if ok and type(filetypes) == "table" then
     vim.list_extend(candidates, filetypes)
+  end
+  local matched, filetype = pcall(vim.filetype.match, { filename = "x." .. lang })
+  if matched and type(filetype) == "string" then
+    candidates[#candidates + 1] = filetype
   end
   return candidates
 end
@@ -201,7 +208,7 @@ function M.syntax(name)
     known = false
     for _, candidate in ipairs(syntax_candidates(lang)) do
       -- A filetype registered by somebody else may be any string: it goes into a command.
-      if candidate:match("^[%w_]+$") and has_syntax_file(candidate) then
+      if type(candidate) == "string" and candidate:match("^[%w_]+$") and has_syntax_file(candidate) then
         known = candidate
         break
       end

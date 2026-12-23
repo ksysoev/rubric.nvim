@@ -168,12 +168,25 @@ called or a buffer is enabled, and takes over from then on. The aliases
 apply (|rubric-code-aliases|): `py` is colored as `python`, `rs` as `rust`.
 A name that Neovim cannot look up (`c++`, `{.python}`) stays uncolored.
 
+The syntax file is looked for under these names, in order: the language an
+alias gives the name, the name as written, the filetypes of that language,
+and the filetype Neovim detects for a file with the name as its extension
+(`tsx` is colored as `typescriptreact`). An alias comes first, so it picks
+the syntax when a name means something else to Vim: with
+`code.aliases = { tf = "terraform" }` a `tf` block is colored as Terraform,
+not with `syntax/tf.vim` (TinyFugue).
+
 The Markdown buffer's own 'syntax' and 'filetype' are not touched: the
 syntax is evaluated in a hidden scratch buffer, one for each language, and
 the colors are placed as extmarks. They are cached by the text of the block,
 so an edit evaluates the edited block only, after the usual delay. The
 fallback needs syntax highlighting to be on (`:syntax on`, the default);
-|rubric-health| reports it. Turn it off with `code.syntax_fallback = false`
+|rubric-health| reports it. With `:syntax off`, or when a syntax file fails
+to load (the log file says why), the block is a band with no label and no
+colors; a syntax that failed is tried again when `setup()` is called or a
+buffer is enabled. While the `Syntax` event is in 'eventignore' no syntax
+file can be loaded, and blocks that were not colored before stay uncolored.
+Turn the fallback off with `code.syntax_fallback = false`
 (|rubric-config-code|).
 
                                                         *rubric-code-aliases*

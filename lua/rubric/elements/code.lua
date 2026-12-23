@@ -149,7 +149,8 @@ local function fence_on(block, row)
 end
 
 ---The Vim regex syntax that colors `block`: only when its language has no parser (tree-sitter
----colors it otherwise) and the fallback is on.
+---colors it otherwise), the fallback is on and the syntax can be used now (`:syntax on`, and it
+---did not fail to load).
 ---@param ctx rubric.render.Context
 ---@param block rubric.elements.code.Block
 ---@return string|nil
@@ -161,7 +162,11 @@ local function syntax_of(ctx, block)
   if languages.resolve(block.language) then
     return nil
   end
-  return languages.syntax(block.language)
+  local syntax = languages.syntax(block.language)
+  if not syntax or not require("rubric.syntax").usable(syntax) then
+    return nil
+  end
+  return syntax
 end
 
 ---The label of `block`: its language as written, when something colors the block: a parser, or
