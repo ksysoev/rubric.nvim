@@ -105,7 +105,12 @@ local function is_cut(buf, node, first, last)
         return true
       end
     elseif not other:equal(node) and (start_row == last + 1 or last_row_of(other) == first - 1) then
-      return true
+      -- Tables next to each other in different containers (two list items, a quote and the text
+      -- after it) are whole tables.
+      local parent, other_parent = node:parent(), other:parent()
+      if not (parent and other_parent) or parent:equal(other_parent) then
+        return true
+      end
     end
   end
   return false

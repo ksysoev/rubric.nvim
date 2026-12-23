@@ -825,6 +825,11 @@ T["malformed"]["leaves a table with a body row of dashes as text, not as two tab
   -- Two tables with a line between them are two tables.
   open_lines({ "| a | b |", "|---|---|", "| 1 | 2 |", "", "| 1 | 2 |", "| - | - |", "| 3 | 4 |" })
   eq(helpers.mark_rows(child), { 0, 1, 2, 4, 5, 6 })
+  -- So are tables on consecutive rows of two list items, and of a quote and the text after it.
+  open_lines({ "- | a | b |", "  | - | - |", "  | 1 | 2 |", "- | c | d |", "  | - | - |", "  | 3 | 4 |" })
+  eq(helpers.mark_rows(child), { 0, 1, 2, 3, 4, 5 })
+  open_lines({ "> | a | b |", "> | - | - |", "> | 1 | 2 |", "| c | d |", "| - | - |", "| 3 | 4 |" })
+  eq(helpers.mark_rows(child), { 0, 1, 2, 3, 4, 5 })
   expect_no_errors()
 end
 
