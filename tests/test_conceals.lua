@@ -1,5 +1,6 @@
--- Neovim's own tree-sitter Markdown conceals are off in rendered buffers, and only there
--- (lua/rubric/conceals.lua). These cases run with tree-sitter highlighting on, so they compare
+-- Neovim's own Markdown conceals are off in rendered buffers, and only there: those of tree-sitter
+-- (lua/rubric/conceals.lua) and those of the bundled syntax file (lua/rubric/legacy_conceals.lua,
+-- the "syntax file" cases). The cases before those run with tree-sitter highlighting on, so they compare
 -- the text on the screen, never its colors. rubric hides emphasis markers, backticks and link
 -- URLs itself (lua/rubric/elements/inline.lua), so the cases run with its inline elements off,
 -- but for the one that shows both at work: what is hidden then is hidden by Neovim.
@@ -335,8 +336,9 @@ T["the buffer keeps its 'syntax'"] = function()
   child.cmd("Rubric enable")
   child.cmd("normal! 2G")
   eq(child.bo.syntax, "ON")
-  -- Tree-sitter's conceals are off. Those of the syntax file, which 'syntax' loads (emphasis
-  -- markers), are not rubric's to turn off.
+  -- Tree-sitter's conceals are off. Those of the syntax file, which 'syntax' loads as well
+  -- (emphasis markers), stay: the syntax of a buffer with tree-sitter highlighting is not loaded
+  -- again.
   local text = wait_screen(function(screen)
     return has(screen, "(http://example.com)")
   end)
@@ -412,6 +414,307 @@ T["queries()"]["does not keep a language that could not be read"] = function()
 
   child.lua("vim.treesitter.query.get_files = _G.get_files")
   eq(child.lua_get("type(require('rubric.conceals').queries().markdown)"), "string")
+end
+
+-- Highlighting by Neovim's bundled syntax/markdown.vim: the default in 0.11, in 0.12 only once
+-- tree-sitter highlighting is stopped.
+T["syntax file"] = MiniTest.new_set()
+
+local SYNTAX_LINES = {
+  "# Title",
+  "",
+  "Some *emphasis*, **strong** and ~~struck~~.",
+  "",
+  "| Call | Note |",
+  "| --- | --- |",
+  "| f(*args, **kwargs) | *required |",
+  "| g(x) | plain |",
+}
+
+-- What the syntax file hides of SYNTAX_LINES, with rubric's inline elements off.
+local SYNTAX_MARKERS = { "*emphasis*", "**strong**", "~~struck~~", "f(*args, **kwargs)", "*required" }
+
+local function shows_syntax_markers(text)
+  for _, marker in ipairs(SYNTAX_MARKERS) do
+    if not has(text, marker) then
+      return false
+    end
+  end
+  return true
+end
+
+local function expect_syntax_markers()
+  local text = wait_screen(shows_syntax_markers)
+  for _, marker in ipairs(SYNTAX_MARKERS) do
+    eq({ marker, has(text, marker) }, { marker, true })
+  end
+end
+
+local function expect_no_syntax_markers()
+  local function hidden(text)
+    return has(text, "Some emphasis, strong and struck.")
+  end
+  eq(hidden(wait_screen(hidden)), true)
+end
+
+-- Record the Syntax events, as { buffer, 'syntax' value }: each one loads a syntax.
+local function record_loads()
+  child.lua([[
+    _G.loads = {}
+    vim.api.nvim_create_autocmd("Syntax", {
+      callback = function(args)
+        table.insert(_G.loads, { args.buf, args.match })
+      end,
+    })
+  ]])
+end
+
+-- The number of syntaxes loaded since the last call, once what rubric scheduled has run.
+local function loads()
+  child.lua("vim.wait(50)")
+  return child.lua([[
+    local count = #_G.loads
+    _G.loads = {}
+    return count
+  ]])
+end
+
+-- Edit a new file with `lines` and the cursor on line 2, highlighted by the syntax file.
+local function open_syntax(lines)
+  local path = child.fn.tempname() .. ".md"
+  child.fn.writefile(lines or SYNTAX_LINES, path)
+  child.cmd("edit " .. vim.fn.fnameescape(path))
+  if has_highlighter() then
+    child.lua("vim.treesitter.stop()")
+  end
+  child.cmd("normal! 2G")
+  eq(child.b.current_syntax, "markdown")
+  return child.api.nvim_get_current_buf()
+end
+
+T["syntax file"]["its conceals are off in a rendered buffer"] = function()
+  open_syntax()
+  expect_syntax_markers()
+  eq(child.bo.syntax, "markdown")
+  eq(child.b.current_syntax, "markdown")
+  eq(has_highlighter(), false)
+  -- The colors are still those of the syntax file.
+  eq(child.lua_get("vim.fn.synIDattr(vim.fn.synID(3, 8, 1), 'name')"), "markdownItalic")
+  eq(child.cmd_capture("messages"), "")
+end
+
+T["syntax file"]["a table with cells it would conceal is aligned"] = function()
+  open_syntax()
+  expect_syntax_markers()
+  local ends = {}
+  for _, row in ipairs(vim.split(helpers.screen_text(child), "\n")) do
+    -- The rows of the table: they start with a border character.
+    if vim.tbl_contains({ "┌", "├", "│", "└" }, vim.fn.strcharpart(row, 0, 1)) then
+      ends[#ends + 1] = vim.fn.strdisplaywidth(vim.trim(row))
+    end
+  end
+  eq(#ends, 6)
+  for _, width in ipairs(ends) do
+    eq(width, ends[1])
+  end
+end
+
+T["syntax file"]["rubric's own inline elements still hide their markers"] = function()
+  child.lua("require('rubric').setup()")
+  open_syntax()
+  local text = wait_screen(function(screen)
+    return has(screen, "f(*args, **kwargs)") and has(screen, "Some emphasis")
+  end)
+  eq(has(text, "f(*args, **kwargs)"), true)
+  eq(has(text, "*required"), true)
+  eq(has(text, "Some emphasis, strong and struck."), true)
+end
+
+T["syntax file"]["the fences of g:markdown_fenced_languages show with code blocks off"] = function()
+  child.lua("require('rubric').setup({ code = { enabled = false } })")
+  child.g.markdown_fenced_languages = { "python" }
+  open_syntax({ "# Title", "", "```python", "x = 1", "```", "", "The end." })
+  local text = wait_screen(function(screen)
+    return has(screen, "```python")
+  end)
+  local rows = vim.tbl_map(vim.trim, vim.split(text, "\n"))
+  eq({ rows[3], rows[4], rows[5] }, { "```python", "x = 1", "```" })
+end
+
+T["syntax file"]["its conceals stay off after :edit! and :syntax on"] = function()
+  open_syntax()
+  expect_syntax_markers()
+  child.cmd("edit!")
+  if has_highlighter() then
+    child.lua("vim.treesitter.stop()")
+  end
+  expect_syntax_markers()
+
+  for _ = 1, 2 do
+    child.cmd("syntax on")
+    expect_syntax_markers()
+    eq(child.bo.syntax, "markdown")
+  end
+  child.cmd("syntax off")
+  child.cmd("syntax on")
+  expect_syntax_markers()
+end
+
+T["syntax file"]["highlighting stopped and started later is handled"] = function()
+  open_syntax()
+  expect_syntax_markers()
+  child.lua("vim.treesitter.start()")
+  expect_syntax_markers()
+  eq(child.bo.syntax, "")
+  child.lua("vim.treesitter.stop()")
+  expect_syntax_markers()
+  eq(child.bo.syntax, "markdown")
+  eq(has_highlighter(), false)
+end
+
+T["syntax file"][":Rubric disable brings its conceals back"] = function()
+  open_syntax()
+  expect_syntax_markers()
+  child.cmd("Rubric disable")
+  child.cmd("setlocal conceallevel=2")
+  expect_no_syntax_markers()
+  eq(child.bo.syntax, "markdown")
+  -- Loaded again while not rendered: they stay.
+  child.cmd("syntax on")
+  child.lua("vim.wait(50)")
+  expect_no_syntax_markers()
+
+  child.cmd("Rubric enable")
+  expect_syntax_markers()
+end
+
+T["syntax file"]["g:markdown_syntax_conceal keeps its value"] = function()
+  open_syntax()
+  expect_syntax_markers()
+  eq(child.fn.exists("g:markdown_syntax_conceal"), 0)
+
+  -- An explicit 1 does not keep the conceals in rendered buffers.
+  child.g.markdown_syntax_conceal = 1
+  open_syntax()
+  expect_syntax_markers()
+  eq(child.g.markdown_syntax_conceal, 1)
+
+  child.cmd("lockvar g:markdown_syntax_conceal")
+  open_syntax()
+  expect_no_syntax_markers()
+  eq(child.g.markdown_syntax_conceal, 1)
+  eq(child.cmd_capture("messages"), "")
+end
+
+T["syntax file"]["buffers rubric does not render keep its conceals"] = function()
+  local rendered = open_syntax()
+  expect_syntax_markers()
+  child.lua("require('rubric').setup(vim.tbl_extend('error', { enabled = false }, ...))", { INLINE_OFF })
+  local other = open_syntax()
+  eq(other ~= rendered, true)
+  eq(child.lua_get("require('rubric.attach').is_enabled(...)", { other }), false)
+  child.cmd("setlocal conceallevel=2")
+  child.lua("vim.wait(50)")
+  expect_no_syntax_markers()
+end
+
+T["syntax file"]["a special buffer keeps its conceals until :Rubric enable"] = function()
+  child.lua(
+    [[
+    vim.cmd("enew")
+    vim.bo.buftype = "nofile"
+    vim.api.nvim_buf_set_lines(0, 0, -1, false, ...)
+    vim.bo.filetype = "markdown"
+  ]],
+    { SYNTAX_LINES }
+  )
+  if has_highlighter() then
+    child.lua("vim.treesitter.stop()")
+  end
+  child.cmd("normal! 2G")
+  eq(child.lua_get("require('rubric.attach').is_enabled(vim.api.nvim_get_current_buf())"), true)
+  child.lua("vim.wait(50)")
+  expect_no_syntax_markers()
+
+  child.cmd("Rubric enable")
+  expect_syntax_markers()
+end
+
+T["syntax file"]["it is loaded again once, and not for each draw"] = function()
+  record_loads()
+  open_syntax()
+  expect_syntax_markers()
+  loads()
+  -- One by the option, one by rubric.
+  child.cmd("setlocal syntax=markdown")
+  eq(loads(), 2)
+  child.cmd("normal! G")
+  child.cmd("normal! gg")
+  child.api.nvim_buf_set_lines(0, 2, 3, false, { "Other *emphasis*." })
+  child.lua("vim.wait(200)")
+  eq(loads(), 0)
+  -- Already loaded without conceals: nothing to do.
+  child.g.markdown_syntax_conceal = 0
+  child.cmd("setlocal syntax=markdown")
+  eq(loads(), 1)
+end
+
+T["syntax file"]["a buffer with tree-sitter highlighting is not loaded again"] = function()
+  open()
+  expect_markers_shown()
+  record_loads()
+  child.cmd("setlocal syntax=ON")
+  eq(loads(), 1)
+  child.cmd("Rubric enable")
+  eq(loads(), 0)
+end
+
+T["syntax file"]["another syntax is not loaded again"] = MiniTest.new_set()
+
+T["syntax file"]["another syntax is not loaded again"]["of another language"] = function()
+  record_loads()
+  open_syntax()
+  expect_syntax_markers()
+  loads()
+  child.cmd("setlocal syntax=lua")
+  eq(loads(), 1)
+  child.cmd("Rubric disable")
+  eq(loads(), 0)
+  eq(child.b.current_syntax, "lua")
+end
+
+T["syntax file"]["another syntax is not loaded again"]["from a file before the bundled one"] = function()
+  local dir = child.fn.tempname()
+  child.fn.mkdir(dir .. "/syntax", "p")
+  child.fn.writefile({
+    [[syn region markdownItalic matchgroup=markdownItalicDelimiter start="\*\S\@=" end="\S\@<=\*" concealends]],
+    [[let b:current_syntax = "markdown"]],
+  }, dir .. "/syntax/markdown.vim")
+  child.cmd("set runtimepath^=" .. vim.fn.fnameescape(dir))
+  record_loads()
+  open_syntax()
+  local function hidden(text)
+    return has(text, "Some emphasis,")
+  end
+  eq(hidden(wait_screen(hidden)), true)
+  loads()
+  child.cmd("setlocal syntax=markdown")
+  eq(loads(), 1)
+  eq(hidden(helpers.screen_text(child)), true)
+end
+
+T["syntax file"]["items of an after/syntax file are kept"] = function()
+  local dir = child.fn.tempname()
+  child.fn.mkdir(dir .. "/after/syntax", "p")
+  child.fn.writefile({
+    -- A user's file that drops one of the groups: the others still conceal.
+    "syn clear markdownItalic",
+    "syn keyword markdownMine Some",
+  }, dir .. "/after/syntax/markdown.vim")
+  child.cmd("set runtimepath+=" .. vim.fn.fnameescape(dir .. "/after"))
+  open_syntax()
+  expect_syntax_markers()
+  eq(child.lua_get("vim.fn.synIDattr(vim.fn.synID(3, 1, 1), 'name')"), "markdownMine")
 end
 
 T["strip()"] = MiniTest.new_set()
