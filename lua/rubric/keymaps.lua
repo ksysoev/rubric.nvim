@@ -3,7 +3,9 @@
 --- `keymaps` option: a mapping's left side, or `false` for no key. lua/rubric/attach.lua calls
 --- `apply()` when it starts rendering a buffer and after setup(), and `remove()` when it stops.
 --- A new helper adds an entry to `M.helpers`, a default and a schema line for `keymaps.<name>` in
---- lua/rubric/config.lua, and its `<Plug>` mapping. See |rubric-keymaps|.
+--- lua/rubric/config.lua, and its `<Plug>` mapping. A helper on a key that does something
+--- without rubric (Enter, `o`) names that key as its `key`: its `<Plug>` calls `fallback()` when
+--- it has nothing to do. See |rubric-keymaps|.
 
 local M = {}
 
@@ -11,16 +13,37 @@ local M = {}
 ---@field plug string the `<Plug>` mapping the key maps to
 ---@field modes string[] the modes the key is mapped in
 ---@field desc string what the key does, for the mapping's description
+---@field key? string the built-in key the helper stands for, which fallback() feeds
 
 ---The editing helpers, by their key in the `keymaps` option.
 ---@type table<string, rubric.keymaps.Helper>
 M.helpers = {
   checkbox = { plug = "<Plug>(rubric-checkbox)", modes = { "n", "x" }, desc = "toggle checkbox" },
+  list_enter = {
+    plug = "<Plug>(rubric-list-enter)",
+    modes = { "i" },
+    key = "<CR>",
+    desc = "continue list",
+  },
+  list_below = {
+    plug = "<Plug>(rubric-list-below)",
+    modes = { "n" },
+    key = "o",
+    desc = "new list item below",
+  },
+  list_above = {
+    plug = "<Plug>(rubric-list-above)",
+    modes = { "n" },
+    key = "O",
+    desc = "new list item above",
+  },
 }
 
 ---@class rubric.keymaps.Applied
+---@field name string the helper's key in the `keymaps` option
 ---@field mode string
 ---@field lhs string the key as Neovim keeps it: with `<leader>` as it was when the key was set
+---@field raw? string the key in the bytes Neovim reads, to find a global mapping of it
 ---@field plug string the right side `apply()` gave it
 
 ---The mappings `apply()` set, by buffer.
@@ -31,14 +54,22 @@ local applied = {}
 ---@type table<string, boolean>
 local reported = {}
 
----The right side of the buffer-local mapping of `lhs` in `mode` of `buf`. A mapping to a Lua
----function has "".
+---The buffers whose keys are set when Neovim has started, see apply().
+---@type table<integer, boolean>
+local waiting = {}
+
+---@param keys string
+---@return string
+local function termcodes(keys)
+  return vim.api.nvim_replace_termcodes(keys, true, true, true)
+end
+
+---The buffer-local mapping of `lhs` in `mode` of `buf`, as maparg() gives it.
 ---@param buf integer
 ---@param mode string
 ---@param lhs string
----@return string|nil rhs nil when the buffer has no mapping of its own on the key
----@return string|nil resolved the mapping's left side as Neovim keeps it, with `<leader>` replaced
-local function buffer_rhs(buf, mode, lhs)
+---@return table<string, any>|nil map nil when the buffer has no mapping of its own on the key
+local function buffer_map(buf, mode, lhs)
   -- maparg() reads the current buffer, and knows the key in any spelling.
   local ok, map = pcall(vim.api.nvim_buf_call, buf, function()
     return vim.fn.maparg(lhs, mode, false, true)
@@ -46,7 +77,71 @@ local function buffer_rhs(buf, mode, lhs)
   if not ok or type(map) ~= "table" or map.buffer ~= 1 then
     return nil
   end
-  return map.rhs or "", map.lhs
+  return map
+end
+
+---The right side of the buffer-local mapping of `lhs` in `mode` of `buf`. A mapping to a Lua
+---function has "".
+---@param buf integer
+---@param mode string
+---@param lhs string
+---@return string|nil rhs nil when the buffer has no mapping of its own on the key
+local function buffer_rhs(buf, mode, lhs)
+  local map = buffer_map(buf, mode, lhs)
+  if not map then
+    return nil
+  end
+  return map.rhs or ""
+end
+
+---The private `<Plug>` mapping that fallback() feeds to run the global mapping of a helper's key.
+---@param name string the helper's key in the `keymaps` option
+---@return string
+local function fallback_plug(name)
+  return ("<Plug>(rubric-fallback-%s)"):format(name)
+end
+
+---Where the key of the mapping `map` ends at the start of its own right side, as in
+---`imap <CR> <CR>!`: Vim does not map that key again, the rest it does.
+---@param map table<string, any> a mapping as maparg() gives it
+---@return integer|nil len the length of the key in the right side; nil when it does not start with it
+local function own_key_end(map)
+  -- What an expression or a Lua function returns is not known before it runs.
+  if map.noremap ~= 0 or map.expr ~= 0 or map.callback or not map.rhs then
+    return nil
+  end
+  -- The right side is spelled as it was typed (`<CR>`), the key is compared as Neovim reads it.
+  for len = 1, #map.rhs do
+    if termcodes(map.rhs:sub(1, len)) == map.lhsraw then
+      return len
+    end
+  end
+  return nil
+end
+
+---Set a copy of the global mapping `map` on the key `lhs`, in `mode` only. The copy does all
+---the mapping does, whatever its kind (an expression, a Lua function). Its own key at the start
+---of its right side stays the built-in key: `name` names the private `<Plug>` mapping for it.
+---@param map table<string, any> a mapping as maparg() gives it
+---@param lhs string
+---@param mode string
+---@param name string the helper's key in the `keymaps` option
+---@return boolean ok
+local function copy_map(map, lhs, mode, name)
+  local copy = vim.deepcopy(map)
+  local len = own_key_end(map)
+  if len then
+    -- Under another key the right side would be mapped from its start, back to rubric's key.
+    local key = ("<Plug>(rubric-key-%s)"):format(name)
+    if not pcall(vim.api.nvim_set_keymap, mode, key, map.lhs, { noremap = true }) then
+      return false
+    end
+    copy.rhs = key .. map.rhs:sub(len + 1)
+  end
+  copy.lhs = lhs
+  copy.lhsraw = termcodes(lhs)
+  copy.lhsrawalt = nil
+  return (pcall(vim.fn.mapset, mode, false, copy))
 end
 
 ---Tell the user, once per key, that the key of the helper `name` could not be mapped.
@@ -64,10 +159,39 @@ local function report(name, lhs, err)
   util.notify(msg, vim.log.levels.ERROR)
 end
 
+---Set the keys of the buffers that wait for it, once Neovim has started and the plugins set up
+---at startup have set their mappings: with a UI those run up to the callbacks scheduled at
+---UIEnter (lazy.nvim's VeryLazy), without one up to VimEnter.
+local function apply_after_startup()
+  local function flush()
+    vim.schedule(function()
+      local bufs = waiting
+      waiting = {}
+      for buf in pairs(bufs) do
+        if vim.api.nvim_buf_is_valid(buf) then
+          M.apply(buf)
+        end
+      end
+    end)
+  end
+  vim.api.nvim_create_autocmd("VimEnter", {
+    once = true,
+    desc = "rubric.nvim: set the keys of the editing helpers after startup",
+    callback = function()
+      if #vim.api.nvim_list_uis() == 0 then
+        flush()
+      else
+        vim.api.nvim_create_autocmd("UIEnter", { once = true, callback = flush })
+      end
+    end,
+  })
+end
+
 ---Remove the keys `apply()` set in `buf`. Does nothing when it has none. A key the user mapped
 ---to something else since is left alone.
 ---@param buf integer
 function M.remove(buf)
+  waiting[buf] = nil
   for _, map in ipairs(applied[buf] or {}) do
     if vim.api.nvim_buf_is_valid(buf) and buffer_rhs(buf, map.mode, map.lhs) == map.plug then
       -- The buffer may be unloading.
@@ -79,10 +203,19 @@ end
 
 ---Set the keys of the `keymaps` option in `buf`, in place of the ones set before. A key the
 ---buffer has a mapping of its own on is left alone. A key that cannot be mapped is reported,
----and the others are still set.
+---and the others are still set. While Neovim starts no key is set: a plugin set up at startup
+---that looks for a mapping of Enter before it sets its own would find rubric's. The keys are
+---set when startup is over, unless remove() came first.
 ---@param buf integer
 function M.apply(buf)
   M.remove(buf)
+  if vim.v.vim_did_enter == 0 then
+    if next(waiting) == nil then
+      apply_after_startup()
+    end
+    waiting[buf] = true
+    return
+  end
   local keymaps = require("rubric.config").get().keymaps
   local maps = {}
   for name, helper in pairs(M.helpers) do
@@ -101,13 +234,69 @@ function M.apply(buf)
           end
           -- `<leader>` is read when the key is set: keep the key itself, so remove() finds
           -- it after a change of `mapleader`.
-          local _, resolved = buffer_rhs(buf, mode, lhs)
-          maps[#maps + 1] = { mode = mode, lhs = resolved or lhs, plug = helper.plug }
+          local own = buffer_map(buf, mode, lhs) or {}
+          maps[#maps + 1] = { name = name, mode = mode, lhs = own.lhs or lhs, raw = own.lhsraw, plug = helper.plug }
         end
       end
     end
   end
   applied[buf] = maps
+end
+
+---The global mapping of the key of `map` in its mode, copied to a private `<Plug>` mapping. It
+---is looked up when the key is pressed: a plugin loaded later may have set it after rubric's.
+---@param map rubric.keymaps.Applied
+---@return string|nil plug the `<Plug>` mapping to feed; nil when the key has no global mapping
+local function global_fallback(map)
+  for _, global in ipairs(vim.api.nvim_get_keymap(map.mode)) do
+    local same = map.raw ~= nil and (global.lhsraw == map.raw or global.lhsrawalt == map.raw)
+    -- A global mapping to the helper itself would only come back here.
+    if same and global.rhs ~= map.plug then
+      local plug = fallback_plug(map.name)
+      return copy_map(global, plug, map.mode, map.name) and plug or nil
+    end
+  end
+  return nil
+end
+
+---Do what the key of the helper `name` does without rubric, in the current buffer: run a global
+---mapping of the key rubric set in the buffer, else the helper's built-in key. The keys are fed
+---before any typed ahead, and nothing else is: a command that waits for a key gets the next one
+---typed. Called by the helper's `<Plug>` mapping when it has nothing to do. A global mapping
+---that calls the `<Plug>` back comes here again, without end.
+---@param name string the helper's key in the `keymaps` option
+function M.fallback(name)
+  local helper = M.helpers[name]
+  local mode = helper.modes[1]
+  local plug
+  for _, entry in ipairs(applied[vim.api.nvim_get_current_buf()] or {}) do
+    if entry.name == name and entry.mode == mode then
+      plug = global_fallback(entry)
+    end
+  end
+
+  -- Fed last, so read first: the keys are the one Normal mode command of CTRL-O in Insert mode,
+  -- as the helper was.
+  local now = vim.api.nvim_get_mode().mode
+  local keys = now:sub(1, 2) == "ni" and termcodes("<C-o>") or ""
+  if mode == "n" and vim.v.count > 0 then
+    keys = keys .. tostring(vim.v.count)
+  end
+  if plug then
+    vim.api.nvim_feedkeys(termcodes(plug), "im", false)
+  else
+    -- The built-in key, also for a helper moved to another key.
+    local key = termcodes(helper.key --[[@as string]])
+    if (now == "i" or now == "R" or now == "Rv") and vim.fn.pumvisible() == 0 then
+      -- A typed key expands the abbreviation before the cursor, a fed one does not: CTRL-]
+      -- does. With the popup menu it would end the completion, and after CTRL-X it starts one.
+      key = termcodes("<C-]>") .. key
+    end
+    vim.api.nvim_feedkeys(key, "in", false)
+  end
+  if keys ~= "" then
+    vim.api.nvim_feedkeys(keys, "in", false)
+  end
 end
 
 return M

@@ -16,7 +16,7 @@ local M = {}
 ---The states a checkbox can have: `[ ]`, `[x]`, `[X]`, the custom states and those of the cycle.
 ---@param config rubric.config.Checkboxes
 ---@return table<string, boolean>
-local function known_states(config)
+function M.known_states(config)
   local states = { [" "] = true, x = true, X = true }
   for key, state in pairs(config.custom) do
     if state then
@@ -134,7 +134,7 @@ function M.toggle(buf, first, last)
   end
   local config = require("rubric.config").get().checkboxes
   local cycle = config.cycle
-  local states = known_states(config)
+  local states = M.known_states(config)
 
   local tasks, plain = {}, {}
   for offset, line in ipairs(vim.api.nvim_buf_get_lines(buf, first - 1, last, false)) do

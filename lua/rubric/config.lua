@@ -128,6 +128,9 @@ local M = {}
 ---The key of each editing helper: the left side of a mapping, or `false` for no key.
 ---@class rubric.config.Keymaps
 ---@field checkbox string|false toggle the checkbox of a list item
+---@field list_enter string|false in Insert mode, continue the list item or quote of the cursor line
+---@field list_below string|false start a new list item or quote line below the cursor line
+---@field list_above string|false start a new list item or quote line above the cursor line
 
 ---@class rubric.Config
 ---@field log_level string|integer log level name or vim.log.levels number
@@ -251,7 +254,7 @@ M.defaults = {
     highlight = "RubricTableBorder",
     header_highlight = "RubricTableHeader",
   },
-  keymaps = { checkbox = "<C-Space>" },
+  keymaps = { checkbox = "<C-Space>", list_enter = "<CR>", list_below = "o", list_above = "O" },
 }
 
 ---The callout types, in the order GitHub documents them. Each is a key of `callouts`.
@@ -517,6 +520,9 @@ M.schema["tables.header_highlight"] = { type = "string" }
 -- One key per editing helper (lua/rubric/keymaps.lua).
 M.schema.keymaps = { type = validate_options, desc = OPTIONS_DESC }
 M.schema["keymaps.checkbox"] = { type = validate_key, desc = KEY_DESC }
+M.schema["keymaps.list_enter"] = { type = validate_key, desc = KEY_DESC }
+M.schema["keymaps.list_below"] = { type = validate_key, desc = KEY_DESC }
+M.schema["keymaps.list_above"] = { type = validate_key, desc = KEY_DESC }
 
 ---@type rubric.Config|nil
 local current
