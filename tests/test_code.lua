@@ -905,7 +905,7 @@ T["language icons"]["are not shown on the cursor line, which shows the fence"] =
   eq(parts(2), { band = full_band(0) })
 end
 
-T["language icons"]["are looked up by the parser, its filetypes and the name as written"] = function()
+T["language icons"]["are looked up by the name as written, the parser and its filetypes"] = function()
   -- `viml` is an alias of the parser `vim`; `mylua` has an icon under its own name only.
   icon_plugins({ mini = { vim = { "V", "MiniIconsGreen" }, mylua = { "U", "MiniIconsBlue" } } })
   setup({ preset = "nerd", code = { aliases = { mylua = "lua" } } })
@@ -913,8 +913,57 @@ T["language icons"]["are looked up by the parser, its filetypes and the name as 
   child.cmd("normal! 2G")
   eq(label_chunks(2), { { "V ", { "RubricCode", "MiniIconsGreen" } }, { "VimL", LABEL_HL } })
   eq(label_chunks(6), { { "U ", { "RubricCode", "MiniIconsBlue" } }, { "MyLua", LABEL_HL } })
-  -- The parser's name is asked first.
-  eq(child.lua_get("_G.icon_lookups[1]"), "mini:vim")
+  -- The name as written is asked first, in lower case, then the parser's name.
+  eq(vim.list_slice(child.lua_get("_G.icon_lookups"), 1, 2), { "mini:viml", "mini:vim" })
+end
+
+T["language icons"]["are the ones of the name as written over the ones of its parser"] = function()
+  -- `zsh` and `py` are aliases of the parsers `bash` and `python`.
+  icon_plugins({
+    mini = {
+      zsh = { "Z", "MiniIconsGreen" },
+      bash = { "B", "MiniIconsGrey" },
+      python = { "P", "MiniIconsYellow" },
+    },
+  })
+  -- The parsers need not be installed for a label: a name the language registry knows is enough.
+  child.lua([[
+    local resolve = require("rubric.languages").resolve
+    require("rubric.languages").resolve = function(name)
+      return ({ zsh = "bash", py = "python" })[name] or resolve(name)
+    end
+  ]])
+  setup({ preset = "nerd" })
+  buffer({ "text", "", "```zsh", "echo", "```", "", "```py", "x = 1", "```" })
+  child.cmd("normal! 2G")
+  eq(label_chunks(2), { { "Z ", { "RubricCode", "MiniIconsGreen" } }, { "zsh", LABEL_HL } })
+  -- A name with no icon of its own gets the one of its parser.
+  eq(label_chunks(6), { { "P ", { "RubricCode", "MiniIconsYellow" } }, { "py", LABEL_HL } })
+  expect_no_errors()
+end
+
+T["language icons"]["come from mini.icons once it is set up after nvim-web-devicons was found"] = function()
+  icon_plugins({ mini = MINI, mini_set_up = false, devicons = DEVICONS })
+  setup({ preset = "nerd" })
+  open(CODE, 2)
+  eq(label_chunks(2), { { "D ", { "RubricCode", "DevIconLua" } }, { "lua", LABEL_HL } })
+  -- The global alone is not enough: with the module not loaded, it is not required again.
+  child.lua([[
+    package.loaded["mini.icons"] = nil
+    _G.MiniIcons = {}
+  ]])
+  setup({ preset = "nerd" })
+  eq(label_chunks(2), { { "D ", { "RubricCode", "DevIconLua" } }, { "lua", LABEL_HL } })
+  eq(child.lua_get([[package.loaded["mini.icons"] == nil]]), true)
+  -- As its setup() does: the module is loaded and the global defined.
+  child.lua([[require("mini.icons")]])
+  setup({ preset = "nerd" })
+  eq(label_chunks(2), { { "M ", { "RubricCode", "MiniIconsAzure" } }, { "lua", LABEL_HL } })
+  -- mini.icons, once found, stays.
+  child.lua([[_G.MiniIcons = nil]])
+  setup({ preset = "nerd" })
+  eq(label_chunks(2), { { "M ", { "RubricCode", "MiniIconsAzure" } }, { "lua", LABEL_HL } })
+  expect_no_errors()
 end
 
 T["language icons"]["count in the width of a block"] = function()

@@ -112,6 +112,18 @@ T["reports nvim-web-devicons when mini.icons is not set up"] = function()
   expect_line(checkhealth(), "OK", "language icons: from nvim-web-devicons")
 end
 
+T["reports mini.icons once it is set up after nvim-web-devicons was found"] = function()
+  icon_plugins({ "mini.icons", "nvim-web-devicons" }, false)
+  child.lua([[require("rubric").setup({ preset = "nerd" })]])
+  expect_line(checkhealth(), "OK", "language icons: from nvim-web-devicons")
+  -- As its setup() does: the module is loaded and the global defined.
+  child.lua([[
+    require("mini.icons")
+    _G.MiniIcons = {}
+  ]])
+  expect_line(checkhealth(), "OK", "language icons: from mini.icons")
+end
+
 T["reports no icon plugin when mini.icons is not set up and it is the only one"] = function()
   icon_plugins({ "mini.icons" }, false)
   child.lua([[require("rubric").setup({ preset = "nerd" })]])

@@ -1,12 +1,12 @@
 ---@brief Language icons, from mini.icons or nvim-web-devicons when one is available.
 --- Neither plugin is required: without one there is no icon, and nothing fails. mini.icons
 --- counts only once its `setup()` ran (it defines the `MiniIcons` global, and the highlight
---- groups of the icons); it is preferred when both plugins are available. A plugin found stays
---- for the session: when nvim-web-devicons was found first, a later setup of mini.icons does
---- not switch. While none is found it is looked for again each time an icon is needed, by what
---- is already loaded; a `require` that fails searches the runtimepath, which is too slow to
---- repeat on every redraw, so it is tried again only when the runtimepath changed. See
---- |rubric-presets|.
+--- groups of the icons); it is preferred when both plugins are available. mini.icons, once
+--- found, stays for the session. nvim-web-devicons stays until mini.icons is loaded and set up:
+--- the icons then come from mini.icons. While none is found it is looked for again each time an
+--- icon is needed, by what is already loaded; a `require` that fails searches the runtimepath,
+--- which is too slow to repeat on every redraw, so it is tried again only when the runtimepath
+--- changed. See |rubric-presets|.
 
 local M = {}
 
@@ -56,11 +56,14 @@ end
 ---The icon plugin the icons come from, or nil when none is available.
 ---@return rubric.icons.Provider|nil
 function M.provider()
-  if found then
+  if found == "mini.icons" then
     return found
   end
   -- What is already loaded: no search, so it is cheap enough for every call.
   local mini = mini_is_set_up() and usable(package.loaded["mini.icons"], "get")
+  if found and not mini then
+    return found
+  end
   local devicons = not mini and usable(package.loaded["nvim-web-devicons"], "get_icon_by_filetype")
   local runtimepath = vim.o.runtimepath
   if not mini and not devicons and searched ~= runtimepath then

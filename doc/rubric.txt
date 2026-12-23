@@ -515,13 +515,14 @@ label is drawn with `code.label_icon` set; a plugin manager that loads
 plugins on `require()` loads it then. While no plugin is found, it is looked
 for again at each drawing among the modules already loaded, and with
 `require()` only when 'runtimepath' changed, so a plugin that is added or
-set up later in the session is found. The plugin found is kept for the
-session: when nvim-web-devicons was found first, setting up mini.icons
-later does not switch to it.
+set up later in the session is found. mini.icons, once found, is kept for
+the session. When nvim-web-devicons was found first, setting up mini.icons
+later switches to it at the next drawing.
 
-The icon is looked up by filetype: the name of the language's parser, then
-the filetypes registered to that parser (`cs` for `c_sharp`), then the
-language as written. `:checkhealth rubric` shows which plugin is used
+The icon is looked up by filetype: the language as written, in lower case
+(`zsh` gets its own icon, not the one of `bash`), then the name of the
+language's parser, then the other filetypes registered to that parser
+(`cs` for `c_sharp`). `:checkhealth rubric` shows which plugin is used
 (|rubric-health|).
 
                                                     *rubric-config-log_level*

@@ -149,7 +149,8 @@ end
 ---@field icon_hl? string highlight group of the icon
 
 ---The filetype names the icon of a language may be listed under, the likeliest first: the
----parser's name, the filetypes of the parser (`cs` for `c_sharp`), and the language as written.
+---language as written, in lower case (`zsh` has an icon of its own, though `bash` reads it), the
+---parser's name, and the other filetypes of the parser (`cs` for `c_sharp`), sorted.
 ---@param language string the language as written
 ---@param parser string the parser of the language
 ---@return string[]
@@ -158,7 +159,7 @@ local function icon_filetypes(language, parser)
   -- Neovim lists them in no order: the same icon on every redraw needs one.
   table.sort(filetypes)
   local names, seen = {}, {}
-  for _, name in ipairs(vim.list_extend({ parser }, vim.list_extend(filetypes, { language:lower() }))) do
+  for _, name in ipairs(vim.list_extend({ language:lower(), parser }, filetypes)) do
     if not seen[name] then
       seen[name] = true
       names[#names + 1] = name
