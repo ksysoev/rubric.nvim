@@ -76,6 +76,22 @@ local function check_core()
     end
   end
 
+  local cfg = config.get()
+  vim.health.info("preset: " .. cfg.preset)
+  if not cfg.code.label_icon then
+    vim.health.info("language icons: off (code.label_icon is false)")
+  else
+    local provider = require("rubric.icons").provider()
+    if provider then
+      vim.health.ok("language icons: from " .. provider)
+    else
+      vim.health.info(
+        "language icons: none (neither mini.icons nor nvim-web-devicons is installed),"
+          .. " code block labels show the language name only"
+      )
+    end
+  end
+
   vim.health.info("log file: " .. require("rubric.log").path())
   vim.health.info("version: " .. require("rubric.version").get())
 end
