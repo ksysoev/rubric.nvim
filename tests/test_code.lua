@@ -1004,6 +1004,16 @@ T["syntax fallback"]["colors a block in a list or a quote at its columns"] = fun
   expect_no_errors()
 end
 
+T["syntax fallback"]["colors a line with a NUL byte at its columns"] = function()
+  buffer({ "text", "", "> ```python", "> s = '\0' # hi", "> ```" })
+  wait_colors(3)
+  local found = colors(3)
+  -- The comment, after the NUL: `> s = '\0' ` is 10 bytes.
+  eq(found[#found], { 10, 14, "pythonComment" })
+  eq(parts(3).band, full_band(2))
+  expect_no_errors()
+end
+
 T["syntax fallback"]["colors an unclosed block to its last line"] = function()
   buffer({ "text", "", "```python", "def f():", "    return 1" })
   wait_colors(4)
