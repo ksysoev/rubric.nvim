@@ -1,9 +1,11 @@
 ---@brief Which buffers are rendered, and when they are drawn again.
 --- plugin/rubric.lua calls `on_filetype()` for every FileType event; the :Rubric enable, disable
 --- and toggle subcommands call `enable()`, `disable()` and `toggle()`. A rendered buffer is drawn
---- again when its text changes (after DEBOUNCE_MS), when the cursor moves to another line, when a
---- window showing it scrolls or is resized, and when the current window changes or shows the
---- buffer anew (the cursor line of the current window is the one that shows its original text).
+--- again when its text changes (after DEBOUNCE_MS; whoever changes it, also while another buffer
+--- is current, and when it is read again from its file), when the cursor moves to another line,
+--- when a window showing it scrolls or is resized, and when the current window changes or shows
+--- the buffer anew (the cursor line of the current window is the one that shows its original
+--- text).
 --- See |rubric-activation|.
 --- A rendered buffer also loses the conceals of Neovim's own Markdown highlighting
 --- (lua/rubric/conceals.lua), until it is detached.
@@ -100,8 +102,38 @@ local function render_later(buf)
   )
 end
 
+---Watch the text of `buf` and draw it again, after the debounce, when it changes. The
+---TextChanged autocommands are not enough: they fire for the current buffer only, so a buffer
+---shown in another window and changed from elsewhere (`nvim_buf_set_lines()`, a plugin, an LSP
+---edit, `:checktime`) would keep its old marks. A watcher cannot be removed from outside: one
+---whose `state` is no longer the buffer's (disabled, or enabled again since) removes itself at
+---the next change, and Neovim drops them all when the buffer is unloaded.
+---@param buf integer
+---@param state rubric.attach.State
+local function watch_text(buf, state)
+  local ok = vim.api.nvim_buf_attach(buf, false, {
+    -- Runs while the text may not be changed (textlock): only the timer is started here.
+    on_lines = function()
+      if attached[buf] ~= state then
+        return true
+      end
+      render_later(buf)
+    end,
+    -- The buffer was read again from its file without being unloaded (`:checktime`): that
+    -- replaces the whole text, and is not reported as a change of lines.
+    on_reload = function()
+      if attached[buf] == state then
+        render_later(buf)
+      end
+    end,
+  })
+  if not ok then
+    require("rubric.log").warn("buffer %d is not loaded: its changes are not watched", buf)
+  end
+end
+
 -- The cursor moved: draw again only when it reached another line, so typing does not redraw on
--- every key (TextChangedI does, after the debounce).
+-- every key (a change of the text does, after the debounce: watch_text(), TextChangedI).
 local function on_cursor_moved(buf)
   local state = attached[buf]
   if state and state.reveal ~= require("rubric.render").reveal_row(buf) then
@@ -299,6 +331,9 @@ local function create_buffer_autocmds(buf)
       end,
     })
   end
+  -- Besides watch_text(), which sees every change: Neovim also fires TextChanged for a change
+  -- made before the buffer was enabled, once it is idle, and that draw is kept. Both start the
+  -- same timer, so a change still draws once.
   add({ "TextChanged", "TextChangedI", "TextChangedP" }, render_later)
   add({ "CursorMoved", "CursorMovedI" }, on_cursor_moved)
   -- Buffer numbers are not reused, so `user_disabled` and `user_enabled` need no cleanup.
@@ -369,9 +404,10 @@ function M.enable(buf, auto)
   create_global_autocmds()
   attached[buf] = { auto = auto == true, reveal = false }
   create_buffer_autocmds(buf)
+  local state = attached[buf]
+  watch_text(buf, state)
   require("rubric.keymaps").apply(buf)
   sync_windows(buf)
-  local state = attached[buf]
   render(buf)
   -- Once more after the other FileType autocommands: one of them may start tree-sitter
   -- highlighting (Neovim's Markdown filetype plugin does), which would otherwise keep its
