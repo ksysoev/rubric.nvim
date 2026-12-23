@@ -583,29 +583,34 @@ T["default"]["is kept for a marker that ends the line"] = function()
 end
 
 T["default"]["is kept in a prompt buffer"] = function()
-  child.cmd("enew!")
-  child.lua([[
-    vim.bo.buftype = "prompt"
-    vim.fn.prompt_setprompt(0, "> ")
-    vim.fn.prompt_setcallback(0, function(text)
-      _G.submitted = text
-    end)
-    vim.bo.filetype = "markdown"
-  ]])
+  -- Undo in a prompt buffer differs between Neovim versions: the keys run in a buffer of their
+  -- own with the helpers on, then in another with them off.
+  local function run()
+    child.cmd("enew!")
+    child.lua([[
+      _G.submitted = nil
+      vim.bo.buftype = "prompt"
+      vim.fn.prompt_setprompt(0, "> ")
+      vim.fn.prompt_setcallback(0, function(text)
+        _G.submitted = text
+      end)
+      vim.bo.filetype = "markdown"
+    ]])
+    child.type_keys("A", "hello", "<CR>")
+    eq(child.lua_get("_G.submitted"), "hello")
+    child.type_keys("- item", "<CR>")
+    eq(child.lua_get("_G.submitted"), "- item")
+    child.type_keys("<Esc>", "k", "o", "<Esc>")
+    return lines()
+  end
+  local with_keys = run()
   eq(buffer_map("<CR>", "i"), ENTER)
-  child.type_keys("A", "hello", "<CR>")
-  eq(child.lua_get("_G.submitted"), "hello")
-  child.type_keys("- item", "<CR>")
-  eq(child.lua_get("_G.submitted"), "- item")
-  child.type_keys("<Esc>")
-  local before = lines()
-  child.type_keys("k", "o", "<Esc>")
+  -- A prompt buffer cannot be left like another one: the second run gets a new Neovim.
+  child.setup()
   setup({ keymaps = OFF })
-  local after = lines()
-  child.cmd("undo")
-  eq(lines(), before)
-  child.type_keys("o", "<Esc>")
-  eq(lines(), after)
+  local without = run()
+  eq(buffer_map("<CR>", "i"), nil)
+  eq(with_keys, without)
 end
 
 T["default"]["is kept in a code block that starts on the line of an item"] = function()
