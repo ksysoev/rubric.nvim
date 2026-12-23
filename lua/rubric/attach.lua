@@ -169,7 +169,8 @@ local function on_win_enter()
     state.reveal_pending = true
     vim.schedule(function()
       state.reveal_pending = nil
-      if attached[buf] == state and vim.api.nvim_buf_is_loaded(buf) then
+      -- Not when the current window shows another buffer by now: entering it drew this one.
+      if attached[buf] == state and vim.api.nvim_get_current_buf() == buf then
         on_cursor_moved(buf)
       end
     end)
