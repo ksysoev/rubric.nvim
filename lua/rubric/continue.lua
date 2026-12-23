@@ -409,6 +409,23 @@ function M.enter(step)
   end
 end
 
+---The item or quote of the cursor line that `o` and `O` continue.
+---@return rubric.continue.Item|nil item nil on a closed fold, in a prompt buffer, in a fenced code
+---block and on another line
+local function continued_item()
+  local buf = vim.api.nvim_get_current_buf()
+  local row = vim.api.nvim_win_get_cursor(0)[1]
+  if vim.bo[buf].buftype == "prompt" or vim.fn.foldclosed(row) ~= -1 then
+    return nil
+  end
+  local item = parse(vim.api.nvim_get_current_line())
+  return item and not in_fence(buf, row - 1) and item or nil
+end
+
+---The buffer `o` or `O` last continued a list in.
+---@type integer|nil
+local last_buf
+
 ---`o` (`above` false) or `O` in Normal mode: the right side of `<Plug>(rubric-list-below)` and
 ---`<Plug>(rubric-list-above)`. The key does what it does without rubric with a count, on a
 ---closed fold, in a prompt buffer, on a line that is no item or quote, and in a fenced code
@@ -417,113 +434,101 @@ end
 ---@param above boolean
 local function open(name, above)
   local buf = vim.api.nvim_get_current_buf()
-  local row = vim.api.nvim_win_get_cursor(0)[1]
-  local handled = vim.v.count == 0
-    and vim.bo[buf].modifiable
-    and vim.bo[buf].buftype ~= "prompt"
-    and vim.fn.foldclosed(row) == -1
-    and parse(vim.api.nvim_get_current_line()) ~= nil
-    and not in_fence(buf, row - 1)
-  if not handled then
+  if vim.v.count > 0 or not vim.bo[buf].modifiable or not continued_item() then
     require("rubric.keymaps").fallback(name)
     return
   end
+  last_buf = buf
   -- `c` with a command as its motion is what makes `.` repeat the new line: Vim runs the command
   -- again, then types the text. As the one Normal mode command of CTRL-O, the key is followed by
   -- Insert mode again, where the keys are read: that one is left first, or the `c` would be text.
   local leave = vim.api.nvim_get_mode().mode:sub(1, 2) == "ni" and "<Esc>" or ""
-  local keys = ("%sc<Cmd>lua require('rubric.continue').motion(%s)<CR>"):format(leave, tostring(above))
+  local keys = ('%s"_c<Cmd>lua require("rubric.continue").motion(%s)<CR>'):format(leave, tostring(above))
   vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes(keys, true, true, true), "in", false)
 end
 
----Add a line below row `row` of the current buffer, or above it, and put the cursor at its end:
----an empty item when the line of `row` is an item or quote, else a line with its indentation
----('autoindent'), as `o` and `O` add.
----@param row integer 0-based
+---Add an empty item below the cursor line, or above it, and put the cursor at its end.
+---@param item rubric.continue.Item the item of the cursor line
 ---@param above boolean
----@param plain boolean do not continue an item
-local function add_line(row, above, plain)
+---@param tail string text to add after the marker
+local function add_item(item, above, tail)
   local buf = vim.api.nvim_get_current_buf()
-  local line = vim.api.nvim_buf_get_lines(buf, row, row + 1, false)[1] or ""
-  local item = not plain and not in_fence(buf, row) and parse(line) or nil
-  local text = vim.bo[buf].autoindent and line:match("^[ \t]*") or ""
-  if item then
-    text = item.prefix .. (item.list and next_marker(item, above and 0 or 1, item.task) or "")
-  end
+  local text = item.prefix .. (item.list and next_marker(item, above and 0 or 1, item.task) or "") .. tail
   -- Above: the new item takes the number of the item of the cursor line, which gets the next.
-  local new = above and row or row + 1
-  -- Not nvim_buf_set_lines(): it takes a line added above a fold into the fold.
-  vim.fn.append(new, text)
+  local row = vim.api.nvim_win_get_cursor(0)[1] - (above and 1 or 0)
+  vim.api.nvim_buf_set_lines(buf, row, row, false, { text })
   -- Insert mode has not started yet: without "onemore" the cursor stops before the last character.
   local scope = { scope = "local", win = 0 }
   local virtualedit = vim.api.nvim_get_option_value("virtualedit", scope)
   vim.api.nvim_set_option_value("virtualedit", "onemore", scope)
-  vim.api.nvim_win_set_cursor(0, { new + 1, #text })
+  vim.api.nvim_win_set_cursor(0, { row + 1, #text })
   vim.api.nvim_set_option_value("virtualedit", virtualedit, scope)
-  if item and item.number then
-    renumber(buf, new)
+  if item.number then
+    renumber(buf, row)
   end
 end
 
----The motion of the `c` that below() and above() feed, run again by `.`. It leaves the cursor
----where it is, so that `c` deletes nothing, and has the start of Insert mode add the line: the
----line and the text typed next are then one undo step. On a repeat the cursor line may be any: on
----one that is no item or quote, in a fenced code block or on a closed fold a plain line is added.
+---Whether 'eventignore' or 'eventignorewin' keeps the autocommands of InsertEnter from running.
+---@return boolean
+local function insert_enter_ignored()
+  local values = vim.go.eventignore
+  if vim.fn.exists("+eventignorewin") == 1 then
+    values = values .. "," .. vim.wo.eventignorewin
+  end
+  values = values:lower()
+  return values:find("insertenter", 1, true) ~= nil or values:find("all", 1, true) ~= nil
+end
+
+---Whether the keys of the helper `name` are in use in the current buffer: a mapping leads to its
+---`<Plug>`, or it is the buffer the helper ran in last (a mapping may call it from a function).
+---@param name string the helper's key in the `keymaps` option
+---@return boolean
+local function in_use(name)
+  local plug = require("rubric.keymaps").helpers[name].plug
+  return vim.api.nvim_get_current_buf() == last_buf or vim.fn.hasmapto(plug, "n") == 1
+end
+
+---The motion of the `c` that below() and above() feed, run again by `.`. It makes the `c` start
+---Insert mode on a new line, in one of two ways:
+--- - On an item or quote the cursor stays, so that `c` deletes nothing, and the start of Insert
+---   mode adds the line. This leaves the last Visual selection (`gv`) alone.
+--- - Where that cannot work (InsertEnter is ignored, or "E" in 'cpoptions' makes a `c` of nothing
+---   fail) the line is added here, with a character more, which is selected for `c` to replace.
+---   So is the line of the built-in `o` or `O`, on a repeat where the helper has nothing to do.
 ---@param above boolean
 function M.motion(above)
-  if not vim.bo.modifiable then
+  local buf = vim.api.nvim_get_current_buf()
+  if not vim.bo[buf].modifiable then
+    -- An error drops the `c`. Without it the text of the last change would be lost for `.`.
+    vim.api.nvim_echo({ { "E21: Cannot make changes, 'modifiable' is off" } }, true, { err = true })
     return
   end
-  local win = vim.api.nvim_get_current_win()
-  local row = vim.api.nvim_win_get_cursor(win)[1]
-  local folded = vim.fn.foldclosed(row) ~= -1
-  if folded then
-    row = above and vim.fn.foldclosed(row) or vim.fn.foldclosedend(row)
+  local name = above and "list_above" or "list_below"
+  local item = in_use(name) and continued_item() or nil
+  if not item then
+    vim.cmd("noautocmd normal! " .. (above and "O" or "o") .. "x")
+    vim.cmd("normal! v")
+    return
+  end
+  if insert_enter_ignored() or vim.go.cpoptions:find("E", 1, true) then
+    add_item(item, above, "x")
+    vim.api.nvim_win_set_cursor(0, { vim.api.nvim_win_get_cursor(0)[1], #vim.api.nvim_get_current_line() - 1 })
+    vim.cmd("normal! v")
+    return
   end
 
-  -- The options that keep `c` from doing nothing but start Insert mode, changed until it starts:
-  -- it takes in all of a closed fold, with "E" in 'cpoptions' it fails when there is nothing to
-  -- delete, and with 'eventignore' set InsertEnter may not come.
-  local cpoptions, eventignore, foldenable = vim.go.cpoptions, vim.go.eventignore, vim.wo[win][0].foldenable
-  local fails_on_empty = cpoptions:find("E", 1, true) ~= nil
-  if fails_on_empty then
-    vim.go.cpoptions = cpoptions:gsub("E", "")
-  end
-  if eventignore ~= "" then
-    vim.go.eventignore = ""
-  end
-  if folded then
-    vim.wo[win][0].foldenable = false
-  end
-  local pending = true
-  local function finish()
-    pending = false
-    if fails_on_empty then
-      vim.go.cpoptions = cpoptions
-    end
-    if eventignore ~= "" then
-      vim.go.eventignore = eventignore
-    end
-    if folded and vim.api.nvim_win_is_valid(win) then
-      vim.wo[win][0].foldenable = foldenable
-    end
-  end
   local id = vim.api.nvim_create_autocmd("InsertEnter", {
     once = true,
     desc = "rubric.nvim: add the line of a list continuation",
     callback = function()
-      finish()
-      add_line(row - 1, above, folded)
+      add_item(item, above, "")
       -- Without it Vim puts the cursor back, see |InsertEnter|.
       vim.v.char = "x"
     end,
   })
   -- When `c` failed, the next start of Insert mode is another command's.
   vim.schedule(function()
-    if pending then
-      finish()
-      pcall(vim.api.nvim_del_autocmd, id)
-    end
+    pcall(vim.api.nvim_del_autocmd, id)
   end)
 end
 

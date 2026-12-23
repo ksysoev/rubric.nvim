@@ -1092,37 +1092,96 @@ T["dot-repeat"]["keeps a closed fold whole"] = function()
   end
 end
 
-T["dot-repeat"]["works with 'cpoptions', 'eventignore' and 'virtualedit' set, and keeps them"] = function()
-  child.cmd("set cpoptions+=E eventignore=InsertEnter virtualedit=block")
-  local cpoptions = child.o.cpoptions
+T["dot-repeat"]["works where InsertEnter is ignored or 'cpoptions' has E"] = function()
+  local cases = { "set cpoptions+=E", "set eventignore=InsertEnter", "set eventignore=all" }
+  if child.fn.exists("+eventignorewin") == 1 then
+    vim.list_extend(cases, { "setlocal eventignorewin=InsertEnter", "setlocal eventignorewin=all" })
+  end
+  for _, command in ipairs(cases) do
+    for _, selection in ipairs({ "inclusive", "exclusive" }) do
+      child.setup()
+      child.o.selection = selection
+      open({ "1. a", "2. b" })
+      child.fn.setreg('"', "kept")
+      child.cmd(command)
+      child.type_keys("o", "x", "<Esc>", ".")
+      eq({ command, lines() }, { command, { "1. a", "2. x", "3. x", "4. b" } })
+      eq(child.fn.getreg('"'), "kept")
+      child.type_keys("u")
+      eq({ command, lines() }, { command, { "1. a", "2. x", "3. b" } })
+      child.type_keys("u")
+      eq({ command, lines() }, { command, { "1. a", "2. b" } })
+    end
+  end
+end
+
+T["dot-repeat"]["runs no autocommands under :noautocmd, and keeps 'virtualedit'"] = function()
+  child.cmd("set virtualedit=block")
+  child.cmd("let g:n = 0 | autocmd InsertEnter * let g:n += 1")
   open({ "- a" })
-  child.type_keys("o", "x", "<Esc>", ".")
+  child.cmd([[execute "noautocmd normal ox\<Esc>"]])
+  child.cmd("noautocmd normal .")
   eq(lines(), { "- a", "- x", "- x" })
-  eq(child.o.cpoptions, cpoptions)
-  eq(child.o.eventignore, "InsertEnter")
+  eq(child.g.n, 0)
+  child.type_keys("o", "y", "<Esc>")
+  eq(lines(), { "- a", "- x", "- x", "- y" })
+  eq(child.g.n, 1)
   eq(child.go.virtualedit, "block")
   eq(child.lua_get([[vim.api.nvim_get_option_value("virtualedit", { scope = "local" })]]), "")
 end
 
-T["dot-repeat"]["that fails adds no line later"] = function()
+T["dot-repeat"]["is the built-in key in a buffer without the helpers"] = function()
+  for key, expected in pairs({
+    o = { { "if (x) {", "\tfoo", "}" }, { "1. x", "foo", "2. y" } },
+    O = { { "foo", "if (x) {", "}" }, { "foo", "1. x", "2. y" } },
+  }) do
+    open({ "- a" })
+    child.type_keys(key, "foo", "<Esc>")
+    open({ "if (x) {", "}" }, "text")
+    child.cmd("setlocal cindent shiftwidth=8 noexpandtab")
+    child.type_keys(".")
+    eq({ key, lines() }, { key, expected[1] })
+    child.type_keys("u")
+    eq({ key, lines() }, { key, { "if (x) {", "}" } })
+    open({ "1. x", "2. y" }, "text")
+    child.type_keys(".")
+    eq({ key, lines() }, { key, expected[2] })
+    -- Another rendered buffer has them.
+    open({ "* b" })
+    child.type_keys(".")
+    eq({ key, lines() }, { key, key == "o" and { "* b", "* foo" } or { "* foo", "* b" } })
+  end
+  eq(helpers.notifications(child), {})
+end
+
+T["dot-repeat"]["that fails keeps the text and adds no line later"] = function()
   open({ "- a" })
   child.type_keys("o", "x", "<Esc>")
   child.bo.modifiable = false
   pcall(child.type_keys, ".")
+  eq(mode(), "n")
+  eq(child.v.errmsg:match("E21"), "E21")
   child.bo.modifiable = true
+  child.type_keys(".")
+  eq(lines(), { "- a", "- x", "- x" })
   child.type_keys("A", "y", "<Esc>")
-  eq(lines(), { "- a", "- xy" })
+  eq(lines(), { "- a", "- x", "- xy" })
 
   -- The motion ran, but no Insert mode followed.
   child.lua([[require("rubric.continue").motion(false)]])
   child.type_keys("A", "z", "<Esc>")
-  eq(lines(), { "- a", "- xyz" })
+  eq(lines(), { "- a", "- x", "- xyz" })
 end
 
 T["dot-repeat"]["after Enter repeats only the text"] = function()
   open({ "- a", "- b" })
   child.type_keys("A", "<CR>", "foo", "<Esc>", "G", ".")
   eq(lines(), { "- a", "- foo", "- bfoo" })
+
+  -- In an insert that `o` started too.
+  open({ "- a" })
+  child.type_keys("o", "x", "<CR>", "y", "<Esc>", ".")
+  eq(lines(), { "- a", "- x", "- y", "- xy" })
 end
 
 T["keymaps"] = MiniTest.new_set()
