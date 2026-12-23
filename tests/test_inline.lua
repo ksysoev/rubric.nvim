@@ -363,6 +363,74 @@ T["matches a label that ends with an escaped bracket"] = function()
   })
 end
 
+-- Labels with a NUL byte. open_lines() writes the lines with writefile(), which takes a "\n" in a
+-- line for a NUL.
+T["labels with a NUL byte"] = MiniTest.new_set()
+
+local function expect_no_errors()
+  eq(helpers.notifications(child), {})
+  eq(child.v.errmsg, "")
+end
+
+T["labels with a NUL byte"]["match their definition, and the lines after are drawn"] = function()
+  open_lines({ "text [a\nb] x", "", "[u](v) *e* `c`", "", "[a\nb]: http://x" })
+  eq(child.lua_get("vim.api.nvim_buf_get_lines(0, 0, 1, false)[1]:byte(8)"), 0)
+  eq(marks(0), {
+    "5-6 conceal",
+    "5 glyph [↗ ] RubricLink",
+    "6-9 RubricLink",
+    "9-10 conceal",
+  })
+  eq(marks(2), {
+    "0-1 conceal",
+    "0 glyph [↗ ] RubricLink",
+    "1-2 RubricLink",
+    "2-6 conceal",
+    "7-8 conceal",
+    "9-10 conceal",
+    "7-10 RubricItalic",
+    "11-12 conceal",
+    "12-13 RubricInlineCode",
+    "13-14 conceal",
+  })
+  expect_no_errors()
+end
+
+T["labels with a NUL byte"]["match whatever the case and the whitespace"] = function()
+  open_lines({ "[t][Ä\nB  c]", "", "[ä\nb C]: url" })
+  eq(marks(0), {
+    "0-1 conceal",
+    "0 glyph [↗ ] RubricLink",
+    "1-2 RubricLink",
+    "2-12 conceal",
+  })
+  expect_no_errors()
+end
+
+T["labels with a NUL byte"]["do not affect an unrelated reference link"] = function()
+  open_lines({ "text [q] x", "", "[a\nb]: http://x", "[q]: http://y" })
+  eq(marks(0), {
+    "5-6 conceal",
+    "5 glyph [↗ ] RubricLink",
+    "6-7 RubricLink",
+    "7-8 conceal",
+  })
+  expect_no_errors()
+end
+
+T["labels with a NUL byte"]["stay raw without a definition, and the markup after is drawn"] = function()
+  open_lines({ "text [a\nb] *e*", "", "*f*" })
+  eq(marks(0), { "11-12 conceal", "13-14 conceal", "11-14 RubricItalic" })
+  eq(marks(2), { "0-1 conceal", "2-3 conceal", "0-3 RubricItalic" })
+  expect_no_errors()
+end
+
+T["labels with a NUL byte"]["do not match a label with a space in its place"] = function()
+  open_lines({ "[a\nb] and [c d]", "", "[a b]: http://x", "[c\nd]: http://y" })
+  eq(marks(0), {})
+  expect_no_errors()
+end
+
 -- What a footnote's definition can look like. The parser reads all but the last as the definition
 -- of a link's label.
 local FOOTNOTE_DEFINITIONS = {
