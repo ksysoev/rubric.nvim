@@ -6,12 +6,13 @@ CONTENTS                                                     *rubric-contents*
   1. Introduction .......................................... |rubric-introduction|
   2. Setup ................................................. |rubric-setup|
   3. Rendering ............................................. |rubric-rendering|
-  4. Configuration ......................................... |rubric-config|
-  5. Commands .............................................. |rubric-commands|
-  6. Highlight groups ...................................... |rubric-highlights|
-  7. Health ................................................ |rubric-health|
-  8. Log file .............................................. |rubric-log|
-  9. Lua API ............................................... |rubric-api|
+  4. Editing ............................................... |rubric-editing|
+  5. Configuration ......................................... |rubric-config|
+  6. Commands .............................................. |rubric-commands|
+  7. Highlight groups ...................................... |rubric-highlights|
+  8. Health ................................................ |rubric-health|
+  9. Log file .............................................. |rubric-log|
+  10. Lua API .............................................. |rubric-api|
 
 ==============================================================================
 1. INTRODUCTION                                 *rubric* *rubric-introduction*
@@ -269,11 +270,72 @@ emphasis markers; `let g:markdown_syntax_conceal = 0` turns that off. Other
 plugins' conceals show as they do with `:set conceallevel=2`.
 
 ==============================================================================
-4. CONFIGURATION                                               *rubric-config*
+4. EDITING                                                    *rubric-editing*
+
+rubric has keys that edit Markdown. They are set in the buffers rubric
+renders, and only there. So far there is one: the checkbox toggle.
+
+                                                      *rubric-checkbox-toggle*
+Checkbox toggle ~
+<C-Space> toggles the checkbox of the list item on the cursor line, in
+Normal mode. In Visual mode it toggles the selected lines. A count before
+the key is ignored.
+
+  Line                           After <C-Space> ~
+  `- [ ] task`                     `- [x] task`
+  `- [x] task`  `- [X] task`         `- [ ] task`
+  `- item`  `1. item`              `- [ ] item`  `1. [ ] item`
+  any other line                 the same line
+
+The rules:
+• A task item goes to the next state of `checkboxes.cycle`
+  (|rubric-config-checkboxes|): unchecked, then checked, by default. After
+  the last state the first comes again. A state that is not in the cycle,
+  such as `[-]` by default, goes to the first one.
+• A list item with no checkbox gets the first state of `checkboxes.cycle`,
+  `[ ]` by default. The cursor stays on its character.
+• A line that is not the first line of a list item does not change.
+• In Visual mode all task items of the selection get the same state:
+  checked when one of them is unchecked, else unchecked. With a longer
+  cycle, they get the state after the earliest one among them. The other
+  lines of the selection stay as they are. When no task item is selected,
+  the list items of the selection get the first state.
+• A toggle is one undo step, and `.` repeats it.
+
+The toggle reads the text of the lines, not what is rendered. So it works
+with `checkboxes.enabled = false` and `bullets.enabled = false` too. It
+also takes a line that looks like a list item inside a code block.
+
+Some terminals and tmux setups do not pass Ctrl-Space through to Neovim.
+When the key does nothing, map another one (|rubric-keymaps|).
+
+                                                              *rubric-keymaps*
+Keys ~
+The keys are buffer-local. A buffer gets them when rubric starts rendering
+it, by its filetype or with |:Rubric-enable|. |:Rubric-disable| removes
+them. A buffer-local mapping of yours on the same key is left alone: rubric
+does not replace it and does not remove it. The `keymaps` option
+(|rubric-config-keymaps|) changes a key or turns it off: >lua
+    require("rubric").setup({
+      keymaps = { checkbox = "<leader>x" }, -- or false, for no key
+    })
+<
+                                                     *<Plug>(rubric-checkbox)*
+<Plug>(rubric-checkbox)
+    The checkbox toggle, in Normal and Visual mode. It is defined in every
+    buffer, whatever `keymaps.checkbox` is. Use it for a mapping of your
+    own: >lua
+        vim.keymap.set({ "n", "x" }, "<leader>x", "<Plug>(rubric-checkbox)")
+<
+|:Rubric-checkbox| toggles from the command line.
+
+==============================================================================
+5. CONFIGURATION                                               *rubric-config*
 
 Pass a table to |rubric.setup()|. Each call starts from the defaults again.
 `enabled` and `filetypes` apply to the buffers already open too, except one
 switched with |:Rubric-enable| or |:Rubric-disable|, which keeps that choice.
+`keymaps` applies to the buffers already rendered too.
 An invalid option keeps the previous config and shows an error; an unknown
 one shows a warning.
 
@@ -302,6 +364,7 @@ Defaults: >lua
         custom = {
           ["-"] = { glyph = "⊟", highlight = "RubricCheckboxCustom" },
         },
+        cycle = { " ", "x" },
       },
       quotes = {
         enabled = true,
@@ -356,13 +419,15 @@ Defaults: >lua
       inline_code = { enabled = true, highlight = "RubricInlineCode" },
       links = { enabled = true, glyph = "↗ ", highlight = "RubricLink" },
       images = { enabled = true, glyph = "▨ ", highlight = "RubricImage" },
+      keymaps = { checkbox = "<C-Space>" },
     }
 <
 Tables merge: `headings = { h1 = { glyph = "# " } }` changes the level 1
-glyph only. Lists, like `filetypes` and `bullets.glyphs`, replace the
-default. Each of `bullets`, `checkboxes`, `quotes`, `callouts`, `rules`,
-`code`, `emphasis`, `inline_code`, `links` and `images` has `enabled`
-(boolean, default `true`): with `false` the element is left as text.
+glyph only. Lists, like `filetypes`, `bullets.glyphs` and
+`checkboxes.cycle`, replace the default. Each of `bullets`, `checkboxes`,
+`quotes`, `callouts`, `rules`, `code`, `emphasis`, `inline_code`, `links`
+and `images` has `enabled` (boolean, default `true`): with `false` the
+element is left as text.
 
                                                     *rubric-config-log_level*
 log_level ~
@@ -408,6 +473,12 @@ checkboxes ~
     • `unchecked`, `checked`: the states of `[ ]` and `[x]`.
     • `custom`: more states, each under the text between its brackets.
       `false` removes a default one: `custom = { ["-"] = false }`.
+    • `cycle`: the states the checkbox toggle goes through
+      (|rubric-checkbox-toggle|), in order: a non-empty list of the texts
+      between the brackets, default `{ " ", "x" }`. A text cannot have
+      `[`, `]` or a line break in it. List a custom state to make it part
+      of the cycle: `cycle = { " ", "x", "-" }`. It applies with
+      `enabled = false` too.
     A state is a table of:
     • `glyph`: shown in place of the brackets. A custom state with no
       glyph is not drawn.
@@ -511,12 +582,26 @@ images ~
     • `highlight`: the highlight group of the glyph and the alt text,
       default `RubricImage`.
 
+                                                      *rubric-config-keymaps*
+keymaps ~
+    The keys of the editing helpers (|rubric-editing|), set in rendered
+    buffers. Each is a key as in a mapping's left side, or `false` for no
+    key:
+    • `checkbox`: toggle the checkbox of a list item, in Normal and Visual
+      mode (|rubric-checkbox-toggle|). Default "<C-Space>".
+
 ==============================================================================
-5. COMMANDS                                                  *rubric-commands*
+6. COMMANDS                                                  *rubric-commands*
 
                                                                      *:Rubric*
 :Rubric {subcommand} [args]
     Run a subcommand. Without one, list the subcommands.
+
+:[range]Rubric checkbox                              *:Rubric-checkbox*
+    Toggle the checkboxes of the lines in [range], default the cursor line,
+    as <C-Space> does (|rubric-checkbox-toggle|). `:'<,'>Rubric checkbox`
+    toggles the last Visual selection. It works in any buffer, rendered or
+    not.
 
 :Rubric enable                                         *:Rubric-enable*
     Render the current buffer, whatever its filetype and |rubric-config|.
@@ -538,7 +623,7 @@ images ~
     Show rubric's version (|rubric.version()|).
 
 ==============================================================================
-6. HIGHLIGHT GROUPS                                        *rubric-highlights*
+7. HIGHLIGHT GROUPS                                        *rubric-highlights*
 
 Every color is a highlight group linked to a standard group by default, so
 colorschemes apply. Override one with |nvim_set_hl()| or `:highlight`.
@@ -583,19 +668,19 @@ show only where the code has no color of its own. The label is drawn in
 `RubricCodeLabel` over the band.
 
 ==============================================================================
-7. HEALTH                                                      *rubric-health*
+8. HEALTH                                                      *rubric-health*
 
 `:checkhealth rubric` checks the Neovim version, the tree-sitter parsers and
 the config, and shows the log file and the version.
 
 ==============================================================================
-8. LOG FILE                                                       *rubric-log*
+9. LOG FILE                                                       *rubric-log*
 
 rubric logs to `stdpath("log")/rubric.log`, at the level of
 |rubric-config-log_level|, or of `$RUBRIC_LOG_LEVEL` when it is set.
 
 ==============================================================================
-9. LUA API                                                        *rubric-api*
+10. LUA API                                                       *rubric-api*
 
 rubric.setup({opts})                                          *rubric.setup()*
     Configure rubric (|rubric-config|). Returns true, or nil and the error.

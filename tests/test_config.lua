@@ -108,6 +108,7 @@ T["setup()"]["defaults of the list, quote, callout and rule options"] = function
     unchecked = { glyph = "☐", highlight = "RubricCheckboxUnchecked" },
     checked = { glyph = "☑", highlight = "RubricCheckboxChecked" },
     custom = { ["-"] = { glyph = "⊟", highlight = "RubricCheckboxCustom" } },
+    cycle = { " ", "x" },
   })
   eq(config.quotes, { enabled = true, glyph = "┃", highlight = "RubricQuote", repeat_linebreak = false })
   eq(config.callouts.enabled, true)
@@ -294,7 +295,87 @@ T["setup()"]["merges the inline options"] = function()
   eq(helpers.notifications(child), {})
 end
 
+T["setup()"]["defaults of the editing options"] = function()
+  local config = child.lua_get('require("rubric.config").get()')
+  eq(config.keymaps, { checkbox = "<C-Space>" })
+  eq(config.checkboxes.cycle, { " ", "x" })
+end
+
+T["setup()"]["merges the editing options"] = function()
+  local config = child.lua([[
+      require("rubric").setup({ keymaps = { checkbox = false }, checkboxes = { cycle = { " ", "x", "-" } } })
+      return require("rubric.config").get()
+    ]])
+  eq(config.keymaps, { checkbox = false })
+  -- A list replaces the default.
+  eq(config.checkboxes.cycle, { " ", "x", "-" })
+  eq(config.checkboxes.enabled, true)
+  eq(helpers.notifications(child), {})
+end
+
+T["setup()"]["rejects a key that is not a string or false and keeps the previous config"] = function()
+  setup({ log_level = "debug" })
+  local res = setup({ keymaps = { checkbox = true } })
+  eq(res.ok, nil)
+  expect_contains(res.err, "keymaps.checkbox")
+  expect_contains(res.err, "a key (as in a mapping's left side), or false for no key")
+  eq(res.log_level, "debug")
+  eq(child.lua_get('require("rubric.config").get().keymaps'), { checkbox = "<C-Space>" })
+  local notes = helpers.notifications(child)
+  eq(#notes, 1)
+  eq(notes[1].level, vim.log.levels.ERROR)
+  expect_contains(notes[1].msg, "[rubric] invalid config: keymaps.checkbox")
+end
+
 T["validate()"] = MiniTest.new_set()
+
+T["validate()"]["checks the editing options"] = function()
+  local function validate(opts)
+    return child.lua(
+      [[
+        local ok, err, unknown = require("rubric.config").validate(...)
+        return { ok = ok, err = err, unknown = unknown }
+      ]],
+      { opts }
+    )
+  end
+
+  local invalid = {
+    { keymaps = true },
+    { keymaps = { "<C-Space>" } },
+    { keymaps = { checkbox = true } },
+    { keymaps = { checkbox = "" } },
+    { keymaps = { checkbox = 1 } },
+    { keymaps = { checkbox = { "<C-Space>" } } },
+    { checkboxes = { cycle = {} } },
+    { checkboxes = { cycle = "x" } },
+    { checkboxes = { cycle = { " ", 1 } } },
+    { checkboxes = { cycle = { " ", "" } } },
+    { checkboxes = { cycle = { a = "x" } } },
+    -- A state is the text between the brackets: no bracket, no line break.
+    { checkboxes = { cycle = { " ", "[x]" } } },
+    { checkboxes = { cycle = { " ", "x]" } } },
+    { checkboxes = { cycle = { " ", "[" } } },
+    { checkboxes = { cycle = { " ", "a\nb" } } },
+    { checkboxes = { cycle = { " ", "a\rb" } } },
+  }
+  for _, opts in ipairs(invalid) do
+    eq({ opts, validate(opts).ok }, { opts, false })
+  end
+
+  local valid = {
+    { keymaps = {} },
+    { keymaps = { checkbox = false } },
+    { keymaps = { checkbox = "<leader>x" } },
+    { checkboxes = { cycle = { "x" } } },
+    { checkboxes = { cycle = { " ", "x", "-", "wip" } } },
+  }
+  for _, opts in ipairs(valid) do
+    eq({ opts, validate(opts) }, { opts, { ok = true, unknown = {} } })
+  end
+
+  eq(validate({ keymaps = { foo = "x", checkbox = false } }), { ok = true, unknown = { "keymaps.foo" } })
+end
 
 T["validate()"]["checks the list, quote, callout and rule options"] = function()
   local function validate(opts)
