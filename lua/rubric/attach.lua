@@ -442,6 +442,11 @@ local function create_global_autocmds()
       parsed_generation[args.buf] = nil
     end,
   })
+  -- An insert left with CTRL-C has no InsertLeave. This comes before the ModeChanged of an insert,
+  -- and not when one goes on after a `:normal`.
+  add("InsertEnter", function()
+    block_insert = false
+  end)
   vim.api.nvim_create_autocmd("ModeChanged", {
     group = global_group,
     pattern = { "*:i*", "*:R*" },

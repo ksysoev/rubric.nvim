@@ -151,16 +151,22 @@ end
 function M.fill_rows(lines)
   local filled
   -- The lines with a pipe right above, in the same quote and list item: how many, and whether a
-  -- delimiter row is among them.
-  local above, delimiter, depth = 0, false, 0
+  -- delimiter row is among them. `indent` is where the text of the list item starts, if any.
+  local above, delimiter, depth, indent = 0, false, 0, 0
   for index, line in ipairs(lines) do
     local prefix, text = line:match("^([%s>]*)(.*)$")
     local _, quotes = prefix:gsub(">", "")
-    if not text:find("|", 1, true) then
-      above, delimiter = 0, false
+    if not text:find("|", 1, true) or text:find("^#+%s") then
+      -- A line with no pipe, or a heading: what follows is no row of a table above it.
+      above, delimiter, indent = 0, false, 0
     else
-      if quotes ~= depth or text:find("^[-*+]%s") or text:find("^%d+[.)]%s") then
+      local marker = text:match("^[-*+]%s+") or text:match("^%d+[.)]%s+")
+      if marker or quotes ~= depth or #prefix < indent then
         above, delimiter = 0, false
+        indent = marker and #prefix + #marker or 0
+      elseif above == 0 and quotes == 0 and #prefix > 1 then
+        -- The table may be in a list item that starts above it: its text is indented by 2 at least.
+        indent = 2
       end
       local new
       if text:find("^|[|%s]*$") then

@@ -14,7 +14,7 @@ local M = {}
 ---@field modes string[] the modes the key is mapped in
 ---@field desc string what the key does, for the mapping's description
 ---@field key? string the built-in key the helper stands for, which fallback() feeds
----@field moves? boolean fallback() feeds the key the helper was moved to, when it was, and not `key`
+---@field moves? boolean fallback() feeds the key the helper was moved to, when it was, and not `key`; and a key that types text is not mapped in Insert mode
 
 ---The editing helpers, by their key in the `keymaps` option.
 ---@type table<string, rubric.keymaps.Helper>
@@ -196,6 +196,15 @@ local function copy_map(map, lhs, mode, name)
   return (pcall(vim.fn.mapset, mode, false, copy))
 end
 
+---Whether a key starts with a character that is text in Insert mode, as `<leader>` mostly does.
+---@param raw string|nil the key as Neovim reads it
+---@return boolean
+local function types_text(raw)
+  local byte = raw and raw:byte() or 0
+  -- 0x7f is <BS> in some terminals, 0x80 starts a special key; from 0xc2 on UTF-8 characters.
+  return (byte >= 0x20 and byte < 0x7f) or byte >= 0xc2
+end
+
 ---Tell the user, once per key, that the key of the helper `name` could not be mapped.
 ---@param name string the helper's key in the `keymaps` option
 ---@param lhs string
@@ -287,7 +296,11 @@ function M.apply(buf)
           -- `<leader>` is read when the key is set: keep the key itself, so remove() finds
           -- it after a change of `mapleader`.
           local own = buffer_map(buf, mode, lhs) or {}
-          maps[#maps + 1] = { name = name, mode = mode, lhs = own.lhs or lhs, raw = own.lhsraw, plug = helper.plug }
+          if mode == "i" and helper.moves and types_text(own.lhsraw) then
+            vim.keymap.del(mode, own.lhs, { buffer = buf })
+          else
+            maps[#maps + 1] = { name = name, mode = mode, lhs = own.lhs or lhs, raw = own.lhsraw, plug = helper.plug }
+          end
         end
       end
     end

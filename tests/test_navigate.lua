@@ -214,6 +214,26 @@ T["cells"]["rows of dashes are rows, in every table of the buffer"] = function()
   eq(cursor(), { 3, 4 })
 end
 
+T["cells"]["a table right after a list item or a heading is one of its own"] = function()
+  local tbl = { "| c | d |", "|---|---|", "| 1 | 2 |" }
+  open(vim.list_extend({ "- | a |", "  |---|", "  | b |" }, tbl))
+  put_cursor(6, 2)
+  child.type_keys("<Tab>")
+  eq(cursor(), { 6, 6 })
+  open(vim.list_extend(with(tbl, "# h | i"), tbl))
+  put_cursor(7, 2)
+  child.type_keys("<Tab>")
+  eq(cursor(), { 7, 6 })
+end
+
+T["cells"]["a body row may have no pipe"] = function()
+  open({ "| a |", "|---|", "| b |", "foo" })
+  put_cursor(4, 1)
+  child.type_keys("i", "<Tab>")
+  eq(lines(), { "| a   |", "|-----|", "| b   |", "| foo |", "|     |" })
+  eq(cursor(), { 5, 2 })
+end
+
 T["undo"] = MiniTest.new_set()
 
 T["undo"]["takes back a move and its new row in one step"] = function()
@@ -335,6 +355,15 @@ T["elsewhere"]["a buffer-local mapping is used instead of rubric's"] = function(
   put_cursor(3, 2)
   child.type_keys("i", "<Tab>")
   eq(lines()[3], "| minecccc |   d |")
+end
+
+T["elsewhere"]["the moves are back after a block insert left with CTRL-C"] = function()
+  open({ "| a | b |", "|---|---|", "| c | d |", "| e | f |" })
+  put_cursor(3, 2)
+  child.type_keys("<C-v>", "j", "I", "x", "<C-c>")
+  put_cursor(3, 2)
+  child.type_keys("i", "<Tab>")
+  eq(cursor(), { 3, 7 })
 end
 
 T["elsewhere"]["Replace mode and a buffer that is not modifiable have no moves"] = function()
@@ -490,6 +519,18 @@ T["keymaps"]["move the keys; outside a table the new key does its own action"] =
   open({ "text" })
   child.type_keys("x")
   eq(lines(), { "ext" })
+end
+
+T["keymaps"]["a key that types text is set in Normal mode only"] = function()
+  child.g.mapleader = " "
+  setup({ keymaps = { table_next = "<leader>n" } })
+  open(ALIGNED)
+  put_cursor(3, 2)
+  child.type_keys(" n")
+  eq(cursor(), { 3, 11 })
+  put_cursor(3, 2)
+  child.type_keys("i", "a new ")
+  eq(lines()[3], "| a new cccc |   d |")
 end
 
 T["keymaps"]["= false turns a key off; the <Plug> mappings stay"] = function()

@@ -14,6 +14,23 @@ local M = {}
 ---@type table<rubric.navigate.Step, string>
 local HELPERS = { [1] = "table_next", [-1] = "table_prev" }
 
+---Whether the row `row` of `buf` may be one of a table: it or a line above it, up to a blank one,
+---has a pipe. A body row needs none, the header and the delimiter row do.
+---@param buf integer
+---@param row integer 0-based
+---@return boolean
+local function near_pipe(buf, row)
+  for at = row, 0, -1 do
+    local line = vim.api.nvim_buf_get_lines(buf, at, at + 1, false)[1] or ""
+    if line:find("|", 1, true) then
+      return true
+    elseif not line:find("%S") then
+      return false
+    end
+  end
+  return false
+end
+
 ---The table of `buf` that has the row `row`, in a tree parsed now. When the buffer has body rows
 ---tree-sitter cannot read (of empty cells, or of dashes), the tree is that of a text with other
 ---ones in their place.
@@ -23,9 +40,8 @@ local HELPERS = { [1] = "table_next", [-1] = "table_prev" }
 ---@return integer index of the row in the table's rows
 local function table_at(buf, row)
   local tables = require("rubric.tables")
-  -- Every row of a pipe table has a pipe: most lines are done here, before anything is parsed.
-  local line = vim.api.nvim_buf_get_lines(buf, row, row + 1, false)[1] or ""
-  if not line:find("|", 1, true) then
+  -- Most lines are done here, before anything is parsed.
+  if not near_pipe(buf, row) then
     return nil, 0
   end
   local filled = tables.fill_rows(vim.api.nvim_buf_get_lines(buf, 0, -1, false))

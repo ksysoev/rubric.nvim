@@ -726,8 +726,8 @@ The rules:
 
 A new row has only empty cells, which tree-sitter cannot read as a row of the
 table. The moves work in it, but until text is typed in the row the table is
-not drawn, and leaving insert mode does not align it. The same goes for a row
-of dashes only (`| - | - |`).
+not drawn, and leaving insert mode does not align it. A table with a body row
+of dashes only (`| - | - |`) is not drawn or aligned that way either.
 
 Everywhere else the keys do what they do without rubric: outside tables, in
 fenced code blocks, in Replace mode, after CTRL-X, in an insert from Visual
@@ -760,6 +760,8 @@ To have the navigation win instead, give it keys of its own: >lua
     })
 <
 Outside tables a key moved like this does what that key does without rubric.
+A key that starts with a character you can type, as `<leader>` mostly does,
+is set in Normal mode only.
 For another completion plugin, or an order of your own, map <Tab> in the
 buffer and end with the `<Plug>` mapping: >lua
     vim.keymap.set("i", "<Tab>", function()
