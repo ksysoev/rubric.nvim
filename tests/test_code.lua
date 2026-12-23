@@ -621,4 +621,256 @@ T["aliases"]["show no label for a name Neovim cannot look up"] = function()
   expect_no_errors()
 end
 
+T["language icons"] = MiniTest.new_set()
+
+-- Icon plugins in the child. `plugins.mini` and `plugins.devicons` are each: a table of the
+-- plugin's icons, `{ <filetype> = { <icon>, <highlight group> } }`; "throws", for a plugin whose
+-- lookup fails; or nil, for a plugin that is not installed: its module then fails to load,
+-- whatever is installed on this machine. The lookups are recorded in `_G.icon_lookups`.
+local function icon_plugins(plugins)
+  child.lua(
+    [[
+      local plugins = ...
+      _G.icon_lookups = {}
+      local function find(plugin, icons, filetype)
+        table.insert(_G.icon_lookups, plugin .. ":" .. filetype)
+        if icons == "throws" then
+          error("the icon plugin failed")
+        end
+        return icons[filetype]
+      end
+      local function preload(name, icons, module)
+        package.preload[name] = function()
+          if icons == nil then
+            error("module '" .. name .. "' not found")
+          end
+          return module
+        end
+      end
+      preload("mini.icons", plugins.mini, {
+        -- As MiniIcons.get(): the icon, its highlight group, and whether it is the default one.
+        get = function(category, name)
+          assert(category == "filetype")
+          local found = find("mini", plugins.mini, name)
+          if found then
+            return found[1], found[2], false
+          end
+          return "?", "MiniIconsGrey", true
+        end,
+      })
+      preload("nvim-web-devicons", plugins.devicons, {
+        -- As get_icon_by_filetype(): the icon and its highlight group, or nothing.
+        get_icon_by_filetype = function(filetype, opts)
+          local found = find("devicons", plugins.devicons, filetype)
+          if found then
+            return found[1], found[2]
+          end
+          if not opts or opts.default ~= false then
+            return "?", "DevIconDefault"
+          end
+          return nil
+        end,
+      })
+    ]],
+    { plugins }
+  )
+end
+
+local MINI = { lua = { "M", "MiniIconsAzure" } }
+local DEVICONS = { lua = { "D", "DevIconLua" } }
+
+-- The chunks of the label on `row`.
+local function label_chunks(row)
+  return child.lua(
+    [[
+      local row = ...
+      local ns = vim.api.nvim_get_namespaces().rubric
+      for _, mark in ipairs(vim.api.nvim_buf_get_extmarks(0, ns, { row, 0 }, { row, -1 }, { details = true })) do
+        if mark[4].virt_text and mark[4].right_gravity == false then
+          return mark[4].virt_text
+        end
+      end
+      return {}
+    ]],
+    { row }
+  )
+end
+
+local NAME_ONLY = { { "lua", LABEL_HL } }
+
+T["language icons"]["come from mini.icons with the nerd preset"] = function()
+  icon_plugins({ mini = MINI })
+  setup({ preset = "nerd" })
+  open(CODE, 2)
+  -- The icon in the plugin's color, on the band; the language as without an icon.
+  eq(label_chunks(2), { { "M ", { "RubricCode", "MiniIconsAzure" } }, { "lua", LABEL_HL } })
+  eq(label_chunks(7), { { "M ", { "RubricCode", "MiniIconsAzure" } }, { "lua", LABEL_HL } })
+  -- The fence is hidden as without an icon, and the other rows have no label.
+  eq(parts(2).hidden, { 0, 6 })
+  eq(label_chunks(3), {})
+  eq(label_chunks(5), {})
+  expect_no_errors()
+  -- On the screen: the icon, a space and the language, in place of the fence.
+  local rows = vim.split(helpers.screen_text(child), "\n")
+  eq({ vim.trim(rows[3]), vim.trim(rows[4]) }, { "M lua", "local x = 1" })
+end
+
+T["language icons"]["come from nvim-web-devicons without mini.icons"] = function()
+  icon_plugins({ devicons = DEVICONS })
+  setup({ preset = "nerd" })
+  open(CODE, 2)
+  eq(label_chunks(2), { { "D ", { "RubricCode", "DevIconLua" } }, { "lua", LABEL_HL } })
+  expect_no_errors()
+end
+
+T["language icons"]["are left out, with no error, when no icon plugin is installed"] = function()
+  icon_plugins({})
+  setup({ preset = "nerd" })
+  open(CODE, 2)
+  eq(parts(2), {
+    band = full_band(0),
+    hidden = { 0, 6 },
+    label = { col = 0, text = "lua", hl = LABEL_HL },
+  })
+  eq(label_chunks(2), NAME_ONLY)
+  eq(child.lua_get("_G.icon_lookups"), {})
+  expect_no_errors()
+end
+
+T["language icons"]["come from mini.icons when both plugins are installed"] = function()
+  icon_plugins({ mini = MINI, devicons = DEVICONS })
+  setup({ preset = "nerd" })
+  buffer({ "text", "", "```lua", "local x = 1", "```", "", "```vim", "let x = 1", "```" })
+  child.cmd("normal! 2G")
+  eq(label_chunks(2), { { "M ", { "RubricCode", "MiniIconsAzure" } }, { "lua", LABEL_HL } })
+  -- nvim-web-devicons is not asked, also for a language mini.icons has no icon for.
+  eq(label_chunks(6), { { "vim", LABEL_HL } })
+  for _, lookup in ipairs(child.lua_get("_G.icon_lookups")) do
+    eq(vim.startswith(lookup, "mini:"), true)
+  end
+end
+
+T["language icons"]["are left out for a language the plugin has no icon of its own for"] = function()
+  for _, plugins in ipairs({ { mini = {} }, { devicons = {} } }) do
+    child.setup()
+    icon_plugins(plugins)
+    setup({ preset = "nerd" })
+    open(CODE, 2)
+    -- Not the plugin's default icon: that one says nothing about the language.
+    eq(label_chunks(2), NAME_ONLY)
+    MiniTest.expect.no_equality(child.lua_get("_G.icon_lookups"), {})
+    expect_no_errors()
+  end
+end
+
+T["language icons"]["are left out, with no error, when the plugin fails"] = function()
+  for _, plugins in ipairs({ { mini = "throws" }, { devicons = "throws" } }) do
+    child.setup()
+    icon_plugins(plugins)
+    setup({ preset = "nerd" })
+    open(CODE, 2)
+    eq(label_chunks(2), NAME_ONLY)
+    eq(parts(3), { band = full_band(0) })
+    MiniTest.expect.no_equality(child.lua_get("_G.icon_lookups"), {})
+    expect_no_errors()
+  end
+end
+
+T["language icons"]["are left out when the plugin gives something that is no icon"] = function()
+  icon_plugins({ mini = { lua = { "", "MiniIconsAzure" } } })
+  setup({ preset = "nerd" })
+  open(CODE, 2)
+  eq(label_chunks(2), NAME_ONLY)
+  expect_no_errors()
+end
+
+T["language icons"]["are shown without a highlight group of their own when the plugin gives none"] = function()
+  icon_plugins({ devicons = { lua = { "D" } } })
+  setup({ preset = "nerd" })
+  open(CODE, 2)
+  eq(label_chunks(2), { { "D ", "RubricCode" }, { "lua", LABEL_HL } })
+  expect_no_errors()
+end
+
+T["language icons"]["are off with the unicode preset"] = function()
+  icon_plugins({ mini = MINI, devicons = DEVICONS })
+  open(CODE, 2)
+  eq(label_chunks(2), NAME_ONLY)
+  setup({ preset = "unicode" })
+  eq(label_chunks(2), NAME_ONLY)
+  -- The icon plugin is not even looked for.
+  eq(child.lua_get("_G.icon_lookups"), {})
+  eq(child.lua_get([[package.loaded["mini.icons"] == nil and package.loaded["nvim-web-devicons"] == nil]]), true)
+end
+
+T["language icons"]["follow code.label_icon over the preset"] = function()
+  icon_plugins({ mini = MINI })
+  setup({ code = { label_icon = true } })
+  open(CODE, 2)
+  eq(label_chunks(2), { { "M ", { "RubricCode", "MiniIconsAzure" } }, { "lua", LABEL_HL } })
+  setup({ preset = "nerd", code = { label_icon = false } })
+  eq(label_chunks(2), NAME_ONLY)
+end
+
+T["language icons"]["are left out with the label, with label = false"] = function()
+  icon_plugins({ mini = MINI })
+  setup({ preset = "nerd", code = { label = false } })
+  open(CODE, 2)
+  eq(parts(2), { band = full_band(0), hidden = { 0, 6 } })
+  eq(label_chunks(2), {})
+end
+
+T["language icons"]["are not shown on the cursor line, which shows the fence"] = function()
+  icon_plugins({ mini = MINI })
+  setup({ preset = "nerd" })
+  open(CODE, 3)
+  eq(label_chunks(2), {})
+  eq(parts(2), { band = full_band(0) })
+end
+
+T["language icons"]["are looked up by the parser, its filetypes and the name as written"] = function()
+  -- `viml` is an alias of the parser `vim`; `mylua` has an icon under its own name only.
+  icon_plugins({ mini = { vim = { "V", "MiniIconsGreen" }, mylua = { "U", "MiniIconsBlue" } } })
+  setup({ preset = "nerd", code = { aliases = { mylua = "lua" } } })
+  buffer({ "text", "", "```VimL", "let x = 1", "```", "", "```MyLua", "local x = 1", "```" })
+  child.cmd("normal! 2G")
+  eq(label_chunks(2), { { "V ", { "RubricCode", "MiniIconsGreen" } }, { "VimL", LABEL_HL } })
+  eq(label_chunks(6), { { "U ", { "RubricCode", "MiniIconsBlue" } }, { "MyLua", LABEL_HL } })
+  -- The parser's name is asked first.
+  eq(child.lua_get("_G.icon_lookups[1]"), "mini:vim")
+end
+
+T["language icons"]["count in the width of a block"] = function()
+  -- An icon of two cells: the label takes 2 + 1 + 3 columns, and is the longest row.
+  icon_plugins({ mini = { lua = { "月", "MiniIconsAzure" } } })
+  setup({ preset = "nerd", code = { width = "block" } })
+  buffer({ "", "```lua", "x", "```" })
+  local function band(end_col)
+    return { col = 0, hl = "RubricCode", priority = 90, to_edge = false, end_col = end_col }
+  end
+  local function pad(col, count)
+    return { col = col, chunks = { { (" "):rep(count), "RubricCode" } } }
+  end
+  eq(label_chunks(1), { { "月 ", { "RubricCode", "MiniIconsAzure" } }, { "lua", LABEL_HL } })
+  -- The fence row is as wide as the block: no padding. The other rows are padded to it.
+  eq(parts(1).padding, nil)
+  eq(parts(2), { band = band(1), padding = pad(1, 5) })
+  eq(parts(3), { band = band(3), hidden = { 0, 3 }, padding = pad(3, 6) })
+  -- Without the icon the block is three columns narrower.
+  setup({ preset = "nerd", code = { width = "block", label_icon = false } })
+  eq(parts(2), { band = band(1), padding = pad(1, 2) })
+end
+
+T["language icons"]["leave a fence row on one screen line in a window that wraps"] = function()
+  icon_plugins({ mini = MINI })
+  setup({ preset = "nerd", code = { width = "block" } })
+  child.o.columns = 20
+  child.o.wrap = true
+  buffer({ "", "```lua", ("x"):rep(30), "```", "end" })
+  -- The label and its padding fill the window's width and no more: the next row follows.
+  local rows = vim.split(helpers.screen_text(child), "\n")
+  eq(vim.trim(rows[2]), "M lua")
+  eq(rows[3], ("x"):rep(20))
+end
+
 return T
