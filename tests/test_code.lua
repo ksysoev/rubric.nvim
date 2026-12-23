@@ -720,6 +720,53 @@ T["aliases"]["read a Pandoc class as the language"] = function()
   expect_no_errors()
 end
 
+T["aliases"]["find a Pandoc class after spaces, an id and other attributes"] = function()
+  setup({ code = { aliases = { ["c++"] = "c" } } })
+  -- The info string, the language of its label and the injected one; false: none.
+  local cases = {
+    { "{ .lua }", "lua", "lua" },
+    { "{  .lua .numberLines}", "lua", "lua" },
+    { "{#id .lua}", "lua", "lua" },
+    { '{#id .lua .numberLines startFrom="100"}', "lua", "lua" },
+    { "{ #id .viml }", "viml", "vim" },
+    { "{#id .c++}", "c++", "c" },
+    { "{key=val .lua}", "lua", "lua" },
+    { [[{#id a="x .vim" b='y .vim' c.d=e.f .lua}]], "lua", "lua" },
+    { "{.lua #id}", "lua", "lua" },
+    -- The name comes first here, and the class is not the language.
+    { "{lua .vim}", "lua", "lua" },
+    { "lua { .vim }", "lua", "lua" },
+    { "{#id}", false, false },
+    { "{ #lua }", false, false },
+    { "{#id.lua}", false, false },
+    { "{#id .a.lua}", false, false },
+    { "{ =lua }", false, false },
+    { "{ lua }", false, false },
+    { "{ .lua } x", false, false },
+    { "{ }", false, false },
+  }
+  for _, case in ipairs(cases) do
+    local info, label, lang = unpack(case)
+    child.cmd("enew!")
+    buffer({ "text", "", "```" .. info, "x", "```" })
+    wait_marks()
+    local regions = child.lua([[
+        local parser = vim.treesitter.get_parser(0)
+        parser:parse(true)
+        local found = {}
+        for name, tree in pairs(parser:children()) do
+          for _ = 1, name == "markdown_inline" and 0 or #tree:included_regions() do
+            found[#found + 1] = name
+          end
+        end
+        return found
+      ]])
+    eq({ info, regions }, { info, lang and { lang } or {} })
+    eq({ info, (parts(2).label or {}).text }, { info, label or nil })
+  end
+  expect_no_errors()
+end
+
 T["aliases"]["inject a block once whose name the injection query rewrites"] = function()
   setup({ code = { aliases = { ["c++"] = "c" } } })
   buffer({ "```c++", "int x;", "```", "", "```{.c}", "int y;", "```", "", "```c", "int z;", "```" })
@@ -1174,6 +1221,17 @@ T["syntax fallback"]["colors and labels blocks tagged c++, c# and {.python}"] = 
   -- An alias of the user's own picks the syntax.
   setup({ code = { aliases = { ["c++"] = "python" } } })
   eq(child.lua_get([[require("rubric.languages").syntax("c++")]]), "python")
+  expect_no_errors()
+end
+
+T["syntax fallback"]["colors and labels blocks tagged { .python } and {#id .python}"] = function()
+  buffer({ "text", "", "```{ .python }", "import os", "```", "", "```{#id .python}", "import os", "```" })
+  child.cmd("normal! 2G")
+  wait_colors(7)
+  for _, row in ipairs({ 2, 6 }) do
+    eq(colors(row + 1)[1], { 0, 6, "pythonInclude" })
+    eq(parts(row).label, { col = 0, text = "python", hl = LABEL_HL })
+  end
   expect_no_errors()
 end
 

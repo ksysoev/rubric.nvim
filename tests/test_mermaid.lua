@@ -187,6 +187,12 @@ T["diagram"]["is drawn for a block with the Pandoc class .mermaid"] = function()
   eq(diagram_at(2) ~= nil, true)
 end
 
+T["diagram"]["is drawn for a block with the class .mermaid after an id"] = function()
+  buffer({ "text", "", "```{#fig .mermaid}", "flowchart TD", "  A --> B", "```" })
+  helpers.wait(child, "#vim.api.nvim_buf_get_extmarks(0, vim.api.nvim_get_namespaces().rubric, 0, -1, {}) > 0")
+  eq(diagram_at(2) ~= nil, true)
+end
+
 T["diagram"]["takes the place of the block as virtual text"] = function()
   open(TD, 1)
   -- The first rows of the diagram stand on the lines of the block, whose text is hidden.

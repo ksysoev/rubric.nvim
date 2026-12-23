@@ -57,6 +57,18 @@ function M.name(text)
   return (text:gsub("^%.", ""))
 end
 
+---The first class of the Pandoc attributes `info` (`python` in `{ .python }` and in
+---`{#id key="value" .python}`), `info` being the text after a fence. Nil when it is not made of
+---attributes only, or when something else than an id or a `key=value` pair comes before the class
+---(`{python .x}`). The same steps as in queries/markdown/injections.scm: keep the two equal.
+---@param info string
+---@return string|nil
+function M.pandoc_class(info)
+  local rest = info:gsub('="[^"]*"', "="):gsub("='[^']*'", "=")
+  rest = rest:gsub("[^%s{}]+=[^%s}]*", ""):gsub("([%s{])#[^%s}]*", "%1")
+  return rest:match("^{%s*%.([^%s}]+)[^}]*}%s*$")
+end
+
 ---A language name as Neovim's injection reads it: rewritten by queries/markdown/injections.scm
 ---(no leading `.`, `+` as `_plus`, `#` as `_hash`: keep the two equal), then by `resolve_lang()`
 ---in vim/treesitter/languagetree.lua (lower case, `-` as `_`). So `c++` is `c_plus_plus`. Nil for
