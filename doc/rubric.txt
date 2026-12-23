@@ -607,9 +607,9 @@ The rules:
 • A continuation and the text typed after it are one undo step.
 • `.` after `o` or `O` starts a new item again, with the text typed in the
   last one. The marker and the number are those of the line it is used on.
-  Where the keys do what they do without rubric, and in a buffer without
-  them, it adds the line that the built-in `o` or `O` adds. A count of `.` is
-  ignored.
+  Where the keys do what they do without rubric, and in a buffer that rubric
+  does not render, it adds the line that the built-in `o` or `O` adds. A
+  repeated Backspace stays in the new line. A count of `.` is ignored.
 • `.` does not repeat the new line made by Enter. It repeats only the text
   typed, on the cursor line. After `o`, Enter in the text leaves one item to
   repeat, with the text before and after Enter joined.

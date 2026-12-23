@@ -1173,6 +1173,103 @@ T["dot-repeat"]["that fails keeps the text and adds no line later"] = function()
   eq(lines(), { "- a", "- x", "- xyz" })
 end
 
+T["dot-repeat"]["works from an autocommand"] = function()
+  child.lua([[
+    vim.api.nvim_create_autocmd("User", { pattern = "Keys", callback = function()
+      vim.cmd("normal ox\27")
+      vim.cmd("normal .")
+      vim.cmd("normal Oy\27")
+    end })
+  ]])
+  open({ "1. a", "2. b" })
+  child.cmd("doautocmd User Keys")
+  eq(lines(), { "1. a", "2. x", "3. y", "4. x", "5. b" })
+  -- Nothing is left for the next insert.
+  child.type_keys("G", "A", "z", "<Esc>")
+  eq(lines(), { "1. a", "2. x", "3. y", "4. x", "5. bz" })
+end
+
+T["dot-repeat"]["keeps a repeated Backspace in the new line"] = function()
+  for _, keys in ipairs({ { "<BS>", "<BS>" }, { "<C-u>" }, { "<C-w>", "<C-w>", "<C-w>" } }) do
+    for _, event in ipairs({ "", "InsertLeave" }) do
+      child.o.eventignore = ""
+      child.o.backspace = "indent,eol,start"
+      open({ "- a", "", "hello" })
+      child.type_keys("o", unpack(keys))
+      child.type_keys("foo", "<Esc>")
+      child.o.eventignore = event
+      child.type_keys("G", ".")
+      local after = lines()
+      eq({ keys, after[#after - 1], after[#after] }, { keys, "hello", "foo" })
+      eq(child.o.backspace, "indent,eol,start")
+    end
+  end
+  -- On an item with a shorter marker too.
+  child.o.eventignore = ""
+  open({ "> - a", "", "- b" })
+  child.type_keys("o", "<BS>", "<BS>", "<BS>", "<BS>", "foo", "<Esc>", "G", ".")
+  eq(lines(), { "> - a", "foo", "", "- b", "foo" })
+  -- A typed one may join the lines.
+  open({ "- a" })
+  child.type_keys("o", "<BS>", "<BS>", "<BS>", "b", "<Esc>")
+  eq(lines(), { "- ab" })
+end
+
+T["dot-repeat"]["follows the buffer rubric renders and the mappings of the <Plug>"] = function()
+  open({ "- a" })
+  child.type_keys("o", "x", "<Esc>")
+  child.cmd("Rubric disable")
+  child.type_keys(".")
+  eq(lines(), { "- a", "- x", "x" })
+
+  -- A mapping that calls the <Plug> from a function, in two buffers.
+  local function map()
+    child.lua([[
+      vim.keymap.set("n", "o", function()
+        return "<Plug>(rubric-list-below)"
+      end, { buffer = true, expr = true, remap = true })
+    ]])
+  end
+  open({ "- a" })
+  map()
+  child.type_keys("o", "q", "<Esc>")
+  open({ "- b" })
+  map()
+  child.type_keys(".")
+  eq(lines(), { "- b", "- q" })
+  -- In a buffer rubric does not render it holds for the buffer the key was used in.
+  open({ "- c" }, "text")
+  map()
+  child.type_keys("o", "r", "<Esc>", ".")
+  eq(lines(), { "- c", "- r", "- r" })
+  eq(helpers.notifications(child), {})
+end
+
+T["dot-repeat"]["on a plain line keeps the last selection and leaves no indentation"] = function()
+  child.o.autoindent = true
+  for _, key in ipairs({ "v", "V", "<C-v>" }) do
+    open({ "- a", "", "some text", "more text", "", "    foo" })
+    child.type_keys("o", "x", "<Esc>", "4G", "0", "l", key, "j", "l", "<Esc>", "gg", "2j", ".")
+    eq(lines(), { "- a", "- x", "", "x", "some text", "more text", "", "    foo" })
+    eq(cursor(), { 4, 0 })
+    -- The selected text moved down one line, and is selected again in the same way.
+    child.type_keys("gv")
+    eq(mode(), vim.keycode(key))
+    eq({ child.fn.line("v"), child.fn.line(".") }, { 5, 6 })
+    -- A linewise selection has no columns.
+    if key ~= "V" then
+      eq({ child.fn.col("v"), child.fn.col(".") }, { 2, 3 })
+    end
+    child.type_keys("<Esc>")
+  end
+
+  open({ "- a", "", "    foo" })
+  child.type_keys("o", "<Esc>", "G", ".")
+  eq(lines(), { "- a", "- ", "", "    foo", "" })
+  child.type_keys("u")
+  eq(lines(), { "- a", "- ", "", "    foo" })
+end
+
 T["dot-repeat"]["after Enter repeats only the text"] = function()
   open({ "- a", "- b" })
   child.type_keys("A", "<CR>", "foo", "<Esc>", "G", ".")

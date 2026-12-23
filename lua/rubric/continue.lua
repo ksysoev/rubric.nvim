@@ -422,9 +422,22 @@ local function continued_item()
   return item and not in_fence(buf, row - 1) and item or nil
 end
 
----The buffer `o` or `O` last continued a list in.
+---The key was pressed, and its motion() did not run yet: the next one is not a repeat.
+local pressed = false
+
+---The buffer the helper ran in last, when nothing else tells that its keys are in use there.
 ---@type integer|nil
 local last_buf
+
+---Whether the helper `name` is in use in `buf`: rubric renders the buffer, or a mapping leads to
+---the helper's `<Plug>`.
+---@param name string the helper's key in the `keymaps` option
+---@param buf integer the current buffer
+---@return boolean
+local function in_use(name, buf)
+  local plug = require("rubric.keymaps").helpers[name].plug
+  return require("rubric.attach").is_enabled(buf) or vim.fn.hasmapto(plug, "n") == 1
+end
 
 ---`o` (`above` false) or `O` in Normal mode: the right side of `<Plug>(rubric-list-below)` and
 ---`<Plug>(rubric-list-above)`. The key does what it does without rubric with a count, on a
@@ -438,7 +451,9 @@ local function open(name, above)
     require("rubric.keymaps").fallback(name)
     return
   end
-  last_buf = buf
+  pressed = true
+  -- A mapping may call the `<Plug>` from a function, which in_use() cannot see.
+  last_buf = not in_use(name, buf) and buf or nil
   -- `c` with a command as its motion is what makes `.` repeat the new line: Vim runs the command
   -- again, then types the text. As the one Normal mode command of CTRL-O, the key is followed by
   -- Insert mode again, where the keys are read: that one is left first, or the `c` would be text.
@@ -468,9 +483,13 @@ local function add_item(item, above, tail)
   end
 end
 
----Whether 'eventignore' or 'eventignorewin' keeps the autocommands of InsertEnter from running.
+---Whether no autocommand of InsertEnter would run now: 'eventignore' or 'eventignorewin' has it,
+---or an autocommand is running, which starts no others.
 ---@return boolean
 local function insert_enter_ignored()
+  if vim.fn.expand("<amatch>") ~= "" or vim.fn.expand("<abuf>") ~= "" then
+    return true
+  end
   local values = vim.go.eventignore
   if vim.fn.exists("+eventignorewin") == 1 then
     values = values .. "," .. vim.wo.eventignorewin
@@ -479,13 +498,79 @@ local function insert_enter_ignored()
   return values:find("insertenter", 1, true) ~= nil or values:find("all", 1, true) ~= nil
 end
 
----Whether the keys of the helper `name` are in use in the current buffer: a mapping leads to its
----`<Plug>`, or it is the buffer the helper ran in last (a mapping may call it from a function).
----@param name string the helper's key in the `keymaps` option
----@return boolean
-local function in_use(name)
-  local plug = require("rubric.keymaps").helpers[name].plug
-  return vim.api.nvim_get_current_buf() == last_buf or vim.fn.hasmapto(plug, "n") == 1
+---Run `callback` once, when the repeated insert has ended.
+---@param callback fun()
+local function after_repeat(callback)
+  local id
+  local function run()
+    if id then
+      pcall(vim.api.nvim_del_autocmd, id)
+      id = nil
+      callback()
+    end
+  end
+  id = vim.api.nvim_create_autocmd("InsertLeave", {
+    desc = "rubric.nvim: clean up after a repeated list continuation",
+    callback = run,
+  })
+  -- InsertLeave may be ignored, or the `c` fail. A repeat reads no typed keys, so it is over then.
+  vim.schedule(run)
+end
+
+---Keep the Backspace, CTRL-W and CTRL-U of a repeated insert in its line. They were typed after
+---the marker of another line: a shorter one, or none, would have them join the line to the one
+---above and delete the text there.
+local function guard_backspace()
+  local backspace = vim.go.backspace
+  if not (backspace:find("eol", 1, true) or backspace:find("[123]")) then
+    return
+  end
+  vim.go.backspace = "indent,start"
+  after_repeat(function()
+    vim.go.backspace = backspace
+  end)
+end
+
+---The last Visual selection of the current buffer, to put back after another one.
+---@return fun() restore
+local function keep_selection()
+  local buf = vim.api.nvim_get_current_buf()
+  local first = vim.api.nvim_buf_get_mark(buf, "<")
+  local last = vim.api.nvim_buf_get_mark(buf, ">")
+  local kind = vim.fn.visualmode()
+  return function()
+    if kind == "" or first[1] == 0 or vim.api.nvim_get_current_buf() ~= buf or vim.api.nvim_get_mode().mode ~= "n" then
+      return
+    end
+    local view = vim.fn.winsaveview()
+    -- The marks alone would leave the kind of the selection (`V`) behind.
+    pcall(function()
+      vim.api.nvim_win_set_cursor(0, first)
+      vim.cmd("noautocmd normal! " .. kind)
+      vim.api.nvim_win_set_cursor(0, last)
+      vim.cmd("noautocmd normal! \27")
+      vim.api.nvim_buf_set_mark(buf, "<", first[1], first[2], {})
+      vim.api.nvim_buf_set_mark(buf, ">", last[1], last[2], {})
+    end)
+    vim.fn.winrestview(view)
+  end
+end
+
+---Add the line of the built-in `o` or `O`, for a repeat where the helper has nothing to do, and
+---select the character in it that the `c` replaces.
+---@param above boolean
+local function add_plain(above)
+  vim.cmd("noautocmd normal! " .. (above and "O" or "o") .. "x")
+  local row = vim.api.nvim_win_get_cursor(0)[1]
+  local restore = keep_selection()
+  vim.cmd("noautocmd normal! v")
+  after_repeat(function()
+    -- As the built-in keys, leave no indentation in a line that got no text.
+    if vim.api.nvim_win_get_cursor(0)[1] == row and vim.api.nvim_get_current_line():find("^[ \t]+$") then
+      vim.api.nvim_set_current_line("")
+    end
+    restore()
+  end)
 end
 
 ---The motion of the `c` that below() and above() feed, run again by `.`. It makes the `c` start
@@ -497,23 +582,27 @@ end
 ---   So is the line of the built-in `o` or `O`, on a repeat where the helper has nothing to do.
 ---@param above boolean
 function M.motion(above)
+  local repeated = not pressed
+  pressed = false
   local buf = vim.api.nvim_get_current_buf()
   if not vim.bo[buf].modifiable then
     -- An error drops the `c`. Without it the text of the last change would be lost for `.`.
     vim.api.nvim_echo({ { "E21: Cannot make changes, 'modifiable' is off" } }, true, { err = true })
     return
   end
+  if repeated then
+    guard_backspace()
+  end
   local name = above and "list_above" or "list_below"
-  local item = in_use(name) and continued_item() or nil
+  local item = (buf == last_buf or in_use(name, buf)) and continued_item() or nil
   if not item then
-    vim.cmd("noautocmd normal! " .. (above and "O" or "o") .. "x")
-    vim.cmd("normal! v")
+    add_plain(above)
     return
   end
   if insert_enter_ignored() or vim.go.cpoptions:find("E", 1, true) then
     add_item(item, above, "x")
     vim.api.nvim_win_set_cursor(0, { vim.api.nvim_win_get_cursor(0)[1], #vim.api.nvim_get_current_line() - 1 })
-    vim.cmd("normal! v")
+    vim.cmd("noautocmd normal! v")
     return
   end
 
