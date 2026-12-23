@@ -115,6 +115,7 @@ local M = {}
 
 ---@class rubric.config.Tables
 ---@field enabled boolean render tables
+---@field auto_align boolean align the table under the cursor when insert mode is left (lua/rubric/align.lua)
 ---@field border rubric.config.TableBorder
 ---@field highlight string highlight group of the border
 ---@field header_highlight string highlight group of the header cells' text
@@ -218,6 +219,7 @@ M.defaults = {
   images = { enabled = true, glyph = "▨ ", highlight = "RubricImage" },
   tables = {
     enabled = true,
+    auto_align = true,
     border = {
       top_left = "┌",
       top = "─",
@@ -483,6 +485,7 @@ M.schema["images.highlight"] = { type = "string" }
 
 M.schema.tables = { type = validate_options, desc = OPTIONS_DESC }
 M.schema["tables.enabled"] = { type = "boolean" }
+M.schema["tables.auto_align"] = { type = "boolean" }
 M.schema["tables.border"] = { type = validate_options, desc = OPTIONS_DESC }
 for _, part in ipairs(M.TABLE_BORDER_PARTS) do
   M.schema["tables.border." .. part] = {

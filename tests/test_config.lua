@@ -303,6 +303,7 @@ T["setup()"]["defaults and merge of the table options"] = function()
   }
   eq(child.lua_get('require("rubric.config").get()').tables, {
     enabled = true,
+    auto_align = true,
     border = border,
     highlight = "RubricTableBorder",
     header_highlight = "RubricTableHeader",
@@ -318,7 +319,13 @@ T["setup()"]["defaults and merge of the table options"] = function()
       return require("rubric.config").get()
     ]])
   border.vertical = "┃"
-  eq(config.tables, { enabled = true, border = border, highlight = "RubricTableBorder", header_highlight = "Title" })
+  eq(config.tables, {
+    enabled = true,
+    auto_align = true,
+    border = border,
+    highlight = "RubricTableBorder",
+    header_highlight = "Title",
+  })
   eq(helpers.notifications(child), {})
 end
 
@@ -605,6 +612,9 @@ T["validate()"]["returns ok, the first error and the unknown paths"] = function(
   -- when a table is drawn).
   eq(validate({ tables = false }).ok, false)
   eq(validate({ tables = { enabled = 1 } }).ok, false)
+  eq(validate({ tables = { auto_align = 1 } }).ok, false)
+  eq(validate({ tables = { auto_align = "yes" } }).ok, false)
+  eq(validate({ tables = { auto_align = false } }), { ok = true, unknown = {} })
   eq(validate({ tables = { highlight = {} } }).ok, false)
   eq(validate({ tables = { header_highlight = 1 } }).ok, false)
   eq(validate({ tables = { border = "single" } }).ok, false)

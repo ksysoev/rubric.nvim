@@ -97,21 +97,6 @@ local function displayed_width(line, cell, shown)
   return width
 end
 
----The spaces left and right of a cell's content that has `extra` columns to spare.
----@param align rubric.tables.Align
----@param extra integer
----@return integer left
----@return integer right
-local function padding(align, extra)
-  if align == "right" then
-    return extra, 0
-  elseif align == "center" then
-    local left = math.floor(extra / 2)
-    return left, extra - left
-  end
-  return 0, extra
-end
-
 ---A horizontal line of the table: the top or bottom border, or the line under the header.
 ---@param widths integer[]
 ---@param left string
@@ -183,7 +168,8 @@ local function layout_row(config, tbl, row, line, widths, cell_width)
     if cell.col == cell.end_col then
       pad(cell.from, cell.to, widths[column] + 2)
     else
-      local left, right = padding(tbl.aligns[column], widths[column] - cell_width(row, cell))
+      local extra = widths[column] - cell_width(row, cell)
+      local left, right = require("rubric.tables").padding(tbl.aligns[column], extra)
       pad(cell.from, cell.col, left + 1)
       if row.kind == "header" then
         marks[#marks + 1] = { cell.col, { end_col = cell.end_col, hl_group = config.header_highlight } }

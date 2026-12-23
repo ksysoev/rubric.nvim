@@ -1,0 +1,358 @@
+---@brief Table auto-align: rewrite the source of a pipe table so that its pipes line up. Every
+--- cell is padded to the display width of its column, the delimiter row is widened to match and
+--- keeps its alignment colons, missing pipes and cells are added. It runs when insert mode is left
+--- with the cursor in a table (the `tables.auto_align` option) and from :Rubric table align.
+--- The tables are read with the model (lua/rubric/tables.lua), from a tree parsed now: only the
+--- text between the cells is written, so the cells keep their marks. See |rubric-table-align|.
+
+local M = {}
+
+---A piece of a line to replace.
+---@class rubric.align.Edit
+---@field col integer first column replaced, 0-based, in bytes
+---@field end_col integer column after the last one replaced
+---@field text string
+
+---Where a cell is in the aligned text of its row.
+---@class rubric.align.Cell
+---@field col integer byte column its text starts at
+---@field len integer bytes of its text
+
+---The aligned text of a row, and how to get there from the text it has.
+---@class rubric.align.Layout
+---@field text string the aligned text of the row
+---@field edits rubric.align.Edit[] what to replace in the row's text, from left to right; empty when it is aligned
+---@field pipes integer[] byte column of each separator in the aligned text: the leading one, then the one after each cell
+---@field cells rubric.align.Cell[] per column
+
+---The cell of the delimiter row for a column `width` wide: dashes over the column and the space
+---on each side of it, with the colons of its alignment.
+---@param align rubric.tables.Align
+---@param width integer
+---@return string
+local function delimiter_cell(align, width)
+  if align == "left" then
+    return ":" .. ("-"):rep(width + 1)
+  elseif align == "right" then
+    return ("-"):rep(width + 1) .. ":"
+  elseif align == "center" then
+    return ":" .. ("-"):rep(width) .. ":"
+  end
+  return ("-"):rep(width + 2)
+end
+
+---Lay out a row of `tbl`: `<prefix>| cell | cell |`, with each cell padded to the width of its
+---column by the column's alignment, and an empty cell for each column the row lacks. The prefix
+---(indentation, the marks of a quote, a list marker) is kept as it is; whitespace after the row
+---is dropped. The text of the cells stays in place: the edits replace what is between them, so a
+---row that is aligned has none. The delimiter row has no text to keep, and is one edit.
+---@param tbl rubric.tables.Table
+---@param row rubric.tables.Row
+---@param line string the text of the row
+---@param widths integer[] the width of each column
+---@return rubric.align.Layout
+local function lay_out(tbl, row, line, widths)
+  local tables = require("rubric.tables")
+  ---@type rubric.align.Layout
+  local layout = { text = "", edits = {}, pipes = {}, cells = {} }
+  local parts = { line:sub(1, row.col) }
+  -- Bytes of the aligned text so far.
+  local length = row.col
+
+  ---@param text string
+  local function keep(text)
+    parts[#parts + 1] = text
+    length = length + #text
+  end
+  ---The text between the columns `from` and `to` of the line becomes `text`.
+  ---@param from integer
+  ---@param to integer
+  ---@param text string
+  local function put(from, to, text)
+    if line:sub(from + 1, to) ~= text then
+      layout.edits[#layout.edits + 1] = { col = from, end_col = to, text = text }
+    end
+    keep(text)
+  end
+
+  if row.kind == "delimiter" then
+    local text = "|"
+    layout.pipes[1] = length
+    for column = 1, tbl.columns do
+      local cell = delimiter_cell(tbl.aligns[column], widths[column])
+      layout.cells[column] = { col = length + #text, len = #cell }
+      text = text .. cell .. "|"
+      layout.pipes[column + 1] = length + #text - 1
+    end
+    put(row.col, #line, text)
+    layout.text = table.concat(parts)
+    return layout
+  end
+
+  -- What stands between the text of the last cell and that of the next one: the padding of
+  -- both, and the separator.
+  local gap = "|"
+  layout.pipes[1] = length
+  -- The column after the text of the last cell: where the gap starts in the line.
+  local from = row.col
+  for column = 1, tbl.columns do
+    local cell = row.cells[column]
+    local text = cell and cell.text or ""
+    local width = widths[column]
+    local left, right = 0, width
+    -- An empty cell has no text to place: its column is all padding.
+    if text ~= "" then
+      left, right = tables.padding(tbl.aligns[column], width - vim.fn.strdisplaywidth(text))
+    end
+    gap = gap .. " " .. (" "):rep(left)
+    -- An empty cell is part of the gap between the texts around it.
+    if cell and text ~= "" then
+      put(from, cell.col, gap)
+      layout.cells[column] = { col = length, len = #text }
+      keep(text)
+      from = cell.end_col
+      gap = ""
+    else
+      layout.cells[column] = { col = length + #gap, len = 0 }
+    end
+    gap = gap .. (" "):rep(right) .. " |"
+    layout.pipes[column + 1] = length + #gap - 1
+  end
+  put(from, #line, gap)
+  layout.text = table.concat(parts)
+  return layout
+end
+
+---The layout of each row of `tbl`.
+---@param tbl rubric.tables.Table
+---@param lines string[] the text of each row of `tbl.rows`, in their order
+---@return rubric.align.Layout[]
+local function lay_out_rows(tbl, lines)
+  local widths = require("rubric.tables").widths(tbl)
+  local layouts = {}
+  for index, row in ipairs(tbl.rows) do
+    layouts[index] = lay_out(tbl, row, lines[index] or "", widths)
+  end
+  return layouts
+end
+
+---The aligned text of each row of `tbl`. A column is as wide as the widest of its cells in the
+---header and the body rows, by the display width of the cell's text as it is written (a CJK
+---character or an emoji is two columns), and one column at least.
+---@param tbl rubric.tables.Table
+---@param lines string[] the text of each row of `tbl.rows`, in their order
+---@return string[] aligned the new text of each row, in the same order
+function M.format(tbl, lines)
+  local aligned = {}
+  for index, layout in ipairs(lay_out_rows(tbl, lines)) do
+    aligned[index] = layout.text
+  end
+  return aligned
+end
+
+---The column in the aligned text of a row for the cursor at the byte column `col` of the text
+---it had. In the text of a cell: the same cell, at the same offset in its text. In the padding
+---of a cell, or in an empty cell: where the text of the cell starts. On a separator: on it.
+---Before the row (indentation, the marks of a quote, a list marker): unchanged. After the row:
+---the end of the line.
+---@param row rubric.tables.Row the row as it was read
+---@param layout rubric.align.Layout
+---@param col integer
+---@return integer
+local function cursor_col(row, layout, col)
+  if col < row.col then
+    return col
+  end
+  if col >= row.end_col then
+    return #layout.text
+  end
+  for index, pipe in ipairs(row.pipes) do
+    if pipe == col then
+      -- The aligned row always has its leading separator.
+      return layout.pipes[row.leading and index or index + 1]
+    end
+  end
+  for column, cell in ipairs(row.cells) do
+    if col >= cell.from and col < cell.to then
+      local new = layout.cells[column]
+      if col >= cell.col and col < cell.end_col then
+        -- The text of a delimiter cell is written anew, and may be shorter.
+        return new.col + math.min(col - cell.col, math.max(new.len - 1, 0))
+      end
+      return new.col
+    end
+  end
+  return col
+end
+
+---A row to align.
+---@class rubric.align.Change
+---@field row rubric.tables.Row the row as it was read
+---@field layout rubric.align.Layout
+
+---The root of a `markdown` tree of `buf` that is up to date with its text. A buffer rubric
+---renders has a parser, which only parses what changed. Any other buffer is parsed from its text:
+---a buffer parser made for it here would stay with the buffer, with nothing to drop it.
+---@param buf integer
+---@return TSNode|nil root
+---@return string|nil err
+local function get_root(buf)
+  local render = require("rubric.render")
+  if require("rubric.attach").is_enabled(buf) then
+    local root = render.root(buf)
+    if root then
+      return root
+    end
+  end
+  local ok, err = render.parsers_ok()
+  if not ok then
+    return nil, err
+  end
+  local text = table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), "\n") .. "\n"
+  local parsed, trees = pcall(function()
+    return vim.treesitter.get_string_parser(text, "markdown"):parse()
+  end)
+  if not parsed or type(trees) ~= "table" or not trees[1] then
+    require("rubric.log").warn("align: parsing buffer %d failed: %s", buf, tostring(trees))
+    return nil, "cannot parse the buffer"
+  end
+  return trees[1]:root()
+end
+
+---The rows to align of the tables of `buf` that have a row between the rows `first` and `last`
+---(exclusive). A table tree-sitter could not read whole (`broken`) is left alone: its rows are
+---not all known.
+---@param buf integer
+---@param first integer 0-based
+---@param last integer 0-based, exclusive
+---@return rubric.align.Change[]|nil changes the rows whose text changes; nil with `err`
+---@return integer|string count the number of tables that change, or the error
+local function find_changes(buf, first, last)
+  local root, err = get_root(buf)
+  if not root then
+    return nil, err or "cannot parse the buffer"
+  end
+  local changes = {}
+  local count = 0
+  local readable = false
+  for _, tbl in ipairs(require("rubric.tables").find(root, buf, first, last)) do
+    if not tbl.broken then
+      readable = true
+      local lines = {}
+      for index, row in ipairs(tbl.rows) do
+        lines[index] = vim.api.nvim_buf_get_lines(buf, row.row, row.row + 1, false)[1] or ""
+      end
+      local changed = false
+      for index, layout in ipairs(lay_out_rows(tbl, lines)) do
+        if #layout.edits > 0 then
+          changed = true
+          changes[#changes + 1] = { row = tbl.rows[index], layout = layout }
+        end
+      end
+      if changed then
+        count = count + 1
+      end
+    end
+  end
+  if not readable then
+    return nil, "no table to align"
+  end
+  return changes, count
+end
+
+---Write `changes` to `buf`, as one change, and keep the cursor of the current window in its cell
+---(see cursor_col()). The number of lines stays, so no window scrolls.
+---@param buf integer
+---@param changes rubric.align.Change[]
+local function apply(buf, changes)
+  local win = vim.api.nvim_get_current_win()
+  local cursor = vim.api.nvim_win_get_buf(win) == buf and vim.api.nvim_win_get_cursor(win) or nil
+  ---@type integer|nil
+  local new_col
+  for _, change in ipairs(changes) do
+    local row = change.row.row
+    if cursor and cursor[1] == row + 1 then
+      new_col = cursor_col(change.row, change.layout, cursor[2])
+    end
+    -- From right to left: the columns of the edits still to make stay as they were read. Only
+    -- what is between the cells changes, so the marks on their text stay.
+    local edits = change.layout.edits
+    for index = #edits, 1, -1 do
+      local edit = edits[index]
+      vim.api.nvim_buf_set_text(buf, row, edit.col, row, edit.end_col, { edit.text })
+    end
+  end
+  if cursor and new_col then
+    -- A column past the end of the line is the last one in Normal mode.
+    vim.api.nvim_win_set_cursor(win, { cursor[1], new_col })
+  end
+end
+
+---Align the tables of `buf` that have a row in the lines `first` to `last`, as one change (one
+---undo step). A table that is aligned already is not written, and a table tree-sitter could not
+---read whole is left alone. The cursor of the current window stays in its cell, at the same
+---offset in the cell's text.
+---@param buf integer 0 for the current buffer
+---@param first integer first line, 1-based
+---@param last integer last line, inclusive
+---@return integer|nil count the number of tables that changed; nil with `err`
+---@return string|nil err
+function M.align(buf, first, last)
+  if buf == 0 then
+    buf = vim.api.nvim_get_current_buf()
+  end
+  if not vim.bo[buf].modifiable then
+    return nil, "buffer is not modifiable"
+  end
+  local changes, count = find_changes(buf, first - 1, last)
+  if not changes then
+    return nil, count --[[@as string]]
+  end
+  apply(buf, changes)
+  return count --[[@as integer]]
+end
+
+---Align the table on the cursor line of `buf`, if it has one and it is not aligned yet.
+---@param buf integer the current buffer
+local function align_at_cursor(buf)
+  local win = vim.api.nvim_get_current_win()
+  if not vim.bo[buf].modifiable or vim.api.nvim_win_get_buf(win) ~= buf then
+    return
+  end
+  local row = vim.api.nvim_win_get_cursor(win)[1] - 1
+  local line = vim.api.nvim_buf_get_lines(buf, row, row + 1, false)[1] or ""
+  -- Every row of a pipe table has a pipe: most lines are done here, before anything is parsed.
+  if not line:find("|", 1, true) then
+    return
+  end
+  local changes, err = find_changes(buf, row, row + 1)
+  if not changes then
+    require("rubric.log").debug("align: buffer %d, line %d: %s", buf, row + 1, err)
+    return
+  end
+  if #changes == 0 then
+    return
+  end
+  -- Setting 'undolevels', to the value it has, closes the undo block (`:h undo-break`): what was
+  -- typed and the alignment are then two undo steps. Without it `u` would take both, and an
+  -- automatic rewrite could not be undone without losing the typed text. The buffer's value is
+  -- read and written as it is, so one that is not set stays so.
+  vim.bo[buf].undolevels = vim.bo[buf].undolevels
+  apply(buf, changes)
+end
+
+---Insert (or Replace) mode was left for Normal mode in `buf`, the current buffer: align the table
+---the cursor is in, when `tables.auto_align` is set. It never reports an error: a failure goes to
+---the log.
+---@param buf integer
+function M.on_insert_leave(buf)
+  if not require("rubric.config").get().tables.auto_align then
+    return
+  end
+  local ok, err = pcall(align_at_cursor, buf)
+  if not ok then
+    require("rubric.log").error("align: buffer %d: %s", buf, tostring(err))
+  end
+end
+
+return M

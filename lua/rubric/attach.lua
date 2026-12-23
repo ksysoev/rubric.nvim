@@ -7,7 +7,8 @@
 --- shows the buffer anew (the cursor line of the current window is the one that shows its original
 --- text). See |rubric-activation|.
 --- A rendered buffer also loses the conceals of Neovim's own Markdown highlighting
---- (lua/rubric/conceals.lua), until it is detached.
+--- (lua/rubric/conceals.lua), until it is detached. And the table under its cursor is aligned
+--- when insert mode is left (lua/rubric/align.lua).
 
 local M = {}
 
@@ -234,6 +235,34 @@ local function watch_highlighters()
   })
 end
 
+---Whether the insert being made started from Visual block mode (`<C-v>` and `I`, `A` or `c`).
+local block_insert = false
+
+-- Insert or Replace mode was left for Normal mode: align the table the cursor is in
+-- (lua/rubric/align.lua). ModeChanged, and not InsertLeave: that one also comes with `<C-o>`,
+-- which goes to the mode `niI` and is no end of the insert.
+-- After an insert from Visual block mode Neovim still has to repeat what was typed on the other
+-- lines of the block, and it reads that from how much the first line grew: aligning now would be
+-- repeated with it. That alignment waits until the command is over.
+local function on_insert_leave()
+  local buf = vim.api.nvim_get_current_buf()
+  local block = block_insert
+  block_insert = false
+  if not attached[buf] then
+    return
+  end
+  if not block then
+    require("rubric.align").on_insert_leave(buf)
+    return
+  end
+  local state = attached[buf]
+  vim.schedule(function()
+    if attached[buf] == state and vim.api.nvim_get_current_buf() == buf and vim.api.nvim_get_mode().mode == "n" then
+      require("rubric.align").on_insert_leave(buf)
+    end
+  end)
+end
+
 local global_group
 
 ---The window current before the last WinLeave.
@@ -302,6 +331,24 @@ local function create_global_autocmds()
           render(vim.api.nvim_win_get_buf(win))
         end
       end)
+    end,
+  })
+  vim.api.nvim_create_autocmd("ModeChanged", {
+    group = global_group,
+    pattern = { "*:i*", "*:R*" },
+    callback = function(args)
+      -- The match is `old:new`, and "\22" is `<C-v>`. Kept over a `<C-o>` command: the insert goes
+      -- on after it.
+      if args.match:sub(1, 1) == "\22" then
+        block_insert = true
+      end
+    end,
+  })
+  vim.api.nvim_create_autocmd("ModeChanged", {
+    group = global_group,
+    pattern = { "i*:n", "R*:n" },
+    callback = function()
+      on_insert_leave()
     end,
   })
   add("ColorScheme", function()

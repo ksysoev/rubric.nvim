@@ -15,7 +15,7 @@ vim.api.nvim_create_user_command("Rubric", function(opts)
   require("rubric.commands").run(opts)
 end, {
   nargs = "*",
-  -- For the subcommands that take one (:Rubric checkbox); the others ignore it.
+  -- For the subcommands that take one (:Rubric checkbox, :Rubric table align); the others ignore it.
   range = true,
   desc = "rubric.nvim: render Markdown in place",
   complete = function(arglead, cmdline, cursorpos)
