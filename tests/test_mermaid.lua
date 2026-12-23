@@ -18,6 +18,9 @@ local FALLBACK = "tests/fixtures/mermaid_fallback.md"
 local WIDE = "tests/fixtures/mermaid_wide.md"
 local NESTED = "tests/fixtures/mermaid_nested.md"
 
+-- The priority of the marks of the regex syntax fallback (SYNTAX_PRIORITY in code.lua).
+local SYNTAX_PRIORITY = 101
+
 -- Open a fixture on a screen of `lines` rows, with the cursor on `line`.
 local function open(path, line, lines)
   child.o.lines = lines or 20
@@ -45,11 +48,13 @@ end
 -- What rubric drew on `row`: `hidden` (the columns of concealed text), `hidden_line` (the whole
 -- line is concealed), `inline` (the virtual text in place of the line's text: a row of a
 -- diagram, or a label), `below` (the virtual lines under the row), `band` (a code block's
--- background) and `padding`.
+-- background) and `padding`. Not the colors of the regex syntax fallback, which a `mermaid` block
+-- shown as code gets like any block whose language has a syntax file and no parser: syntax()
+-- tells those.
 local function parts(row)
   return child.lua(
     [[
-      local row = ...
+      local row, SYNTAX_PRIORITY = ...
       local ns = vim.api.nvim_get_namespaces().rubric
       local out = {}
       for _, mark in ipairs(vim.api.nvim_buf_get_extmarks(0, ns, { row, 0 }, { row, -1 }, { details = true })) do
@@ -65,13 +70,31 @@ local function parts(row)
           out.inline = { col = mark[3], chunks = d.virt_text, pos = d.virt_text_pos }
         elseif d.virt_text then
           out.padding = true
-        elseif d.hl_group then
+        elseif d.hl_group and d.priority ~= SYNTAX_PRIORITY then
           out.band = { col = mark[3], hl = d.hl_group }
         end
       end
       return out
     ]],
-    { row }
+    { row, SYNTAX_PRIORITY }
+  )
+end
+
+-- The highlight groups the regex syntax fallback colors `row` with, in column order.
+local function syntax(row)
+  return child.lua(
+    [[
+      local row, SYNTAX_PRIORITY = ...
+      local ns = vim.api.nvim_get_namespaces().rubric
+      local groups = {}
+      for _, mark in ipairs(vim.api.nvim_buf_get_extmarks(0, ns, { row, 0 }, { row, -1 }, { details = true })) do
+        if mark[4].hl_group and mark[4].priority == SYNTAX_PRIORITY then
+          groups[#groups + 1] = mark[4].hl_group
+        end
+      end
+      return groups
+    ]],
+    { row, SYNTAX_PRIORITY }
   )
 end
 
@@ -108,6 +131,8 @@ end
 
 local BAND = { col = 0, hl = "RubricCode" }
 local HINT_HL = { "RubricCode", "RubricMermaidHint" }
+-- The label of a `mermaid` block that is shown as a code block for no reason worth a hint.
+local LABEL = { col = 0, pos = "inline", chunks = { { "mermaid", { "RubricCode", "RubricCodeLabel" } } } }
 
 -- Give the child a log file of its own, and return a function that reads its Mermaid lines.
 local function fresh_log()
@@ -679,6 +704,58 @@ T["fallback"]["keeps a diagram that is too large a code block"] = function()
   eq(reasons(), { "mermaid: too large to draw (101 nodes, 0 edges)" })
 end
 
+T["fallback"]["colors the source like any code block, and a diagram not"] = function()
+  child.o.columns = 70
+  -- A drawn diagram: no color of the regex syntax on the lines it stands on, and no label.
+  open(TD, 1)
+  for row = 2, 8 do
+    eq(syntax(row), {})
+  end
+  -- With the cursor in the block, its source has the colors of a code block, and no label.
+  child.cmd("normal! 5G")
+  eq(parts(2), { band = BAND })
+  eq(syntax(3)[1], "mermaidKeyword")
+  eq(#syntax(4) > 0, true)
+  -- A block that is not drawn: the colors, and the reason in place of the label.
+  open(FALLBACK, 1)
+  eq(parts(2).inline.chunks, { { 'mermaid: "sequenceDiagram" is not supported', HINT_HL } })
+  eq(syntax(3)[1], "mermaidKeyword")
+  expect_no_errors()
+end
+
+T["fallback"]["shows the reason without the regex syntax too"] = function()
+  setup({ code = { syntax_fallback = false } })
+  child.o.columns = 70
+  open(FALLBACK, 1)
+  eq(syntax(3), {})
+  eq(parts(2).inline.chunks, { { 'mermaid: "sequenceDiagram" is not supported', HINT_HL } })
+  -- A block left as code for its width has no label then: nothing colors it.
+  child.o.columns = 50
+  open(WIDE, 1)
+  eq(parts(2), { band = BAND, hidden = { 0, 10 } })
+  expect_no_errors()
+end
+
+-- The floating windows of LSP hover and of diagnostics: Markdown scratch buffers whose height was
+-- made for their lines (as for tables, tests/test_tables.lua).
+T["fallback"]["draws no diagram in a special buffer rendered for its filetype"] = function()
+  child.lua([[
+    local buf = vim.api.nvim_create_buf(false, true)
+    vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "Text", "", "```mermaid", "graph LR", "A --> B", "```", "" })
+    vim.api.nvim_set_current_buf(buf)
+    vim.bo[buf].filetype = "markdown"
+  ]])
+  eq(child.bo.buftype, "nofile")
+  eq(child.lua_get("require('rubric.attach').is_enabled(vim.api.nvim_get_current_buf())"), true)
+  -- A code block, without a reason: no line is hidden, none is added.
+  eq(diagram_at(2), nil)
+  eq(parts(2), { band = BAND, hidden = { 0, 10 }, inline = LABEL })
+  eq(parts(3), { band = BAND })
+  child.cmd("Rubric enable")
+  eq(#diagram_at(2), 3)
+  expect_no_errors()
+end
+
 T["fallback"]["logs the reason once for each text"] = function()
   local reasons = fresh_log()
   open(FALLBACK, 1)
@@ -698,8 +775,9 @@ T["width"]["leaves a diagram wider than the window a code block when lines wrap"
   local reasons = fresh_log()
   open(WIDE, 1)
   eq(child.wo.wrap, true)
-  -- A code block without a hint: nothing is wrong with the diagram.
-  eq(parts(2), { band = BAND, hidden = { 0, 10 } })
+  -- A code block without a hint: nothing is wrong with the diagram. With the label of any block
+  -- whose language is colored (`mermaid` has a regex syntax).
+  eq(parts(2), { band = BAND, hidden = { 0, 10 }, inline = LABEL })
   eq(parts(3), { band = BAND })
   eq(parts(4), { band = BAND })
   eq(reasons(), {})
@@ -912,14 +990,16 @@ T["options"]["mermaid.enabled = false leaves the block a code block"] = function
   setup({ mermaid = { enabled = false } })
   local reasons = fresh_log()
   open(TD, 1)
-  eq(parts(2), { band = BAND, hidden = { 0, 10 } })
+  -- With the label and the colors of any block whose language has a regex syntax and no parser.
+  eq(parts(2), { band = BAND, hidden = { 0, 10 }, inline = LABEL })
   for row = 3, 7 do
     eq(parts(row), { band = BAND })
   end
+  eq(syntax(3)[1], "mermaidKeyword")
   eq(parts(8), { band = BAND, hidden = { 0, 3 } })
   -- Nothing is parsed: a block that could not be drawn has no hint, and nothing is logged.
   open(FALLBACK, 1)
-  eq(parts(2), { band = BAND, hidden = { 0, 10 } })
+  eq(parts(2), { band = BAND, hidden = { 0, 10 }, inline = LABEL })
   eq(reasons(), {})
 end
 

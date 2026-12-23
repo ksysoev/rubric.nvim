@@ -3,6 +3,8 @@
 --- has one, a default in `defaults`. Read options with `get()` at call time rather than caching
 --- them. See |rubric-config|.
 
+local presets = require("rubric.presets")
+
 local M = {}
 
 ---@class rubric.config.Heading
@@ -68,8 +70,10 @@ local M = {}
 ---@field enabled boolean
 ---@field width "full"|"block" how far the band reaches: the window's right edge, or the block's longest line
 ---@field label boolean show the language on the opening fence's line
+---@field label_icon boolean show the language's icon before the label, when an icon plugin is installed
 ---@field highlight string highlight group of the band
 ---@field label_highlight string highlight group of the language label
+---@field syntax_fallback boolean color a block whose language has no parser with Vim's regex syntax
 ---@field aliases table<string, string|false> info-string language to tree-sitter parser; false removes a default
 
 ---@class rubric.config.Mermaid
@@ -99,6 +103,28 @@ local M = {}
 ---@field glyph string shown before the image's alt text
 ---@field highlight string highlight group of the glyph and the alt text
 
+---The characters of a table's border: each is one character, which must take one screen column
+---(a table is left as text while one does not).
+---@class rubric.config.TableBorder
+---@field top_left string
+---@field top string the top border
+---@field top_mid string where the top border meets a column border
+---@field top_right string
+---@field left string where the line under the header meets the left border
+---@field horizontal string the line under the header
+---@field mid string where the line under the header crosses a column border
+---@field right string where the line under the header meets the right border
+---@field bottom_left string
+---@field bottom string the bottom border
+---@field bottom_mid string where the bottom border meets a column border
+---@field bottom_right string
+---@field vertical string the left and right borders, and the ones between columns
+
+---@class rubric.config.Tables
+---@field enabled boolean render tables
+---@field border rubric.config.TableBorder
+---@field highlight string highlight group of the border
+---@field header_highlight string highlight group of the header cells' text
 ---The key of each editing helper: the left side of a mapping, or `false` for no key.
 ---@class rubric.config.Keymaps
 ---@field checkbox string|false toggle the checkbox of a list item
@@ -107,6 +133,7 @@ local M = {}
 ---@field log_level string|integer log level name or vim.log.levels number
 ---@field enabled boolean render buffers of the listed filetypes when they open
 ---@field filetypes string[] filetypes whose buffers are rendered
+---@field preset "unicode"|"nerd" the glyph set; a glyph set in the config wins over it
 ---@field headings rubric.config.Headings per level: glyph and highlight
 ---@field bullets rubric.config.Bullets bullet glyphs of unordered lists
 ---@field checkboxes rubric.config.Checkboxes task list items
@@ -119,6 +146,7 @@ local M = {}
 ---@field inline_code rubric.config.InlineCode inline code
 ---@field links rubric.config.Links links, reference links and autolinks
 ---@field images rubric.config.Images images, shown as their alt text
+---@field tables rubric.config.Tables pipe tables
 ---@field keymaps rubric.config.Keymaps keys of the editing helpers, set in rendered buffers
 
 ---@type rubric.Config
@@ -126,7 +154,9 @@ M.defaults = {
   log_level = "warn",
   enabled = true,
   filetypes = { "markdown" },
-  -- Plain Unicode glyphs, so any font shows them.
+  preset = presets.DEFAULT,
+  -- Plain Unicode glyphs, so any font shows them: the "unicode" preset. The other presets are in
+  -- lua/rubric/presets.lua.
   headings = {
     h1 = { glyph = "◉ ", highlight = "RubricH1" },
     h2 = { glyph = "◎ ", highlight = "RubricH2" },
@@ -157,8 +187,10 @@ M.defaults = {
     enabled = true,
     width = "full",
     label = true,
+    label_icon = false,
     highlight = "RubricCode",
     label_highlight = "RubricCodeLabel",
+    syntax_fallback = true,
     -- Names people write after a fence that are not the name of the parser. The parsers are named
     -- as nvim-treesitter names them.
     aliases = {
@@ -199,11 +231,48 @@ M.defaults = {
   inline_code = { enabled = true, highlight = "RubricInlineCode" },
   links = { enabled = true, glyph = "↗ ", highlight = "RubricLink" },
   images = { enabled = true, glyph = "▨ ", highlight = "RubricImage" },
+  tables = {
+    enabled = true,
+    border = {
+      top_left = "┌",
+      top = "─",
+      top_mid = "┬",
+      top_right = "┐",
+      left = "├",
+      horizontal = "─",
+      mid = "┼",
+      right = "┤",
+      bottom_left = "└",
+      bottom = "─",
+      bottom_mid = "┴",
+      bottom_right = "┘",
+      vertical = "│",
+    },
+    highlight = "RubricTableBorder",
+    header_highlight = "RubricTableHeader",
+  },
   keymaps = { checkbox = "<C-Space>" },
 }
 
 ---The callout types, in the order GitHub documents them. Each is a key of `callouts`.
 M.CALLOUT_TYPES = { "note", "tip", "important", "warning", "caution" }
+
+---The parts of a table's border. Each is a key of `tables.border`.
+M.TABLE_BORDER_PARTS = {
+  "top_left",
+  "top",
+  "top_mid",
+  "top_right",
+  "left",
+  "horizontal",
+  "mid",
+  "right",
+  "bottom_left",
+  "bottom",
+  "bottom_mid",
+  "bottom_right",
+  "vertical",
+}
 
 ---@alias rubric.config.Validator string|string[]|fun(v: any): boolean, string?
 
@@ -272,6 +341,19 @@ local function validate_custom_state(v)
   return validate_options(v) or v == false
 end
 
+-- The name of a glyph preset (lua/rubric/presets.lua).
+local function validate_preset(v)
+  return type(v) == "string" and vim.tbl_contains(presets.NAMES, v)
+end
+
+local PRESET_DESC = "one of "
+  .. table.concat(
+    vim.tbl_map(function(name)
+      return ("%q"):format(name)
+    end, presets.NAMES),
+    ", "
+  )
+
 local function validate_code_width(v)
   return v == "full" or v == "block"
 end
@@ -295,6 +377,14 @@ local function validate_alias(v)
   return validate_nonempty_string(v) or v == false
 end
 
+-- A part of a table's border: one character (a separator is concealed with its part, which
+-- Neovim takes one character for). It must also take one screen column, which is not checked
+-- here: that depends on 'ambiwidth' and setcellwidths(), which may be set after setup(). A table
+-- is left as text while a part is wider (lua/rubric/elements/tables.lua).
+local function validate_border_part(v)
+  return type(v) == "string" and vim.fn.strcharlen(v) == 1
+end
+
 ---Schema keyed by dotted path. A `*` segment matches any key, e.g. "filetypes.*".
 ---@type table<string, rubric.config.SchemaEntry>
 M.schema = {
@@ -307,6 +397,7 @@ M.schema = {
     type = validate_string_list,
     desc = "a non-empty list of filetype names (set enabled = false to render none)",
   },
+  preset = { type = validate_preset, desc = PRESET_DESC },
   headings = { type = validate_options, desc = OPTIONS_DESC },
 }
 
@@ -372,8 +463,10 @@ M.schema.code = { type = validate_options, desc = OPTIONS_DESC }
 M.schema["code.enabled"] = { type = "boolean" }
 M.schema["code.width"] = { type = validate_code_width, desc = '"full" or "block"' }
 M.schema["code.label"] = { type = "boolean" }
+M.schema["code.label_icon"] = { type = "boolean" }
 M.schema["code.highlight"] = { type = "string" }
 M.schema["code.label_highlight"] = { type = "string" }
+M.schema["code.syntax_fallback"] = { type = "boolean" }
 M.schema["code.aliases"] = {
   type = validate_aliases,
   desc = "a table of aliases, not a list, whose keys are made of letters, digits and _",
@@ -410,6 +503,17 @@ M.schema["images.enabled"] = { type = "boolean" }
 M.schema["images.glyph"] = { type = "string" }
 M.schema["images.highlight"] = { type = "string" }
 
+M.schema.tables = { type = validate_options, desc = OPTIONS_DESC }
+M.schema["tables.enabled"] = { type = "boolean" }
+M.schema["tables.border"] = { type = validate_options, desc = OPTIONS_DESC }
+for _, part in ipairs(M.TABLE_BORDER_PARTS) do
+  M.schema["tables.border." .. part] = {
+    type = validate_border_part,
+    desc = "one character",
+  }
+end
+M.schema["tables.highlight"] = { type = "string" }
+M.schema["tables.header_highlight"] = { type = "string" }
 -- One key per editing helper (lua/rubric/keymaps.lua).
 M.schema.keymaps = { type = validate_options, desc = OPTIONS_DESC }
 M.schema["keymaps.checkbox"] = { type = validate_key, desc = KEY_DESC }
@@ -544,7 +648,8 @@ local function lower_alias_keys(opts)
 end
 
 ---Validate and apply user options over the defaults. Each call starts from the defaults
----again, so calling it twice does not stack. On a validation error the previous config is
+---again, so calling it twice does not stack. The glyphs of the preset go between the two: an
+---option set by the user wins over the preset. On a validation error the previous config is
 ---kept and an error is shown. Unknown options produce one warning.
 ---@param opts? table user options
 ---@return boolean|nil ok
@@ -563,7 +668,8 @@ function M.setup(opts)
   if #unknown > 0 then
     util.notify("unknown option(s): " .. table.concat(unknown, ", "), vim.log.levels.WARN)
   end
-  current = merge(vim.deepcopy(M.defaults), lower_alias_keys(opts))
+  local preset = presets.glyphs[opts.preset or presets.DEFAULT]
+  current = merge(merge(vim.deepcopy(M.defaults), preset), lower_alias_keys(opts))
   return true
 end
 

@@ -102,6 +102,45 @@ T["reveal"]["follows the current window of a buffer in two windows"] = function(
   helpers.expect_screenshot(child)
 end
 
+-- Type `keys` that end in a command showing a buffer in the window, and wait for that command.
+-- Typed, unlike child.cmd(): Neovim then fires CursorMoved for the motion before the command, as
+-- it does for a user. Not child.type_keys(): it fails on the `v:errmsg` that the undo of
+-- Neovim's Markdown filetype plugin leaves on a reload.
+local function type_and_wait(keys)
+  child.lua([[
+    _G.shown = false
+    vim.api.nvim_create_autocmd("BufWinEnter", { once = true, callback = function() _G.shown = true end })
+  ]])
+  child.api.nvim_input(keys)
+  helpers.wait(child, [[_G.shown and vim.fn.mode() == "n"]])
+end
+
+-- Neovim puts the cursor back on its line only after the events of a reload, and that fires no
+-- CursorMoved: line 1, where the cursor was meanwhile, must not stay raw. The window shows the
+-- whole buffer, so that it does not scroll either (WinScrolled draws again).
+T["reveal"]["is the cursor line after :edit loads the buffer again"] = function()
+  child.o.lines = 24
+  open_headings()
+  type_and_wait("7G:edit<CR>")
+  eq(child.fn.line("."), 7)
+  eq(helpers.mark_rows(child), ALL_ROWS)
+  type_and_wait("2G:edit<CR>")
+  eq(child.fn.line("."), 2)
+  eq(helpers.mark_rows(child), without(ALL_ROWS, 1))
+end
+
+-- The same when a hidden buffer comes back to a window whose cursor was at the same position in
+-- the buffer it showed before: no CursorMoved either.
+T["reveal"]["is the cursor line after the buffer comes back to its window"] = function()
+  child.o.lines = 24
+  open_headings()
+  child.cmd("edit tests/fixtures/basic.md")
+  type_and_wait("7G:buffer #<CR>")
+  eq(child.fn.bufname(), HEADINGS)
+  eq(child.fn.line("."), 7)
+  eq(helpers.mark_rows(child), ALL_ROWS)
+end
+
 T["re-renders after an edit"] = function()
   open_headings()
   -- A change off the cursor line, drawn after the debounce.
@@ -118,6 +157,175 @@ T["re-renders after an edit"] = function()
   eq(vim.tbl_contains(helpers.mark_rows(child), 7), false)
   child.type_keys("k")
   eq(vim.tbl_contains(helpers.mark_rows(child), 7), true)
+end
+
+-- Show the fixture in a window that is not the current one: the current window gets an empty
+-- buffer. TextChanged does not fire for the fixture's buffer from here.
+---@return integer buf the fixture's buffer
+local function open_headings_aside()
+  open_headings()
+  local buf = child.api.nvim_get_current_buf()
+  child.cmd("new")
+  eq(child.api.nvim_get_current_buf() ~= buf, true)
+  eq(helpers.mark_rows(child, buf), ALL_ROWS)
+  return buf
+end
+
+-- A condition for helpers.wait(): `buf` has rubric marks on `row` (0-based).
+local function has_marks_on(buf, row)
+  return ("#vim.api.nvim_buf_get_extmarks(%d, vim.api.nvim_get_namespaces().rubric, {%d, 0}, {%d, -1}, {}) > 0"):format(
+    buf,
+    row,
+    row
+  )
+end
+
+-- `rows`, each moved down by `count`.
+local function shifted(rows, count)
+  return vim.tbl_map(function(row)
+    return row + count
+  end, rows)
+end
+
+T["re-renders a buffer changed from another window"] = function()
+  local buf = open_headings_aside()
+  -- A heading at the end: the window does not scroll (that would draw too), and none is entered.
+  child.api.nvim_buf_set_lines(buf, 12, 12, false, { "#### Added" })
+  helpers.wait(child, has_marks_on(buf, 12))
+  eq(child.api.nvim_get_current_buf() ~= buf, true)
+  local rows = vim.list_extend(vim.deepcopy(ALL_ROWS), { 12 })
+  eq(helpers.mark_rows(child, buf), rows)
+  -- A heading that stops being one loses its marks.
+  child.api.nvim_buf_set_lines(buf, 2, 3, false, { "plain text" })
+  helpers.wait(child, "not (" .. has_marks_on(buf, 2) .. ")")
+  eq(helpers.mark_rows(child, buf), without(rows, 2))
+end
+
+-- A Markdown file of its own, shown in a window that is not the current one.
+---@return integer buf
+---@return string path
+local function open_file_aside()
+  local path = child.lua_get("vim.fn.tempname() .. '.md'")
+  child.lua("vim.fn.writefile({ '# One', '', 'text', '', '## Two' }, ...)", { path })
+  child.cmd("edit " .. vim.fn.fnameescape(path))
+  local buf = child.api.nvim_get_current_buf()
+  child.cmd("new")
+  eq(helpers.mark_rows(child, buf), { 0, 4 })
+  return buf, path
+end
+
+-- The file's new text: other headings on other lines, and another size, so that Neovim sees the
+-- change whatever the resolution of the file's time stamp.
+local function rewrite(path)
+  child.lua("vim.fn.writefile({ 'text', '', '# One', '', 'more', '', '## Two', '### Three' }, ...)", { path })
+end
+
+T["re-renders a buffer reloaded while not current"] = MiniTest.new_set()
+
+-- 'autoread' reads the file again without unloading the buffer: it stays rendered, and its lines
+-- are not reported as changed.
+T["re-renders a buffer reloaded while not current"]["by :checktime"] = function()
+  child.o.autoread = true
+  local buf, path = open_file_aside()
+  rewrite(path)
+  child.cmd("checktime")
+  eq(child.api.nvim_buf_get_lines(buf, 0, 1, false), { "text" })
+  helpers.wait(child, has_marks_on(buf, 7))
+  eq(helpers.mark_rows(child, buf), { 2, 6, 7 })
+  -- The buffer is still watched after the reload.
+  child.api.nvim_buf_set_lines(buf, 0, 1, false, { "# Zero" })
+  helpers.wait(child, has_marks_on(buf, 0))
+  eq(helpers.mark_rows(child, buf), { 0, 2, 6, 7 })
+end
+
+-- `:edit!` unloads the buffer and loads it again: it is rendered anew, and watched anew.
+T["re-renders a buffer reloaded while not current"]["by :edit!"] = function()
+  local buf, path = open_file_aside()
+  rewrite(path)
+  child.lua("vim.api.nvim_buf_call(..., function() vim.cmd('edit!') end)", { buf })
+  eq(child.api.nvim_buf_get_lines(buf, 0, 1, false), { "text" })
+  helpers.wait(child, has_marks_on(buf, 7))
+  eq(helpers.mark_rows(child, buf), { 2, 6, 7 })
+  child.api.nvim_buf_set_lines(buf, 0, 1, false, { "# Zero" })
+  helpers.wait(child, has_marks_on(buf, 0))
+  eq(helpers.mark_rows(child, buf), { 0, 2, 6, 7 })
+end
+
+-- Without a BufUnload event the buffer stays rendered, but Neovim stops reporting its changes: the
+-- next FileType event has it watched again.
+T["re-renders a buffer reloaded while not current"]["by :noautocmd edit!"] = function()
+  local buf, path = open_file_aside()
+  rewrite(path)
+  child.lua("vim.api.nvim_buf_call(..., function() vim.cmd('noautocmd edit!') end)", { buf })
+  eq(child.api.nvim_buf_get_lines(buf, 0, 1, false), { "text" })
+  child.lua("vim.bo[...].filetype = 'markdown'", { buf })
+  helpers.wait(child, has_marks_on(buf, 7))
+  eq(helpers.mark_rows(child, buf), { 2, 6, 7 })
+  child.api.nvim_buf_set_lines(buf, 0, 1, false, { "# Zero" })
+  helpers.wait(child, has_marks_on(buf, 0))
+  eq(helpers.mark_rows(child, buf), { 0, 2, 6, 7 })
+end
+
+-- Unloaded without a BufUnload event, the buffer is still taken for rendered: a FileType event
+-- must not draw it (Neovim 0.11 has no parser for a buffer that is not loaded), and it is watched
+-- again once it is loaded.
+T["re-renders a buffer reloaded while not current"]["after :noautocmd bunload!"] = function()
+  local buf = open_file_aside()
+  child.cmd("noautocmd bunload! " .. buf)
+  eq(child.api.nvim_buf_is_loaded(buf), false)
+  child.lua("vim.bo[...].filetype = 'markdown'", { buf })
+  eq(child.cmd_capture("messages"):find("Error"), nil)
+  child.cmd("sbuffer " .. buf)
+  child.cmd("wincmd p")
+  helpers.wait(child, has_marks_on(buf, 4))
+  local last = child.api.nvim_buf_line_count(buf)
+  child.api.nvim_buf_set_lines(buf, last, last, false, { "### Three" })
+  helpers.wait(child, has_marks_on(buf, last))
+end
+
+T["does not draw a disabled buffer that is changed"] = function()
+  local buf = open_headings_aside()
+  child.lua(
+    [[
+      _G.draws = 0
+      local render = require("rubric.render")
+      local draw = render.render
+      render.render = function(...)
+        _G.draws = _G.draws + 1
+        return draw(...)
+      end
+      require("rubric.attach").disable(...)
+    ]],
+    { buf }
+  )
+  eq(helpers.mark_rows(child, buf), {})
+  child.api.nvim_buf_set_lines(buf, 0, 0, false, { "#### Added", "" })
+  -- Past the debounce.
+  child.lua("vim.wait(300)")
+  eq(helpers.mark_rows(child, buf), {})
+  eq(child.lua_get("_G.draws"), 0)
+  -- Enabled, disabled and enabled again: one draw for a change, not one for each time it was
+  -- enabled.
+  child.lua(
+    [[
+      local attach = require("rubric.attach")
+      attach.enable(...)
+      attach.disable(...)
+      attach.enable(...)
+      _G.draws = 0
+    ]],
+    { buf }
+  )
+  -- At the end, so that the window does not scroll: that draws too.
+  local last = child.api.nvim_buf_line_count(buf)
+  child.api.nvim_buf_set_lines(buf, last, last, false, { "##### Again" })
+  helpers.wait(child, has_marks_on(buf, last))
+  child.lua("vim.wait(300)")
+  eq(child.lua_get("_G.draws"), 1)
+  local rows = { 0 }
+  vim.list_extend(rows, shifted(ALL_ROWS, 2))
+  rows[#rows + 1] = last
+  eq(helpers.mark_rows(child, buf), rows)
 end
 
 T["never changes the text"] = function()

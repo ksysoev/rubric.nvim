@@ -36,6 +36,8 @@ M.LINKS = {
   RubricInlineCode = "ColorColumn",
   RubricLink = "@markup.link.label",
   RubricImage = "@markup.link.label",
+  RubricTableBorder = "@punctuation.special",
+  RubricTableHeader = "@markup.heading",
 }
 
 ---The groups that have no attributes by default. The text in a diagram's boxes is the buffer's

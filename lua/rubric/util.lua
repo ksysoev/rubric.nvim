@@ -1,5 +1,5 @@
----@brief Small helpers shared by rubric's modules: notifications, error lines and the width
---- virtual text may take.
+---@brief Small helpers shared by rubric's modules: notifications, error lines and the width lines
+--- wrap at.
 
 local M = {}
 
@@ -72,8 +72,11 @@ local function wrapping_windows(buf)
 end
 
 ---The number of screen columns of the narrowest window of the current tab page that shows `buf`
----and wraps its lines, or nil when none wraps. Virtual text is wrapped like text: a band padded
----past that width would take a second screen line, and a diagram wider than it would be torn.
+---and wraps its lines, or nil when none wraps. Virtual text is wrapped like text: what an element
+---adds past that width (the padding of a code block's band, of a table's cells, a row of a
+---diagram) would take a second screen line. A window that shows the ends of its lines ('list'
+---with an `eol` in 'listchars') has one column less: the character of the end takes one after
+---the line.
 ---@param buf integer
 ---@return integer|nil
 function M.wrap_width(buf)
@@ -82,23 +85,12 @@ function M.wrap_width(buf)
   for _, win in ipairs(wrapping_windows(buf)) do
     local info = vim.fn.getwininfo(win)[1]
     local columns = vim.api.nvim_win_get_width(win) - (info and info.textoff or 0)
+    if vim.wo[win].list and ("," .. vim.wo[win].listchars):find(",eol:", 1, true) then
+      columns = columns - 1
+    end
     width = math.min(width or columns, columns)
   end
   return width
-end
-
----Whether a window of the current tab page that shows `buf` and wraps its lines shows the ends
----of lines too ('list' with an `eol` in 'listchars'): a line then takes one screen cell more.
----@param buf integer
----@return boolean
-function M.shows_eol(buf)
-  for _, win in ipairs(wrapping_windows(buf)) do
-    local listchars = vim.api.nvim_get_option_value("listchars", { win = win })
-    if vim.wo[win].list and ("," .. listchars):find(",eol:", 1, true) then
-      return true
-    end
-  end
-  return false
 end
 
 return M

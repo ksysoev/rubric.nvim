@@ -1,9 +1,12 @@
 ---@brief Code blocks. A fenced block (``` or ~~~) shows on a background band, with its fences
---- hidden and its language as a label on the opening line. An indented block gets the band.
---- The colors of the code are not rubric's: they come from Neovim's tree-sitter highlighting,
---- which injects the block's language (lua/rubric/languages.lua maps the names people write to
---- parsers). The cursor line shows its original text, and keeps the band. A `mermaid` block is
---- offered to lua/rubric/elements/mermaid.lua first, which draws it as a diagram when it can.
+--- hidden and its language as a label on the opening line, after the language's icon with
+--- `code.label_icon` (lua/rubric/icons.lua). An indented block gets the band.
+--- The colors of the code come from Neovim's tree-sitter highlighting, which injects the
+--- block's language (lua/rubric/languages.lua maps the names people write to parsers). Only a
+--- fenced block whose language has no parser is colored by rubric, with Vim's regex syntax for
+--- the language (lua/rubric/syntax.lua). The cursor line shows its original text, and keeps the
+--- band and the colors. A `mermaid` block is offered to lua/rubric/elements/mermaid.lua first,
+--- which draws it as a diagram when it can.
 
 local M = {}
 
@@ -12,6 +15,11 @@ local QUERY = "(fenced_code_block) @fenced (indented_code_block) @indented"
 -- Below tree-sitter highlighting (100): the band gives the background, and never takes the
 -- foreground from the code's own colors.
 local PRIORITY = 90
+
+-- The colors of the regex syntax fallback: above the band, and above tree-sitter highlighting
+-- (100), which gives the content of a block without an injected language one color of its own
+-- (`@markup.raw.block`).
+local SYNTAX_PRIORITY = 101
 
 ---@type vim.treesitter.Query|nil
 local query
@@ -142,24 +150,116 @@ local function fence_on(block, row)
   return nil
 end
 
----How a block is shown.
----@class rubric.elements.code.View
----@field label? string shown in place of the opening fence
----@field label_highlight string highlight group of the label, over the band's
----@field raw? boolean the fences are shown as they are written, on every row
-
----The label of `block`: its language as written, when the language has a parser.
+---The Vim regex syntax that colors `block`: only when its language has no parser (tree-sitter
+---colors it otherwise), the fallback is on and the syntax can be used now (`:syntax on`, and it
+---did not fail to load).
 ---@param ctx rubric.render.Context
 ---@param block rubric.elements.code.Block
 ---@return string|nil
-local function label_of(ctx, block)
-  if not ctx.config.code.label or not block.language then
+local function syntax_of(ctx, block)
+  if not block.language or not ctx.config.code.syntax_fallback then
     return nil
   end
-  if not require("rubric.languages").resolve(block.language) then
+  local languages = require("rubric.languages")
+  if languages.resolve(block.language) then
     return nil
   end
-  return block.language
+  local syntax = languages.syntax(block.language)
+  if not syntax or not require("rubric.syntax").usable(syntax) then
+    return nil
+  end
+  return syntax
+end
+
+---The label of a block: its language, after the language's icon when it has one. Or the reason
+---a Mermaid block is not drawn as a diagram.
+---@class rubric.elements.code.Label
+---@field text string the language as written
+---@field icon? string
+---@field icon_hl? string highlight group of the icon
+---@field highlight? string highlight group of the text, over the band's; nil: `code.label_highlight`
+
+---How a block is shown.
+---@class rubric.elements.code.View
+---@field label? rubric.elements.code.Label shown in place of the opening fence
+---@field raw? boolean the fences are shown as they are written, on every row
+
+---The filetype names the icon of a language may be listed under, the likeliest first: the
+---language as written, in lower case (`zsh` has an icon of its own, though `bash` reads it), the
+---parser's name, and the other filetypes of the parser (`cs` for `c_sharp`), sorted. A language
+---with no parser, colored by the regex syntax `syntax`: the language as written and `syntax`.
+---@param language string the language as written
+---@param parser string|nil the parser of the language
+---@param syntax string|nil the regex syntax of a language with no parser
+---@return string[]
+local function icon_filetypes(language, parser, syntax)
+  local candidates = { language:lower() }
+  if parser then
+    local filetypes = vim.treesitter.language.get_filetypes(parser)
+    -- Neovim lists them in no order: the same icon on every redraw needs one.
+    table.sort(filetypes)
+    candidates[#candidates + 1] = parser
+    vim.list_extend(candidates, filetypes)
+  elseif syntax then
+    candidates[#candidates + 1] = syntax
+  end
+  local names, seen = {}, {}
+  for _, name in ipairs(candidates) do
+    if not seen[name] then
+      seen[name] = true
+      names[#names + 1] = name
+    end
+  end
+  return names
+end
+
+---The label of `block`: its language as written, when something colors the block: a parser, or
+---the regex syntax `syntax`. With `code.label_icon`, the language's icon too, when an icon
+---plugin has one.
+---@param ctx rubric.render.Context
+---@param block rubric.elements.code.Block
+---@param syntax string|nil the result of syntax_of()
+---@return rubric.elements.code.Label|nil
+local function label_of(ctx, block, syntax)
+  local config = ctx.config.code
+  if not config.label or not block.language then
+    return nil
+  end
+  local parser = require("rubric.languages").resolve(block.language)
+  if not parser and not syntax then
+    return nil
+  end
+  ---@type rubric.elements.code.Label
+  local label = { text = block.language }
+  if config.label_icon then
+    label.icon, label.icon_hl = require("rubric.icons").get(icon_filetypes(block.language, parser, syntax))
+  end
+  return label
+end
+
+---What `label` shows: its icon and a space, when it has one, and its text.
+---@param config rubric.config.Code
+---@param label rubric.elements.code.Label
+---@return [string, string[]][] chunks virtual text
+local function label_chunks(config, label)
+  local chunks = {}
+  if label.icon then
+    chunks[#chunks + 1] = { label.icon .. " ", { config.highlight, label.icon_hl } }
+  end
+  chunks[#chunks + 1] = { label.text, { config.highlight, label.highlight or config.label_highlight } }
+  return chunks
+end
+
+---The number of screen columns `label` takes; 0 without one.
+---@param config rubric.config.Code
+---@param label rubric.elements.code.Label|nil
+---@return integer
+local function label_width(config, label)
+  local width = 0
+  for _, chunk in ipairs(label and label_chunks(config, label) or {}) do
+    width = width + vim.fn.strdisplaywidth(chunk[1])
+  end
+  return width
 end
 
 ---The screen column the band of `block` ends at with `width = "block"`: the end of its longest
@@ -177,8 +277,8 @@ local function block_width(ctx, block, view)
     local columns
     if fence then
       columns = vim.fn.strdisplaywidth(line:sub(1, fence.col))
-      if fence == block.open and view.label then
-        columns = columns + vim.fn.strdisplaywidth(view.label)
+      if fence == block.open then
+        columns = columns + label_width(ctx.config.code, view.label)
       end
     else
       columns = vim.fn.strdisplaywidth(line)
@@ -218,8 +318,7 @@ local function render_row(ctx, block, row, left, right, view)
   -- What the row shows, in screen columns: its text, or the prefix and the label of a fence.
   local columns
   if fence then
-    columns = vim.fn.strdisplaywidth(line:sub(1, fence.col))
-      + (shown_label and vim.fn.strdisplaywidth(shown_label) or 0)
+    columns = vim.fn.strdisplaywidth(line:sub(1, fence.col)) + label_width(config, shown_label)
   else
     columns = vim.fn.strdisplaywidth(line)
   end
@@ -237,8 +336,7 @@ local function render_row(ctx, block, row, left, right, view)
     if limit then
       -- Neovim wraps a line by all of its text, the hidden fence and info string included: padding
       -- that takes the row past the window's width would give it a second, empty screen line.
-      local label_columns = shown_label and vim.fn.strdisplaywidth(shown_label) or 0
-      count = math.min(count, limit - vim.fn.strdisplaywidth(line) - label_columns)
+      count = math.min(count, limit - vim.fn.strdisplaywidth(line) - label_width(config, shown_label))
     end
     if count > 0 then
       padding[#padding + 1] = { (" "):rep(count), config.highlight }
@@ -256,9 +354,64 @@ local function render_row(ctx, block, row, left, right, view)
     end
     if shown_label then
       ctx:mark(row, fence.col, {
-        virt_text = { { shown_label, { config.highlight, view.label_highlight } } },
+        virt_text = label_chunks(config, shown_label),
         virt_text_pos = "inline",
         right_gravity = false,
+      })
+    end
+  end
+end
+
+---The column the code starts at on a content row of a fenced `block`: after the row's list
+---indentation and quote marks, or after the indentation of the block's fence.
+---@param block rubric.elements.code.Block
+---@param row integer
+---@param line string the text of `row`
+---@return integer
+local function content_col(block, row, line)
+  if block.prefixes[row] then
+    return math.min(block.prefixes[row], #line)
+  end
+  -- A fence indented by up to three spaces takes as many, when they are there, from its lines.
+  local indent = #line:match("^ *")
+  return math.min(block.col, indent)
+end
+
+---Color the code of the fenced `block` with the Vim regex syntax `syntax`: one mark for each
+---stretch of a syntax group, on the rows of `ctx`. The revealed row is colored too.
+---@param ctx rubric.render.Context
+---@param block rubric.elements.code.Block
+---@param syntax string
+local function color(ctx, block, syntax)
+  if not block.open then
+    return
+  end
+  local first = block.open.row + 1
+  local last = block.close and block.close.row - 1 or block.last
+  local from = math.max(first, ctx.first)
+  local to = math.min(last, ctx.last - 1)
+  if from > to then
+    return
+  end
+  -- All of the block: what a line is (inside a string, a comment) depends on the lines before.
+  local lines = vim.api.nvim_buf_get_lines(ctx.buf, first, last + 1, false)
+  ---@type integer[]
+  local cols = {}
+  for index, line in ipairs(lines) do
+    cols[index] = content_col(block, first + index - 1, line)
+    lines[index] = line:sub(cols[index] + 1)
+  end
+  local spans = require("rubric.syntax").spans(syntax, lines, from - first + 1, to - first + 1)
+  if not spans then
+    return
+  end
+  for index, row_spans in pairs(spans) do
+    local row = first + index - 1
+    for _, span in ipairs(row_spans) do
+      ctx:decorate(row, cols[index] + span.col, {
+        end_col = cols[index] + span.end_col,
+        hl_group = span.hl,
+        priority = SYNTAX_PRIORITY,
       })
     end
   end
@@ -270,18 +423,19 @@ end
 ---`code.label` says.
 ---@param ctx rubric.render.Context
 ---@param block rubric.elements.code.Block
+---@param syntax string|nil the result of syntax_of()
 ---@return rubric.elements.code.View|nil
-local function view_of(ctx, block)
+local function view_of(ctx, block, syntax)
   ---@type rubric.elements.code.View
-  local view = { label = label_of(ctx, block), label_highlight = ctx.config.code.label_highlight }
+  local view = { label = label_of(ctx, block, syntax) }
   if ctx.config.mermaid.enabled and block.open and (block.language or ""):lower() == "mermaid" then
     local shown, hint = require("rubric.elements.mermaid").draw(ctx, block)
     if shown == "drawn" then
       return nil
     elseif shown == "revealed" then
-      view = { raw = true, label_highlight = view.label_highlight }
+      view = { raw = true }
     elseif hint then
-      view = { label = hint, label_highlight = ctx.config.mermaid.hint_highlight }
+      view = { label = { text = hint, highlight = ctx.config.mermaid.hint_highlight } }
     end
   end
   return ctx.config.code.enabled and view or nil
@@ -298,12 +452,17 @@ local function draw(ctx)
     else
       block = read_indented(ctx, node)
     end
-    local view = view_of(ctx, block)
+    -- Not for a block that is not shown as code: a diagram, or with code blocks not rendered.
+    local syntax = config.enabled and syntax_of(ctx, block) or nil
+    local view = view_of(ctx, block, syntax)
     if view then
       local left = vim.fn.strdisplaywidth(ctx:line(block.first):sub(1, block.col))
       local right = config.width == "block" and block_width(ctx, block, view) or nil
       for row = math.max(block.first, ctx.first), math.min(block.last, ctx.last - 1) do
         render_row(ctx, block, row, left, right, view)
+      end
+      if syntax then
+        color(ctx, block, syntax)
       end
     end
   end
