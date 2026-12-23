@@ -732,6 +732,105 @@ T["validate()"]["returns ok, the first error and the unknown paths"] = function(
   eq(res.unknown, { "x" })
 end
 
+-- The options that take a highlight group: those of the defaults, found by their value, and the
+-- ones that have no default. Each is a list of keys.
+local function highlight_options()
+  local paths = {
+    { "checkboxes", "unchecked", "text_highlight" },
+    { "checkboxes", "checked", "text_highlight" },
+    { "checkboxes", "custom", "!", "highlight" },
+    { "checkboxes", "custom", "!", "text_highlight" },
+  }
+  local function walk(tbl, prefix)
+    for key, value in pairs(tbl) do
+      local path = vim.list_extend(vim.deepcopy(prefix), { key })
+      if type(value) == "table" then
+        walk(value, path)
+      elseif type(value) == "string" and value:find("^Rubric") then
+        paths[#paths + 1] = path
+      end
+    end
+  end
+  walk(child.lua_get('require("rubric.config").defaults'), {})
+  return paths
+end
+
+T["highlight options"] = MiniTest.new_set()
+
+T["highlight options"]["reject an invalid group name and keep the previous config"] = function()
+  local previous = child.lua([[
+      require("rubric").setup({ log_level = "debug" })
+      return require("rubric.config").get()
+    ]])
+  local paths = highlight_options()
+  -- The walk found the options of the defaults: 6 headings and the other elements'.
+  eq(#paths > 25, true)
+  for _, path in ipairs(paths) do
+    local name = table.concat(path, ".")
+    local opts = {}
+    local tbl = opts
+    for i = 1, #path - 1 do
+      tbl[path[i]] = {}
+      tbl = tbl[path[i]]
+    end
+    tbl[path[#path]] = "has space"
+    local res = child.lua(
+      [[
+        local ok, err = require("rubric").setup(...)
+        return { ok = ok, err = err, config = require("rubric.config").get() }
+      ]],
+      { opts }
+    )
+    eq({ name, res.ok }, { name, nil })
+    expect_contains(res.err, name .. ": expected a highlight group name")
+    eq({ name, res.config }, { name, previous })
+  end
+end
+
+T["highlight options"]["accept the names Neovim accepts, and no other"] = function()
+  local names = { "", "NONE", "1a", "@markup.list", "Foo-bar_1", "é", ("a"):rep(200), ("a"):rep(201) }
+  for byte = 1, 127 do
+    names[#names + 1] = "A" .. string.char(byte)
+  end
+  local res = child.lua(
+    [[
+      local buf = vim.api.nvim_create_buf(false, true)
+      local ns = vim.api.nvim_create_namespace("test")
+      local out = {}
+      for i, name in ipairs(...) do
+        -- An error in the name is raised only inside a :try.
+        vim.g.test_name = name
+        vim.g.test_ids = { buf, ns }
+        local neovim = pcall(
+          vim.cmd,
+          "try | call nvim_buf_set_extmark(g:test_ids[0], g:test_ids[1], 0, 0, #{end_row: 0, hl_group: g:test_name})"
+            .. " | catch | throw v:exception | endtry"
+        )
+        local rubric = require("rubric.config").validate({ links = { highlight = name } })
+        out[i] = { neovim = neovim, rubric = rubric }
+      end
+      return out
+    ]],
+    { names }
+  )
+  local accepted = 0
+  for i, name in ipairs(names) do
+    eq({ name, res[i].rubric }, { name, res[i].neovim })
+    accepted = accepted + (res[i].rubric and 1 or 0)
+  end
+  -- Letters, digits and `_.@-`, and all the names of the list but "é" and the one too long.
+  eq(accepted, 26 * 2 + 10 + 4 + 6)
+end
+
+T["highlight options"]["leave a buffer rendered after an invalid group name"] = function()
+  child.lua([[require("rubric").setup({ headings = { h1 = { highlight = "has space" } } })]])
+  helpers.edit(child, "tests/fixtures/headings.md")
+  eq(#helpers.mark_rows(child) > 0, true)
+  local notes = helpers.notifications(child)
+  eq(#notes, 1)
+  expect_contains(notes[1].msg, "[rubric] invalid config: headings.h1.highlight")
+end
+
 T["preset"] = MiniTest.new_set()
 
 -- Call setup() in the child and return the config after it.
