@@ -76,6 +76,13 @@ local M = {}
 ---@field syntax_fallback boolean color a block whose language has no parser with Vim's regex syntax
 ---@field aliases table<string, string|false> info-string language to tree-sitter parser; false removes a default
 
+---@class rubric.config.Mermaid
+---@field enabled boolean draw the Mermaid diagrams rubric supports as text
+---@field node_highlight string highlight group of the boxes
+---@field text_highlight string highlight group of the text in the boxes
+---@field edge_highlight string highlight group of the lines and arrowheads
+---@field hint_highlight string highlight group of the reason a diagram is not drawn
+
 ---@class rubric.config.Emphasis
 ---@field enabled boolean render emphasis
 ---@field italic string highlight group of `*text*` and `_text_`
@@ -121,6 +128,9 @@ local M = {}
 ---The key of each editing helper: the left side of a mapping, or `false` for no key.
 ---@class rubric.config.Keymaps
 ---@field checkbox string|false toggle the checkbox of a list item
+---@field list_enter string|false in Insert mode, continue the list item or quote of the cursor line
+---@field list_below string|false start a new list item or quote line below the cursor line
+---@field list_above string|false start a new list item or quote line above the cursor line
 
 ---@class rubric.Config
 ---@field log_level string|integer log level name or vim.log.levels number
@@ -134,6 +144,7 @@ local M = {}
 ---@field callouts rubric.config.Callouts GitHub callouts (`> [!NOTE]`)
 ---@field rules rubric.config.Rules horizontal rules
 ---@field code rubric.config.Code fenced and indented code blocks
+---@field mermaid rubric.config.Mermaid Mermaid diagrams, drawn as text
 ---@field emphasis rubric.config.Emphasis italic, bold and strikethrough text
 ---@field inline_code rubric.config.InlineCode inline code
 ---@field links rubric.config.Links links, reference links and autolinks
@@ -205,7 +216,17 @@ M.defaults = {
       vimscript = "vim",
       jsonc = "json",
       docker = "dockerfile",
+      ["c++"] = "cpp",
+      ["c#"] = "c_sharp",
+      ["f#"] = "fsharp",
     },
+  },
+  mermaid = {
+    enabled = true,
+    node_highlight = "RubricMermaidNode",
+    text_highlight = "RubricMermaidText",
+    edge_highlight = "RubricMermaidEdge",
+    hint_highlight = "RubricMermaidHint",
   },
   emphasis = {
     enabled = true,
@@ -236,7 +257,7 @@ M.defaults = {
     highlight = "RubricTableBorder",
     header_highlight = "RubricTableHeader",
   },
-  keymaps = { checkbox = "<C-Space>" },
+  keymaps = { checkbox = "<C-Space>", list_enter = "<CR>", list_below = "o", list_above = "O" },
 }
 
 ---The callout types, in the order GitHub documents them. Each is a key of `callouts`.
@@ -344,13 +365,14 @@ local function validate_code_width(v)
 end
 
 -- The alias table of code blocks. Its keys are the user's, and Neovim only looks up a language
--- name made of letters, digits and `_`: any other key could never match.
+-- name made of letters, digits and `_`, which rubric adds `+` and `#` to
+-- (queries/markdown/injections.scm): any other key could never match.
 local function validate_aliases(v)
   if not validate_options(v) then
     return false
   end
   for key in pairs(v) do
-    if type(key) ~= "string" or not key:match("^[%w_]+$") then
+    if type(key) ~= "string" or not key:match("^[%w_+#]+$") then
       return false, ("invalid alias %q"):format(tostring(key))
     end
   end
@@ -454,12 +476,19 @@ M.schema["code.label_highlight"] = { type = "string" }
 M.schema["code.syntax_fallback"] = { type = "boolean" }
 M.schema["code.aliases"] = {
   type = validate_aliases,
-  desc = "a table of aliases, not a list, whose keys are made of letters, digits and _",
+  desc = "a table of aliases, not a list, whose keys are made of letters, digits, _, + and #",
 }
 M.schema["code.aliases.*"] = {
   type = validate_alias,
   desc = "the name of a tree-sitter parser, or false to remove the alias",
 }
+
+M.schema.mermaid = { type = validate_options, desc = OPTIONS_DESC }
+M.schema["mermaid.enabled"] = { type = "boolean" }
+M.schema["mermaid.node_highlight"] = { type = "string" }
+M.schema["mermaid.text_highlight"] = { type = "string" }
+M.schema["mermaid.edge_highlight"] = { type = "string" }
+M.schema["mermaid.hint_highlight"] = { type = "string" }
 
 M.schema.emphasis = { type = validate_options, desc = OPTIONS_DESC }
 M.schema["emphasis.enabled"] = { type = "boolean" }
@@ -495,6 +524,9 @@ M.schema["tables.header_highlight"] = { type = "string" }
 -- One key per editing helper (lua/rubric/keymaps.lua).
 M.schema.keymaps = { type = validate_options, desc = OPTIONS_DESC }
 M.schema["keymaps.checkbox"] = { type = validate_key, desc = KEY_DESC }
+M.schema["keymaps.list_enter"] = { type = validate_key, desc = KEY_DESC }
+M.schema["keymaps.list_below"] = { type = validate_key, desc = KEY_DESC }
+M.schema["keymaps.list_above"] = { type = validate_key, desc = KEY_DESC }
 
 ---@type rubric.Config|nil
 local current

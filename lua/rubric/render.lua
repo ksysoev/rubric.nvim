@@ -61,6 +61,7 @@ end
 ---@field last integer row after the last one to draw, 0-based exclusive
 ---@field reveal integer|nil row that shows its original text
 ---@field config rubric.Config
+---@field private drawn table<string, boolean> what was drawn once, shared by the contexts of one draw
 ---@field keeps_conceals boolean|nil the buffer keeps the conceals of Neovim's own Markdown highlighting, and its windows the height made for its lines (an LSP float): see `render()`
 local Context = {}
 Context.__index = Context
@@ -98,6 +99,36 @@ function Context:decorate(row, col, opts)
   end
   opts.strict = false
   vim.api.nvim_buf_set_extmark(self.buf, M.ns, row, col, opts)
+end
+
+---Place an extmark in rubric's namespace on any row of the buffer: outside the context's rows
+---and on the revealed row too. Only for an element drawn as a whole, which decides itself what
+---the cursor reveals and guards with `once()` against drawing twice (a Mermaid diagram).
+---@param row integer 0-based
+---@param col integer 0-based
+---@param opts vim.api.keyset.set_extmark
+function Context:place(row, col, opts)
+  opts.strict = false
+  vim.api.nvim_buf_set_extmark(self.buf, M.ns, row, col, opts)
+end
+
+---Whether `key` is asked for the first time in this draw. The contexts of a draw share the
+---answer: an element that reaches into two of them draws it as a whole in the first one.
+---@param key string
+---@return boolean
+function Context:once(key)
+  if self.drawn[key] then
+    return false
+  end
+  self.drawn[key] = true
+  return true
+end
+
+---Whether `key` was asked of `once()` in this draw, by any of its contexts.
+---@param key string
+---@return boolean
+function Context:seen(key)
+  return self.drawn[key] == true
 end
 
 ---The text of `row`.
@@ -290,6 +321,8 @@ local function draw(buf, parser, tree, ranges, reveal, keeps_conceals)
   local root = tree:root()
   local roots = inline_roots(parser)
   local contexts = {}
+  ---@type table<string, boolean>
+  local drawn = {}
   for i, range in ipairs(ranges) do
     contexts[i] = setmetatable({
       buf = buf,
@@ -300,6 +333,7 @@ local function draw(buf, parser, tree, ranges, reveal, keeps_conceals)
       last = range[2],
       reveal = reveal,
       config = config,
+      drawn = drawn,
       keeps_conceals = keeps_conceals,
     }, Context)
   end
@@ -341,6 +375,41 @@ local function get_parser(buf)
     own_parsers[buf] = parser
   end
   return own_parsers[buf]
+end
+
+---Whether `query` has the pattern of queries/markdown/injections.scm.
+---@param query vim.treesitter.Query|nil
+---@return boolean
+local function reads_all_names(query)
+  return type(query) == "table" and vim.list_contains(query.captures, "_rubric")
+end
+
+---Make the parser of `buf` read the block languages that queries/markdown/injections.scm adds
+---(`c++`, `{.python}`). A parser made before rubric was on 'runtimepath' (a lazy-loaded plugin)
+---keeps the injection query of that time, and nothing public replaces it: the field is private,
+---hence the pcall. Such a parser would go on without colors for these blocks.
+---@param buf integer
+---@return boolean changed whether the query was replaced: the buffer must be parsed again
+function M.sync_injections(buf)
+  local ok, changed = pcall(function()
+    local parser = get_parser(buf) --[[@as table]]
+    if not parser or reads_all_names(parser._injection_query) then
+      return false
+    end
+    local query = vim.treesitter.query.get("markdown", "injections")
+    if not reads_all_names(query) then
+      -- Neovim keeps a query it has read; it misses a 'runtimepath' changed in an autocommand.
+      ---@diagnostic disable-next-line: undefined-field
+      vim.treesitter.query.get:clear("markdown", "injections")
+      query = vim.treesitter.query.get("markdown", "injections")
+    end
+    if not reads_all_names(query) then
+      return false
+    end
+    parser._injection_query = query
+    return true
+  end)
+  return ok and changed
 end
 
 ---Make the next parse of `buf` start over, injected languages included: a code block parsed

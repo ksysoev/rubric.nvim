@@ -181,7 +181,7 @@ T["setup()"]["defaults of the code block options"] = function()
   -- No alias names itself: that would be no alias.
   for alias, parser in pairs(aliases) do
     MiniTest.expect.no_equality(alias, parser)
-    eq({ alias, alias:match("^[%l%d_]+$") }, { alias, alias })
+    eq({ alias, alias:match("^[%l%d_+#]+$") }, { alias, alias })
   end
 end
 
@@ -209,11 +209,36 @@ T["setup()"]["merges the code block options"] = function()
   eq(helpers.notifications(child), {})
 end
 
+T["setup()"]["defaults of the Mermaid options"] = function()
+  eq(child.lua_get('require("rubric.config").get().mermaid'), {
+    enabled = true,
+    node_highlight = "RubricMermaidNode",
+    text_highlight = "RubricMermaidText",
+    edge_highlight = "RubricMermaidEdge",
+    hint_highlight = "RubricMermaidHint",
+  })
+end
+
+T["setup()"]["merges the Mermaid options"] = function()
+  local config = child.lua([[
+      require("rubric").setup({ mermaid = { enabled = false, edge_highlight = "Comment" } })
+      return require("rubric.config").get()
+    ]])
+  eq(config.mermaid, {
+    enabled = false,
+    node_highlight = "RubricMermaidNode",
+    text_highlight = "RubricMermaidText",
+    edge_highlight = "Comment",
+    hint_highlight = "RubricMermaidHint",
+  })
+  eq(helpers.notifications(child), {})
+end
+
 T["setup()"]["rejects an alias whose name Neovim cannot look up"] = function()
-  local res = setup({ code = { aliases = { ["c++"] = "cpp" } } })
+  local res = setup({ code = { aliases = { ["{.python}"] = "python" } } })
   eq(res.ok, nil)
   expect_contains(res.err, "code.aliases")
-  expect_contains(res.err, 'invalid alias "c++"')
+  expect_contains(res.err, 'invalid alias "{.python}"')
   eq(helpers.notifications(child)[1].level, vim.log.levels.ERROR)
 end
 
@@ -239,6 +264,7 @@ T["setup()"]["rejects a list where a table of options is expected and keeps the 
     { name = "rules", opts = { rules = { "x" } }, path = "rules" },
     { name = "code", opts = { code = { "x" } }, path = "code" },
     { name = "code.aliases", opts = { code = { aliases = { "bash" } } }, path = "code.aliases" },
+    { name = "mermaid", opts = { mermaid = { "x" } }, path = "mermaid" },
     { name = "emphasis", opts = { emphasis = { "x" } }, path = "emphasis" },
     { name = "inline_code", opts = { inline_code = { "x" } }, path = "inline_code" },
     { name = "links", opts = { links = { "x" } }, path = "links" },
@@ -344,16 +370,19 @@ end
 
 T["setup()"]["defaults of the editing options"] = function()
   local config = child.lua_get('require("rubric.config").get()')
-  eq(config.keymaps, { checkbox = "<C-Space>" })
+  eq(config.keymaps, { checkbox = "<C-Space>", list_enter = "<CR>", list_below = "o", list_above = "O" })
   eq(config.checkboxes.cycle, { " ", "x" })
 end
 
 T["setup()"]["merges the editing options"] = function()
   local config = child.lua([[
-      require("rubric").setup({ keymaps = { checkbox = false }, checkboxes = { cycle = { " ", "x", "-" } } })
+      require("rubric").setup({
+        keymaps = { checkbox = false, list_enter = "<S-CR>", list_above = false },
+        checkboxes = { cycle = { " ", "x", "-" } },
+      })
       return require("rubric.config").get()
     ]])
-  eq(config.keymaps, { checkbox = false })
+  eq(config.keymaps, { checkbox = false, list_enter = "<S-CR>", list_below = "o", list_above = false })
   -- A list replaces the default.
   eq(config.checkboxes.cycle, { " ", "x", "-" })
   eq(config.checkboxes.enabled, true)
@@ -367,7 +396,10 @@ T["setup()"]["rejects a key that is not a string or false and keeps the previous
   expect_contains(res.err, "keymaps.checkbox")
   expect_contains(res.err, "a key (as in a mapping's left side), or false for no key")
   eq(res.log_level, "debug")
-  eq(child.lua_get('require("rubric.config").get().keymaps'), { checkbox = "<C-Space>" })
+  eq(
+    child.lua_get('require("rubric.config").get().keymaps'),
+    { checkbox = "<C-Space>", list_enter = "<CR>", list_below = "o", list_above = "O" }
+  )
   local notes = helpers.notifications(child)
   eq(#notes, 1)
   eq(notes[1].level, vim.log.levels.ERROR)
@@ -394,6 +426,10 @@ T["validate()"]["checks the editing options"] = function()
     { keymaps = { checkbox = "" } },
     { keymaps = { checkbox = 1 } },
     { keymaps = { checkbox = { "<C-Space>" } } },
+    { keymaps = { list_enter = true } },
+    { keymaps = { list_enter = "" } },
+    { keymaps = { list_below = 1 } },
+    { keymaps = { list_above = { "O" } } },
     { checkboxes = { cycle = {} } },
     { checkboxes = { cycle = "x" } },
     { checkboxes = { cycle = { " ", 1 } } },
@@ -414,6 +450,8 @@ T["validate()"]["checks the editing options"] = function()
     { keymaps = {} },
     { keymaps = { checkbox = false } },
     { keymaps = { checkbox = "<leader>x" } },
+    { keymaps = { list_enter = false, list_below = false, list_above = false } },
+    { keymaps = { list_enter = "<S-CR>", list_below = "<leader>o", list_above = "<leader>O" } },
     { checkboxes = { cycle = { "x" } } },
     { checkboxes = { cycle = { " ", "x", "-", "wip" } } },
   }
@@ -528,7 +566,7 @@ T["validate()"]["checks the code block options"] = function()
     -- Only `false` removes an alias.
     { code = { aliases = { sh = true } } },
     { code = { aliases = { sh = { "bash" } } } },
-    { code = { aliases = { ["c++"] = "cpp" } } },
+    { code = { aliases = { [".python"] = "python" } } },
     { code = { aliases = { ["objective-c"] = "objc" } } },
     { code = { aliases = { [""] = "lua" } } },
   }
@@ -545,6 +583,7 @@ T["validate()"]["checks the code block options"] = function()
     { code = { label_icon = false } },
     { code = { syntax_fallback = false } },
     { code = { aliases = { sh = false, objective_c = "objc", F90 = "fortran" } } },
+    { code = { aliases = { ["c++"] = "cpp", ["F#"] = false } } },
     { code = {} },
     { code = { aliases = {} } },
   }
@@ -553,6 +592,43 @@ T["validate()"]["checks the code block options"] = function()
   end
 
   eq(validate({ code = { icon = true, aliases = { sh = "bash" } } }).unknown, { "code.icon" })
+end
+
+T["validate()"]["checks the Mermaid options"] = function()
+  local function validate(opts)
+    return child.lua(
+      [[
+        local ok, err, unknown = require("rubric.config").validate(...)
+        return { ok = ok, err = err, unknown = unknown }
+      ]],
+      { opts }
+    )
+  end
+
+  local invalid = {
+    { mermaid = true },
+    { mermaid = { enabled = "yes" } },
+    { mermaid = { node_highlight = 1 } },
+    { mermaid = { text_highlight = false } },
+    { mermaid = { edge_highlight = {} } },
+    { mermaid = { hint_highlight = 0 } },
+  }
+  for _, opts in ipairs(invalid) do
+    local res = validate(opts)
+    eq({ opts, res.ok }, { opts, false })
+    eq(res.unknown, {})
+  end
+  expect_contains(validate({ mermaid = { enabled = "yes" } }).err, "mermaid.enabled")
+
+  local valid = {
+    { mermaid = {} },
+    { mermaid = { enabled = false } },
+    { mermaid = { node_highlight = "A", text_highlight = "B", edge_highlight = "C", hint_highlight = "D" } },
+  }
+  for _, opts in ipairs(valid) do
+    eq(validate(opts), { ok = true, unknown = {} })
+  end
+  eq(validate({ mermaid = { theme = "dark" } }).unknown, { "mermaid.theme" })
 end
 
 T["validate()"]["returns ok, the first error and the unknown paths"] = function()
