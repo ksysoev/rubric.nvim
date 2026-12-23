@@ -250,6 +250,13 @@ T["diagram"]["is drawn left to right when the source says so"] = function()
   helpers.expect_screenshot(child)
 end
 
+T["diagram"]["shows a NUL byte of a label as the buffer does"] = function()
+  buffer({ "text", "", "```mermaid", "flowchart TD", "  A[x\0y]", "```" })
+  helpers.wait(child, "#vim.api.nvim_buf_get_extmarks(0, vim.api.nvim_get_namespaces().rubric, 0, -1, {}) > 0")
+  eq(diagram_at(2), { "┌──────┐", "│ x^@y │", "└──────┘" })
+  expect_no_errors()
+end
+
 T["diagram"]["leaves the text of the buffer as it is"] = function()
   open(TD, 1)
   local source = vim.fn.readfile(TD)
@@ -647,6 +654,14 @@ T["fallback"]["keeps a block that does not parse a code block"] = function()
   eq(parts(2).inline.chunks, { { 'mermaid: line 2: cannot parse "?"', HINT_HL } })
   eq(parts(3), { band = BAND })
   eq(parts(7).inline.chunks, { { "mermaid: the diagram is empty", HINT_HL } })
+end
+
+T["fallback"]["draws a block that does not parse with a NUL byte in it"] = function()
+  buffer({ "text", "", "```mermaid", "flowchart TD", "  A\0 --> B", "```" })
+  helpers.wait(child, "#vim.api.nvim_buf_get_extmarks(0, vim.api.nvim_get_namespaces().rubric, 0, -1, {}) > 0")
+  eq(parts(2).band, BAND)
+  eq(parts(2).inline.chunks[1][1], 'mermaid: line 2: cannot parse "^@ --> B"')
+  expect_no_errors()
 end
 
 T["fallback"]["shows the hint whatever code.label says"] = function()

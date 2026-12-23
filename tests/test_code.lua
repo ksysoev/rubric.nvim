@@ -278,6 +278,18 @@ T["fenced blocks"]["draw no error for an unclosed or an empty block"] = function
   expect_no_errors()
 end
 
+T["fenced blocks"]["are drawn with a NUL byte in a line"] = function()
+  buffer({ "text", "", "```lua", "local x = '\0'", "```", "", "```lua", "y = 1", "```" })
+  wait_marks()
+  local fence = { band = full_band(0), hidden = { 0, 6 }, label = { col = 0, text = "lua", hl = LABEL_HL } }
+  eq(parts(2), fence)
+  eq(parts(3), { band = full_band(0) })
+  eq(parts(4), { band = full_band(0), hidden = { 0, 3 } })
+  -- The other blocks too.
+  eq(parts(6), fence)
+  expect_no_errors()
+end
+
 T["width"] = MiniTest.new_set()
 
 T["width"]["full reaches the right edge of every window"] = function()
@@ -318,6 +330,16 @@ T["width"]["block ends at the longest line of the block"] = function()
   eq(parts(8), { band = band(8) })
   eq(parts(9).padding, pad(3, 8))
   helpers.expect_screenshot(child)
+end
+
+T["width"]["block counts a NUL byte as the two columns it is shown in"] = function()
+  setup({ code = { width = "block" } })
+  buffer({ "text", "", "```", "a\0b", "123456", "```" })
+  wait_marks()
+  -- `a^@b` is 4 of the block's 6 columns.
+  eq(parts(3).padding, { col = 3, chunks = { { "  ", "RubricCode" } } })
+  eq(parts(4).padding, nil)
+  expect_no_errors()
 end
 
 T["width"]["block pads the cursor line by its original text"] = function()

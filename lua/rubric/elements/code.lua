@@ -276,12 +276,12 @@ local function block_width(ctx, block, view)
     local fence = not view.raw and fence_on(block, row) or nil
     local columns
     if fence then
-      columns = vim.fn.strdisplaywidth(line:sub(1, fence.col))
+      columns = require("rubric.util").display_width(line:sub(1, fence.col))
       if fence == block.open then
         columns = columns + label_width(ctx.config.code, view.label)
       end
     else
-      columns = vim.fn.strdisplaywidth(line)
+      columns = require("rubric.util").display_width(line)
     end
     width = math.max(width, columns)
   end
@@ -318,9 +318,9 @@ local function render_row(ctx, block, row, left, right, view)
   -- What the row shows, in screen columns: its text, or the prefix and the label of a fence.
   local columns
   if fence then
-    columns = vim.fn.strdisplaywidth(line:sub(1, fence.col)) + label_width(config, shown_label)
+    columns = require("rubric.util").display_width(line:sub(1, fence.col)) + label_width(config, shown_label)
   else
-    columns = vim.fn.strdisplaywidth(line)
+    columns = require("rubric.util").display_width(line)
   end
   ---@type [string, string?][]
   local padding = {}
@@ -336,7 +336,7 @@ local function render_row(ctx, block, row, left, right, view)
     if limit then
       -- Neovim wraps a line by all of its text, the hidden fence and info string included: padding
       -- that takes the row past the window's width would give it a second, empty screen line.
-      count = math.min(count, limit - vim.fn.strdisplaywidth(line) - label_width(config, shown_label))
+      count = math.min(count, limit - require("rubric.util").display_width(line) - label_width(config, shown_label))
     end
     if count > 0 then
       padding[#padding + 1] = { (" "):rep(count), config.highlight }
@@ -456,7 +456,7 @@ local function draw(ctx)
     local syntax = config.enabled and syntax_of(ctx, block) or nil
     local view = view_of(ctx, block, syntax)
     if view then
-      local left = vim.fn.strdisplaywidth(ctx:line(block.first):sub(1, block.col))
+      local left = require("rubric.util").display_width(ctx:line(block.first):sub(1, block.col))
       local right = config.width == "block" and block_width(ctx, block, view) or nil
       for row = math.max(block.first, ctx.first), math.min(block.last, ctx.last - 1) do
         render_row(ctx, block, row, left, right, view)
