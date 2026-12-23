@@ -290,7 +290,9 @@ local function on_win_enter()
   local win = vim.api.nvim_get_current_win()
   local buf = vim.api.nvim_win_get_buf(win)
   inherit_winopts(win)
-  require("rubric.winopts").sync(win, attached[buf] ~= nil)
+  local winopts = require("rubric.winopts")
+  winopts.sync(win, attached[buf] ~= nil)
+  winopts.shown(buf)
   render_visible()
   local state = attached[buf]
   if state and not state.reveal_pending then
@@ -488,16 +490,29 @@ local function create_global_autocmds()
       strip_syntax_later(args.buf)
     end,
   })
+  -- No window shows the buffer any more, but for the one leaving it.
+  vim.api.nvim_create_autocmd("BufWinLeave", {
+    group = global_group,
+    callback = function(args)
+      for _, win in ipairs(vim.fn.win_findbuf(args.buf)) do
+        require("rubric.winopts").leave(win, attached[args.buf] ~= nil)
+      end
+    end,
+  })
+  -- Later: the BufWinLeave of the closing window comes after this event. Window ids are not reused.
   vim.api.nvim_create_autocmd("WinClosed", {
     group = global_group,
     callback = function(args)
-      require("rubric.winopts").forget(tonumber(args.match) or -1)
+      vim.schedule(function()
+        require("rubric.winopts").forget(tonumber(args.match) or -1)
+      end)
     end,
   })
   vim.api.nvim_create_autocmd("BufWipeout", {
     group = global_group,
     callback = function(args)
       parsed_generation[args.buf] = nil
+      require("rubric.winopts").shown(args.buf)
     end,
   })
   -- An insert left with CTRL-C has no InsertLeave. This comes before the ModeChanged of an insert,
