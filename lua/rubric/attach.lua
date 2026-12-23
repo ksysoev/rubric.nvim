@@ -295,7 +295,7 @@ local function create_global_autocmds()
   end
   -- Before on_win_enter(), which goes by whether the buffer is rendered. BufReadPost and BufNewFile
   -- come for a buffer loaded without a window too (`bufload()`), BufWinEnter for one that reads
-  -- no file ('buftype' "nofile").
+  -- no file ('buftype' "nofile"): that one is rendered again only once a window shows it.
   vim.api.nvim_create_autocmd({ "BufReadPost", "BufNewFile", "BufWinEnter" }, {
     group = global_group,
     callback = function(args)

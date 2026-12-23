@@ -218,6 +218,19 @@ T[":Rubric enable lasts when a buffer without a filetype is loaded again"]["with
   eq(helpers.mark_rows(child, buf), { 6 })
 end
 
+-- A file that does not exist is not read: BufNewFile comes instead of BufReadPost.
+T[":Rubric enable lasts when a buffer without a filetype is loaded again"]["without a file or a window"] = function()
+  local path = child.fn.tempname() .. ".rubricraw"
+  child.cmd("edit " .. vim.fn.fnameescape(path))
+  local buf = child.api.nvim_get_current_buf()
+  child.cmd("Rubric enable")
+  child.cmd("edit tests/fixtures/basic.md")
+  child.cmd("bunload " .. vim.fn.fnameescape(path))
+  eq(child.lua_get("require('rubric.attach').is_enabled(...)", { buf }), false)
+  child.fn.bufload(buf)
+  eq(child.lua_get("require('rubric.attach').is_enabled(...)", { buf }), true)
+end
+
 T[":Rubric enable lasts when a buffer without a filetype is loaded again"]["not after :Rubric disable"] = function()
   open_no_filetype()
   child.cmd("Rubric disable")
