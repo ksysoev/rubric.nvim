@@ -27,6 +27,12 @@ local M = {}
 ---@field diagram? rubric.mermaid.Diagram
 ---@field err? string
 
+---The largest graph that is laid out. The layout is done at once, while the editor waits, and
+---its time grows faster than the graph: the worst graphs of this size (long edges that cross
+---many ranks) take well under a third of a second, graphs a few times larger take seconds.
+M.MAX_NODES = 100
+M.MAX_EDGES = 100
+
 ---@param lines string[]
 ---@return rubric.mermaid.Canvas|nil
 ---@return string|nil err
@@ -34,6 +40,9 @@ local function draw_flowchart(lines)
   local graph, err = require("rubric.mermaid.flowchart").parse(lines)
   if not graph then
     return nil, err
+  end
+  if #graph.nodes > M.MAX_NODES or #graph.edges > M.MAX_EDGES then
+    return nil, ("too large to draw (%d nodes, %d edges)"):format(#graph.nodes, #graph.edges)
   end
   return (require("rubric.mermaid.layout").draw(graph))
 end
@@ -100,8 +109,9 @@ local function build(text)
   if not canvas then
     return { err = err or "cannot draw the diagram" }
   end
+  local chunks = canvas:chunks()
   return {
-    diagram = { lines = canvas:lines(), chunks = canvas:chunks(), width = canvas:width(), height = canvas:height() },
+    diagram = { lines = canvas:lines(chunks), chunks = chunks, width = canvas:width(), height = canvas:height() },
   }
 end
 

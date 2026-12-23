@@ -60,15 +60,17 @@ end
 ---@field row integer
 ---@field col integer the column the row of the diagram starts at: after the list indentation and quote marks
 ---@field pad integer screen columns of blank between that column and the diagram
----@field width integer screen columns of the line, drawn: its text, the hidden part too, and the diagram's row
+---@field width integer screen columns Neovim lays the line out in: its text (the hidden part too), the inline virtual text of other elements and the diagram's row
 
 ---The rows of `block` that show a row of a diagram of `height` rows each, in order: all of them
 ---when the diagram is not shorter than the block, else its shortest lines. Neovim wraps a line
 ---by all of its text, the hidden source included, so the less text a row of the diagram shares
----its line with, the narrower the window it fits in.
+---its line with, the narrower the window it fits in. The block's first line is always one of
+---them when something other than blanks and quote marks stands before the block on it: the
+---marker of the list item the block opens must not be hidden with the line.
 ---@param ctx rubric.render.Context
 ---@param block rubric.elements.code.Block
----@param height integer
+---@param height integer at least 1
 ---@return integer[]
 local function drawn_rows(ctx, block, height)
   ---@type integer[]
@@ -81,6 +83,10 @@ local function drawn_rows(ctx, block, height)
     widths[rows[index]] = vim.fn.strdisplaywidth(line)
   end
   if height < #rows then
+    if (lines[1] or ""):sub(1, block.col):find("[^%s>]") then
+      -- Before every other line, whatever its length.
+      widths[block.first] = -1
+    end
     table.sort(rows, function(a, b)
       if widths[a] ~= widths[b] then
         return widths[a] < widths[b]
@@ -91,6 +97,26 @@ local function drawn_rows(ctx, block, height)
     table.sort(rows)
   end
   return rows
+end
+
+---The screen columns of the inline virtual text that the elements drawn before (the bars of a
+---quote, the glyphs of a list) have put on `row`. Neovim lays a line out with it and with all
+---of the line's text, the text those elements hid included.
+---@param ctx rubric.render.Context
+---@param row integer
+---@return integer
+local function inline_width(ctx, row)
+  local width = 0
+  local ns = require("rubric.render").ns
+  for _, mark in ipairs(vim.api.nvim_buf_get_extmarks(ctx.buf, ns, { row, 0 }, { row, -1 }, { details = true })) do
+    local details = mark[4]
+    if details and details.virt_text and details.virt_text_pos == "inline" then
+      for _, chunk in ipairs(details.virt_text) do
+        width = width + vim.api.nvim_strwidth(chunk[1])
+      end
+    end
+  end
+  return width
 end
 
 ---The lines of `block` that show a row of `diagram` each, in the order of the diagram's rows.
@@ -111,7 +137,7 @@ local function slots_of(ctx, block, diagram, left)
       row = row,
       col = col,
       pad = pad,
-      width = vim.fn.strdisplaywidth(line) + pad + vim.api.nvim_strwidth(diagram.lines[index]),
+      width = vim.fn.strdisplaywidth(line) + inline_width(ctx, row) + pad + vim.api.nvim_strwidth(diagram.lines[index]),
     }
   end
   return slots
@@ -191,17 +217,22 @@ function M.draw(ctx, block)
   if not diagram then
     return "fallback", "mermaid: " .. tostring(err)
   end
+  -- A block that reaches into two contexts is drawn as a whole by the first one, which decides
+  -- for the others too: with the diagram's own marks on the lines, they would measure otherwise.
+  local key, narrow = "mermaid:" .. block.first, "mermaid:narrow:" .. block.first
+  if ctx:seen(key) then
+    return ctx:seen(narrow) and "fallback" or "drawn"
+  end
+  ctx:once(key)
   local left = vim.fn.strdisplaywidth(ctx:line(block.first):sub(1, block.col))
   local slots = slots_of(ctx, block, diagram, left)
   local limit = require("rubric.util").wrap_width(ctx.buf)
   if limit and not fits(diagram, slots, left, limit) then
     -- Wrapped, the drawing would be torn apart. Not an error: it is drawn where lines do not wrap.
+    ctx:once(narrow)
     return "fallback"
   end
-  -- A block that reaches into two contexts is drawn as a whole by the first one.
-  if ctx:once("mermaid:" .. block.first) then
-    place(ctx, block, diagram, slots, left)
-  end
+  place(ctx, block, diagram, slots, left)
   return "drawn"
 end
 

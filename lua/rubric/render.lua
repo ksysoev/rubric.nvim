@@ -119,6 +119,13 @@ function Context:once(key)
   return true
 end
 
+---Whether `key` was asked of `once()` in this draw, by any of its contexts.
+---@param key string
+---@return boolean
+function Context:seen(key)
+  return self.drawn[key] == true
+end
+
 ---The text of `row`.
 ---@param row integer 0-based
 ---@return string

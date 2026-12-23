@@ -94,7 +94,8 @@ local function diagram_at(row)
     if drawn.band or not (drawn.inline or drawn.hidden_line) then
       break
     end
-    if drawn.inline then
+    -- A hidden line may still have the bar of its quote.
+    if drawn.inline and not drawn.hidden_line then
       lines[#lines + 1] = text_of(drawn.inline.chunks)
     end
     for _, chunks in ipairs(drawn.below or {}) do
@@ -325,6 +326,48 @@ T["diagram"]["is indented with its block in a list and in a quote"] = function()
   expect_no_errors()
 end
 
+T["diagram"]["keeps the marker of the list item its block opens"] = function()
+  child.o.columns = 80
+  buffer({
+    "1. one",
+    "2. ```mermaid",
+    "   graph LR",
+    "   A --> B",
+    "   ```",
+    "",
+    "- ```mermaid",
+    "  graph LR",
+    "  C --> D",
+    "  ```",
+    "",
+    "After",
+  })
+  child.cmd("normal! G")
+  -- Three rows of diagram on four lines: the fence is the longest line, and is drawn all the
+  -- same, as the line has the item's marker.
+  eq(parts(1).hidden_line, nil)
+  eq(parts(1).hidden, { 3, 13 })
+  eq(parts(1).inline.col, 3)
+  eq(text_of(parts(1).inline.chunks), "┌───┐   ┌───┐")
+  eq(parts(2), { hidden_line = true })
+  eq(text_of(parts(3).inline.chunks), "│ A ├──►│ B │")
+  eq(text_of(parts(4).inline.chunks), "└───┘   └───┘")
+  eq(parts(6).hidden_line, nil)
+  eq(parts(7), { hidden_line = true })
+  eq(parts(8).inline ~= nil, true)
+  eq(parts(9).inline ~= nil, true)
+  local rows = vim.split(helpers.screen_text(child), "\n")
+  eq(vim.trim(rows[1]), "1. one")
+  eq(vim.trim(rows[2]), "2. ┌───┐   ┌───┐")
+  eq(vim.trim(rows[3]), "│ A ├──►│ B │")
+  eq(rows[3]:find("│ A", 1, true), 4)
+  eq(vim.trim(rows[4]), "└───┘   └───┘")
+  -- The bullet of the second item, as rubric draws it, before the diagram.
+  eq(rows[6]:match("^%S+ ┌───┐   ┌───┐%s*$") ~= nil, true)
+  eq(vim.trim(rows[7]), "│ C ├──►│ D │")
+  expect_no_errors()
+end
+
 T["diagram"]["is drawn once when two windows show parts of its block"] = function()
   child.o.lines = 30
   local lines = { "Top", "", "```mermaid", "graph TD" }
@@ -361,6 +404,10 @@ T["diagram"]["is drawn once when two windows show parts of its block"] = functio
   ]])
   -- 61 rows of diagram on the 33 lines of the block.
   eq(counts, { inline = 33, below = 1, hidden_lines = 0 })
+  -- The second range does not take the block for a code block: no band on its rows.
+  for row = 2, 34 do
+    eq(parts(row).band, nil)
+  end
 end
 
 -- A buffer of 28 lines with a Mermaid block of 7 lines at lines 9 to 15, in a window of 22
@@ -587,6 +634,21 @@ T["fallback"]["draws no diagram where setcellwidths() widens a glyph it needs"] 
   eq(parts(3), { band = BAND })
 end
 
+T["fallback"]["keeps a diagram that is too large a code block"] = function()
+  local reasons = fresh_log()
+  local lines = { "Text", "", "```mermaid", "graph TD" }
+  for index = 1, 101 do
+    lines[#lines + 1] = "N" .. index
+  end
+  lines[#lines + 1] = "```"
+  buffer(lines)
+  eq(parts(2).inline.chunks, { { "mermaid: too large to draw (101 nodes, 0 edges)", HINT_HL } })
+  eq(parts(3), { band = BAND })
+  child.cmd("normal! 4G")
+  child.cmd("normal! 1G")
+  eq(reasons(), { "mermaid: too large to draw (101 nodes, 0 edges)" })
+end
+
 T["fallback"]["logs the reason once for each text"] = function()
   local reasons = fresh_log()
   open(FALLBACK, 1)
@@ -674,6 +736,57 @@ T["width"]["counts the hidden text of the lines the diagram stands on"] = functi
       eq(parts(3), { band = BAND })
     end
   end
+end
+
+T["width"]["counts the virtual text other elements put on the lines"] = function()
+  -- The bar of a quote is inline virtual text in place of the hidden `>`: Neovim lays the line
+  -- out with both.
+  buffer({ "Text", "", "> ```mermaid", "> flowchart LR", ">   A --> B", "> ```", "", "After" })
+  eq(child.wo.wrap, true)
+  local diagram =
+    { "┌───┐   ┌───┐", "│ A ├──►│ B │", "└───┘   └───┘" }
+  -- 13 columns of diagram, on the lines of 5, 11 and 12 columns, each with a bar of 1.
+  for columns = 22, 28 do
+    child.o.columns = columns
+    child.cmd("redraw")
+    local rows = vim.split(helpers.screen_text(child), "\n")
+    if columns >= 26 then
+      eq(diagram_at(2), diagram)
+      for index, row in ipairs(diagram) do
+        eq(rows[2 + index]:find(row, 1, true) ~= nil, true)
+      end
+      -- No empty screen line in or after the diagram but the buffer's own.
+      eq(vim.trim(rows[6]), "")
+      eq(vim.trim(rows[7]), "After")
+    else
+      eq(diagram_at(2), nil)
+      eq(parts(3).band ~= nil, true)
+    end
+  end
+end
+
+T["width"]["checks again when the columns beside the text change"] = function()
+  -- 13 columns of diagram, and 8 of `graph LR` on the line its first row stands on.
+  child.o.columns = 26
+  buffer({ "Text", "", "```mermaid", "graph LR", "A --> B", "```", "", "After" })
+  eq(#diagram_at(2), 3)
+  -- Without a move of the cursor or a change of the text.
+  child.cmd("set number numberwidth=6")
+  eq(diagram_at(2), nil)
+  eq(parts(3), { band = BAND })
+  child.cmd("set nonumber")
+  eq(#diagram_at(2), 3)
+  child.cmd("set signcolumn=yes:3")
+  eq(diagram_at(2), nil)
+  child.cmd("set signcolumn=no foldcolumn=6")
+  eq(diagram_at(2), nil)
+  child.cmd("set foldcolumn=0 relativenumber")
+  eq(diagram_at(2), nil)
+  child.cmd("set norelativenumber")
+  eq(#diagram_at(2), 3)
+  child.cmd("set statuscolumn=%l\\ \\ \\ \\ \\ \\ ")
+  child.cmd("set number")
+  eq(diagram_at(2), nil)
 end
 
 T["width"]["counts the indentation of a block in a list"] = function()

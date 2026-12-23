@@ -214,16 +214,27 @@ end
 function Canvas:chunks()
   local rows = {}
   for y = 0, self.last_row do
+    local cells = self.rows[y] or {}
     ---@type rubric.mermaid.canvas.Chunk[]
     local chunks = {}
+    -- The glyphs of the run being read, joined once when it ends: a row of a large diagram has
+    -- hundreds of cells.
+    ---@type string[]
+    local glyphs = {}
+    ---@type rubric.mermaid.canvas.Kind|nil
+    local kind
     for x = 0, self.ends[y] or -1 do
-      local glyph, kind = self:get(x, y)
-      local last = chunks[#chunks]
-      if last and last[2] == kind then
-        last[1] = last[1] .. (glyph or " ")
-      else
-        chunks[#chunks + 1] = { glyph or " ", kind }
+      local cell = cells[x]
+      local cell_kind = cell and cell.kind or nil
+      if #glyphs > 0 and cell_kind ~= kind then
+        chunks[#chunks + 1] = { table.concat(glyphs), kind }
+        glyphs = {}
       end
+      kind = cell_kind
+      glyphs[#glyphs + 1] = cell and (cell.glyph or LINE_GLYPHS[cell.mask]) or " "
+    end
+    if #glyphs > 0 then
+      chunks[#chunks + 1] = { table.concat(glyphs), kind }
     end
     rows[y + 1] = chunks
   end
@@ -231,12 +242,13 @@ function Canvas:chunks()
 end
 
 ---The rows of the canvas as text, without trailing spaces.
+---@param chunks? rubric.mermaid.canvas.Chunk[][] what `chunks()` returned, when the caller has it
 ---@return string[]
-function Canvas:lines()
+function Canvas:lines(chunks)
   local lines = {}
-  for y, chunks in ipairs(self:chunks()) do
+  for y, row in ipairs(chunks or self:chunks()) do
     local parts = {}
-    for index, chunk in ipairs(chunks) do
+    for index, chunk in ipairs(row) do
       parts[index] = chunk[1]
     end
     lines[y] = table.concat(parts)

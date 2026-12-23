@@ -529,6 +529,23 @@ end
 
 T["canvas"] = MiniTest.new_set()
 
+T["canvas"]["reads its rows as runs of one kind, and as text from them"] = function()
+  local canvas = Canvas.new()
+  canvas:box(0, 0, 5, 3)
+  canvas:text(2, 1, "A", "text")
+  canvas:arrow(7, 1, "right")
+  local chunks = canvas:chunks()
+  eq(chunks, {
+    { { "┌───┐", "node" } },
+    { { "│", "node" }, { " " }, { "A", "text" }, { " " }, { "│", "node" }, { "  " }, { "►", "edge" } },
+    { { "└───┘", "node" } },
+  })
+  -- The text is read from the runs a caller has, without reading the cells again.
+  eq(canvas:lines(chunks), { "┌───┐", "│ A │  ►", "└───┘" })
+  eq(canvas:lines(), canvas:lines(chunks))
+  eq(canvas:lines({ { { "x", "text" }, { "y" } } }), { "xy" })
+end
+
 T["canvas"]["draws corners, junctions and crossings by the lines that meet"] = function()
   local canvas = Canvas.new()
   canvas:box(0, 0, 5, 3)
@@ -962,6 +979,70 @@ end
 T["render()"]["does not draw another diagram type or an empty block"] = function()
   eq({ mermaid.render("sequenceDiagram\n  Alice->>Bob: Hi") }, { nil, '"sequenceDiagram" is not supported' })
   eq({ mermaid.render("") }, { nil, "the diagram is empty" })
+end
+
+-- The source of a chain of `nodes` nodes with long edges added until there are `edges` edges,
+-- the longest first: forward, or `back` to the start of the chain, each closing a cycle. Long
+-- edges cross many ranks, which is what a layout takes longest for.
+local function long_edges(direction, nodes, edges, back)
+  local lines = { "graph " .. direction }
+  for index = 1, nodes - 1 do
+    lines[#lines + 1] = ("N%d --> N%d"):format(index, index + 1)
+  end
+  local span = nodes - 1
+  while #lines - 1 < edges do
+    for index = 1, nodes - span do
+      if #lines - 1 < edges then
+        local from, to = index, index + span
+        lines[#lines + 1] = ("N%d --> N%d"):format(back and to or from, back and from or to)
+      end
+    end
+    span = span - 1
+  end
+  return table.concat(lines, "\n")
+end
+
+T["render()"]["does not draw a graph with too many nodes or edges"] = function()
+  eq(mermaid.MAX_NODES, 100)
+  eq(mermaid.MAX_EDGES, 100)
+  local nodes = { "graph TD" }
+  for index = 1, mermaid.MAX_NODES do
+    nodes[#nodes + 1] = "N" .. index
+  end
+  local diagram = mermaid.render(table.concat(nodes, "\n"))
+  eq(diagram ~= nil, true)
+  nodes[#nodes + 1] = "Last"
+  eq({ mermaid.render(table.concat(nodes, "\n")) }, { nil, "too large to draw (101 nodes, 0 edges)" })
+  -- 30 nodes: enough pairs for more than 100 edges.
+  eq(mermaid.render(long_edges("LR", 30, mermaid.MAX_EDGES)) ~= nil, true)
+  local before = #log_lines()
+  local source = long_edges("LR", 30, mermaid.MAX_EDGES + 1)
+  eq({ mermaid.render(source) }, { nil, "too large to draw (30 nodes, 101 edges)" })
+  eq({ mermaid.render(source) }, { nil, "too large to draw (30 nodes, 101 edges)" })
+  -- Logged like any other reason: once for the text.
+  eq(#log_lines(), before + 1)
+end
+
+T["render()"]["draws the largest graphs it accepts without a long pause"] = function()
+  -- The slowest graphs found for the limits: about 170 ms each on a developer's machine. The
+  -- bound leaves room for a slow CI runner, and still fails for a layout that takes seconds.
+  local cases = {
+    { "TD", 40, true },
+    { "LR", 30, true },
+    { "LR", 60, false },
+    { "TD", mermaid.MAX_NODES, false },
+  }
+  for _, case in ipairs(cases) do
+    local source = long_edges(case[1], case[2], mermaid.MAX_EDGES, case[3])
+    local start = vim.uv.hrtime()
+    local diagram, err = mermaid.render(source)
+    local elapsed = (vim.uv.hrtime() - start) / 1e6
+    assert(diagram, err)
+    eq(#diagram.lines, diagram.height)
+    if elapsed > 1000 then
+      error(("drawing %d nodes and %d edges took %.0f ms"):format(case[2], mermaid.MAX_EDGES, elapsed), 0)
+    end
+  end
 end
 
 T["render()"]["lists the diagram types it draws"] = function()

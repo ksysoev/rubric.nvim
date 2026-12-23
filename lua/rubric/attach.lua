@@ -241,11 +241,22 @@ local function create_global_autocmds()
   add("ColorScheme", function()
     require("rubric.highlights").setup()
   end)
-  -- What fits a window depends on 'wrap': a Mermaid diagram wider than the window is drawn only
-  -- when lines do not wrap. And none is drawn while 'ambiwidth' makes its glyphs two cells wide.
+  -- What fits a window depends on 'wrap' and on the columns beside the text: a Mermaid diagram
+  -- wider than the window's text area is drawn only when lines do not wrap. And none is drawn
+  -- while 'ambiwidth' makes its glyphs two cells wide. (A sign column that appears by itself
+  -- sets no option.)
   vim.api.nvim_create_autocmd("OptionSet", {
     group = global_group,
-    pattern = { "wrap", "ambiwidth" },
+    pattern = {
+      "wrap",
+      "ambiwidth",
+      "number",
+      "relativenumber",
+      "numberwidth",
+      "signcolumn",
+      "foldcolumn",
+      "statuscolumn",
+    },
     callback = render_visible,
   })
 end

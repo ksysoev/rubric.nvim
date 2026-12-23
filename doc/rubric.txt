@@ -251,7 +251,8 @@ after the indentation and the quote bars; with 'number' those rows show the
 numbers of the lines they stand on. The rows of a diagram taller than its
 block follow as virtual lines below the block's last line. A diagram shorter
 than its block stands on the block's shortest lines, and the others take no
-room on the screen.
+room on the screen; the line with the marker of a list item the block opens
+always stays.
 
 Anything rubric cannot draw stays a code block (|rubric-code|), with a short
 reason in place of the label on its opening line, whatever `code.label`
@@ -269,14 +270,21 @@ its text, hidden text included: so each row of the diagram must fit the
 window together with the source line it stands on, and a diagram narrower
 than the window may stay a code block too when the lines of its source are
 long. In a window with 'nowrap' it is drawn whatever its width, and scrolls
-sideways with the text. This is decided again when 'wrap' is set and when a
-window is resized.
+sideways with the text. This is decided again when a window is resized and
+when 'wrap' or an option that takes columns from the text is set ('number',
+'relativenumber', 'numberwidth', 'signcolumn', 'foldcolumn',
+'statuscolumn').
 
 A diagram needs box-drawing characters and arrowheads that are one screen
 cell wide. Where they are two ('ambiwidth' set to "double", or a
 |setcellwidths()| that widens them), no diagram is drawn: every block stays
 a code block with the reason `mermaid: needs single-width box characters`,
 which is logged once.
+
+A diagram of more than 100 nodes or more than 100 edges is not drawn: it
+stays a code block with the reason `mermaid: too large to draw (120 nodes,
+90 edges)`. A diagram is laid out while the editor waits, and one much
+larger than that would take seconds.
 
 Drawing is immediate, and a drawn diagram is kept until the text of its
 block changes. See |rubric-config-mermaid|; `:checkhealth rubric` lists the

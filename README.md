@@ -102,6 +102,8 @@ shows as
 - A diagram wider than the window stays a code block while the window wraps its lines; with `nowrap` it is drawn,
   and scrolls sideways with the text. Neovim wraps a line by its hidden text too, so with `wrap` each row of the
   diagram must fit the window together with the source line it stands on.
+- A diagram of more than 100 nodes or 100 edges stays a code block (`mermaid: too large to draw (…)`): it is laid
+  out while the editor waits.
 - Diagrams need box-drawing characters that are one cell wide: with `ambiwidth=double` (or a `setcellwidths()` that
   widens them) the blocks stay code blocks, with the reason `mermaid: needs single-width box characters`.
 - Where two lines cross, one passes over the other (`─│─`); a `┼` is a junction of one line.
