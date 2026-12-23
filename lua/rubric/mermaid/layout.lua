@@ -831,18 +831,23 @@ end
 local function split_part(part, taken)
   local first, last = span(part)
   local middle = math.floor((first + last) / 2)
+  -- Never before the first cross position: the drawing starts there, and a line before it would
+  -- be outside the canvas.
+  local function free(place)
+    return place >= 0 and not taken[place]
+  end
   -- Next to no stub either, when there is such a place: two lines side by side are hard to tell
   -- apart.
-  local function crowded(place)
-    return taken[place - 1] or taken[place] or taken[place + 1]
+  local function roomy(place)
+    return free(place) and not taken[place - 1] and not taken[place + 1]
   end
   local link
   for step = 0, last - first do
-    link = link or (not crowded(middle + step) and middle + step) or (not crowded(middle - step) and middle - step)
+    link = link or (roomy(middle + step) and middle + step) or (roomy(middle - step) and middle - step)
   end
   local step = 0
   while not link do
-    link = (not taken[middle + step] and middle + step) or (not taken[middle - step] and middle - step) or nil
+    link = (free(middle + step) and middle + step) or (free(middle - step) and middle - step) or nil
     step = step + 1
   end
   taken[link] = true

@@ -508,6 +508,36 @@ T["reveal"]["draws the diagram again when the cursor leaves the block"] = functi
   eq(diagram_at(2), TD_LINES)
 end
 
+T["reveal"]["stays when an option of another window is set"] = function()
+  open(TD, 5)
+  local function revealed()
+    for row = 2, 8 do
+      eq(parts(row), { band = BAND })
+    end
+  end
+  revealed()
+  -- A window on another buffer: Neovim makes it the current one while its option is set.
+  child.cmd("botright new")
+  local other = child.api.nvim_get_current_win()
+  child.cmd("wincmd p")
+  for option, value in pairs({ wrap = false, number = true, signcolumn = "yes", list = true }) do
+    child.lua([[vim.wo[select(1, ...)][select(2, ...)] = select(3, ...)]], { other, option, value })
+    revealed()
+  end
+  -- A second window on the buffer itself, with its cursor outside the block.
+  child.cmd("split")
+  other = child.api.nvim_get_current_win()
+  child.cmd("normal! gg")
+  eq(#diagram_at(2), 13)
+  child.cmd("wincmd p")
+  revealed()
+  child.lua([[vim.wo[...].number = true]], { other })
+  revealed()
+  child.lua([[vim.wo[...].wrap = false]], { other })
+  revealed()
+  expect_no_errors()
+end
+
 T["reveal"]["shows the source in insert mode too"] = function()
   open(TD, 1)
   child.cmd("normal! 6G")
@@ -787,6 +817,83 @@ T["width"]["checks again when the columns beside the text change"] = function()
   child.cmd("set statuscolumn=%l\\ \\ \\ \\ \\ \\ ")
   child.cmd("set number")
   eq(diagram_at(2), nil)
+end
+
+T["width"]["draws once for the options set at a time"] = function()
+  child.o.columns = 26
+  buffer({ "Text", "", "```mermaid", "graph LR", "A --> B", "```", "", "After" })
+  eq(#diagram_at(2), 3)
+  child.lua([[
+    local render = require("rubric.render")
+    local original = render.render
+    _G.draws = 0
+    render.render = function(...)
+      _G.draws = _G.draws + 1
+      return original(...)
+    end
+  ]])
+  child.cmd("set number numberwidth=6 signcolumn=yes list")
+  eq(diagram_at(2), nil)
+  eq(child.lua_get("_G.draws"), 1)
+  -- An option of a window that shows no rendered buffer draws nothing.
+  child.cmd("botright new")
+  child.lua([[_G.draws = 0]])
+  child.cmd("setlocal number nowrap")
+  child.cmd("redraw")
+  eq(child.lua_get("_G.draws"), 0)
+  -- But for an option that is not a window's own.
+  child.cmd("set ambiwidth=single")
+  child.cmd("redraw")
+  eq(child.lua_get("_G.draws"), 1)
+end
+
+T["width"]["leaves a cell for the end of line that 'list' shows"] = function()
+  -- 13 columns of diagram, and 8 of `graph LR` on the line its first row stands on.
+  child.o.columns = 21
+  buffer({ "Text", "", "```mermaid", "graph LR", "A --> B", "```", "", "After" })
+  local diagram =
+    { "┌───┐   ┌───┐", "│ A ├──►│ B │", "└───┘   └───┘" }
+  eq(diagram_at(2), diagram)
+  -- The `$` after the line would be the cell that wraps it.
+  child.cmd("set list listchars=eol:$")
+  eq(diagram_at(2), nil)
+  eq(parts(3), { band = BAND })
+  child.o.columns = 22
+  child.cmd("redraw")
+  eq(diagram_at(2), diagram)
+  local rows = vim.split(helpers.screen_text(child), "\n")
+  eq(vim.trim(rows[2]), "$")
+  eq(vim.trim(rows[3]), diagram[1] .. "$")
+  eq(vim.trim(rows[4]), diagram[2] .. "$")
+  eq(vim.trim(rows[5]), diagram[3] .. "$")
+  eq(vim.trim(rows[6]), "$")
+  eq(vim.trim(rows[7]), "After$")
+  -- Other 'listchars' take no cell at the end.
+  child.o.columns = 21
+  child.cmd("set listchars=tab:>-")
+  eq(diagram_at(2), diagram)
+  child.cmd("setlocal listchars=eol:$")
+  eq(diagram_at(2), nil)
+  child.cmd("set nolist")
+  eq(diagram_at(2), diagram)
+end
+
+T["width"]["is that of the windows of the current tab page"] = function()
+  child.o.columns = 26
+  buffer({ "Text", "", "```mermaid", "graph LR", "A --> B", "```", "", "After" })
+  eq(#diagram_at(2), 3)
+  -- A narrow window on the buffer in another tab page: there, the diagram does not fit.
+  child.cmd("tab split")
+  child.cmd("vsplit")
+  child.cmd("vertical resize 10")
+  child.cmd("redraw")
+  eq(child.wo.wrap, true)
+  eq(diagram_at(2), nil)
+  -- Back in the first tab page, it does.
+  child.cmd("tabprevious")
+  child.cmd("redraw")
+  eq(#diagram_at(2), 3)
+  expect_no_errors()
 end
 
 T["width"]["counts the indentation of a block in a list"] = function()

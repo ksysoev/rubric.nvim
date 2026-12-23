@@ -270,10 +270,12 @@ its text, hidden text included: so each row of the diagram must fit the
 window together with the source line it stands on, and a diagram narrower
 than the window may stay a code block too when the lines of its source are
 long. In a window with 'nowrap' it is drawn whatever its width, and scrolls
-sideways with the text. This is decided again when a window is resized and
-when 'wrap' or an option that takes columns from the text is set ('number',
-'relativenumber', 'numberwidth', 'signcolumn', 'foldcolumn',
-'statuscolumn').
+sideways with the text. With 'list' and an `eol` in 'listchars', a line
+needs one more column, for the cell at its end. The windows of the current
+tab page count. This is decided again when a window is resized or entered
+and when 'wrap' or an option that takes columns from the text is set
+('number', 'relativenumber', 'numberwidth', 'signcolumn', 'foldcolumn',
+'statuscolumn', 'list', 'listchars').
 
 A diagram needs box-drawing characters and arrowheads that are one screen
 cell wide. Where they are two ('ambiwidth' set to "double", or a

@@ -149,15 +149,16 @@ end
 ---@param slots rubric.elements.mermaid.Slot[]
 ---@param left integer the screen column the block starts at
 ---@param limit integer
+---@param eol integer the screen columns of what 'list' shows at the end of a line: 1 or 0
 ---@return boolean
-local function fits(diagram, slots, left, limit)
+local function fits(diagram, slots, left, limit, eol)
   if left + diagram.width > limit then
     return false
   end
   -- Neovim wraps a line by all of its text, the hidden source included: a line that is too long
   -- with it would take a second, empty screen line in the middle of the drawing.
   for _, slot in ipairs(slots) do
-    if slot.width > limit then
+    if slot.width + eol > limit then
       return false
     end
   end
@@ -226,8 +227,9 @@ function M.draw(ctx, block)
   ctx:once(key)
   local left = vim.fn.strdisplaywidth(ctx:line(block.first):sub(1, block.col))
   local slots = slots_of(ctx, block, diagram, left)
-  local limit = require("rubric.util").wrap_width(ctx.buf)
-  if limit and not fits(diagram, slots, left, limit) then
+  local util = require("rubric.util")
+  local limit = util.wrap_width(ctx.buf)
+  if limit and not fits(diagram, slots, left, limit, util.shows_eol(ctx.buf) and 1 or 0) then
     -- Wrapped, the drawing would be torn apart. Not an error: it is drawn where lines do not wrap.
     ctx:once(narrow)
     return "fallback"

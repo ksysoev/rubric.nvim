@@ -749,11 +749,45 @@ local function read_edges(canvas, boxes)
   return edges
 end
 
+-- The drawing of `canvas` as it is shown: its cells read back from the rows it gives out, not
+-- from the cells the layout drew. A cell the rows leave out (one drawn before the first row or
+-- column) is not there.
+local function printed(canvas)
+  local grid = {}
+  for y, chunks in ipairs(canvas:chunks()) do
+    local row, x = {}, 0
+    for _, chunk in ipairs(chunks) do
+      for _, glyph in ipairs(vim.fn.split(chunk[1], "\\zs")) do
+        if chunk[2] then
+          row[x] = { glyph, chunk[2] }
+        end
+        x = x + 1
+        if vim.api.nvim_strwidth(glyph) == 2 then
+          row[x] = { "", chunk[2] }
+          x = x + 1
+        end
+      end
+    end
+    grid[y - 1] = row
+  end
+  return {
+    get = function(_, x, y)
+      local cell = grid[y] and grid[y][x]
+      if cell then
+        return cell[1], cell[2]
+      end
+      return nil, nil
+    end,
+  }
+end
+
 -- What is wrong with the drawing of `graph`, or nil: two boxes that overlap, a box whose border
 -- is broken or that has a line through it, a label outside its box, a row wider than the width
--- the canvas reports, or edges other than the graph's.
+-- the canvas reports, or edges other than the graph's. All of it is read from the drawing as it
+-- is shown.
 local function problem(graph)
-  local canvas, boxes = layout.draw(graph)
+  local drawn, boxes = layout.draw(graph)
+  local canvas = printed(drawn)
   for index, box in ipairs(boxes) do
     for other = index + 1, #boxes do
       local b = boxes[other]
@@ -785,8 +819,8 @@ local function problem(graph)
       return ("the label of %s is not in its box"):format(box.id)
     end
   end
-  for _, line in ipairs(canvas:lines()) do
-    if vim.api.nvim_strwidth(line) > canvas:width() or line:find(" $") then
+  for _, line in ipairs(drawn:lines()) do
+    if vim.api.nvim_strwidth(line) > drawn:width() or line:find(" $") then
       return ("the row %q is wider than the canvas says, or ends in a space"):format(line)
     end
   end
@@ -843,6 +877,57 @@ for _, direction in ipairs({ "TB", "BT", "LR", "RL" }) do
       end
     end
   end
+end
+
+-- A small graph with about as many edges as pairs of nodes: most of them close a cycle.
+local function cyclic_graph(random, direction)
+  local graph = Graph.new(direction)
+  local count = random(5, 8)
+  for index = 1, count do
+    graph:add_node("N" .. index)
+  end
+  for _ = 1, random(count, 2 * count) do
+    local from, to = random(1, count), random(1, count)
+    if from ~= to then
+      graph:add_edge("N" .. from, "N" .. to)
+    end
+  end
+  return graph
+end
+
+for _, direction in ipairs({ "LR", "RL" }) do
+  T["invariants"]["hold for many small graphs with cycles drawn " .. direction] = function()
+    -- A line of a cycle that is led around the others must stay on the canvas: about one such
+    -- graph in a hundred once had it cut off at the top.
+    local seed = 20261224
+    local function random(low, high)
+      seed = (seed * 1103515245 + 12345) % 2147483648
+      return low + math.floor(seed / 65536) % (high - low + 1)
+    end
+    for _ = 1, 600 do
+      local graph = cyclic_graph(random, direction)
+      local found = problem(graph)
+      if found then
+        error(("%s (%s)\n%s"):format(found, describe(graph), table.concat(layout.draw(graph):lines(), "\n")), 0)
+      end
+    end
+  end
+end
+
+T["invariants"]["hold for a line that is led around the others"] = function()
+  local source = "flowchart LR\nN1 --> N5\nN1 --> N4\nN4 --> N5\nN3 --> N1\nN5 --> N3\nN2 --> N4"
+  for _, direction in ipairs({ "LR", "RL", "TB", "BT" }) do
+    local graph = assert(flowchart.parse(vim.split(source:gsub("LR", direction), "\n", { plain = true })))
+    eq(problem(graph), nil)
+  end
+  -- Nothing is drawn above the first row: the link between the two halves of a line stays below.
+  local canvas, boxes = draw(source)
+  local top = math.huge
+  for _, box in ipairs(boxes) do
+    top = math.min(top, box.y)
+  end
+  eq(canvas:lines()[1], "       ┌──────────┐")
+  eq(top, 1)
 end
 
 T["invariants"]["hold for the diagrams of the other cases"] = function()

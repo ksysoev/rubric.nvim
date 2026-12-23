@@ -55,22 +55,50 @@ function M.error_line(context, err)
   return ("%s: %s"):format(context, line)
 end
 
----The number of screen columns of the narrowest window that shows `buf` and wraps its lines,
----or nil when none wraps. Virtual text is wrapped like text: a band padded past that width
----would take a second screen line, and a diagram wider than it would be torn.
+---The windows of the current tab page that show `buf` and wrap its lines. Not those of other
+---tab pages: what is drawn is fitted to the windows in sight, and again when a tab page is
+---entered.
+---@param buf integer
+---@return integer[]
+local function wrapping_windows(buf)
+  local wins = {}
+  local tab = vim.api.nvim_get_current_tabpage()
+  for _, win in ipairs(vim.fn.win_findbuf(buf)) do
+    if vim.api.nvim_win_get_tabpage(win) == tab and vim.wo[win].wrap then
+      wins[#wins + 1] = win
+    end
+  end
+  return wins
+end
+
+---The number of screen columns of the narrowest window of the current tab page that shows `buf`
+---and wraps its lines, or nil when none wraps. Virtual text is wrapped like text: a band padded
+---past that width would take a second screen line, and a diagram wider than it would be torn.
 ---@param buf integer
 ---@return integer|nil
 function M.wrap_width(buf)
   ---@type integer|nil
   local width
-  for _, win in ipairs(vim.fn.win_findbuf(buf)) do
-    if vim.wo[win].wrap then
-      local info = vim.fn.getwininfo(win)[1]
-      local columns = vim.api.nvim_win_get_width(win) - (info and info.textoff or 0)
-      width = math.min(width or columns, columns)
-    end
+  for _, win in ipairs(wrapping_windows(buf)) do
+    local info = vim.fn.getwininfo(win)[1]
+    local columns = vim.api.nvim_win_get_width(win) - (info and info.textoff or 0)
+    width = math.min(width or columns, columns)
   end
   return width
+end
+
+---Whether a window of the current tab page that shows `buf` and wraps its lines shows the ends
+---of lines too ('list' with an `eol` in 'listchars'): a line then takes one screen cell more.
+---@param buf integer
+---@return boolean
+function M.shows_eol(buf)
+  for _, win in ipairs(wrapping_windows(buf)) do
+    local listchars = vim.api.nvim_get_option_value("listchars", { win = win })
+    if vim.wo[win].list and ("," .. listchars):find(",eol:", 1, true) then
+      return true
+    end
+  end
+  return false
 end
 
 return M

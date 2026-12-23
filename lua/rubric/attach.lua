@@ -131,6 +131,31 @@ local function render_visible()
   end
 end
 
+---The options whose value in one window, or for all of Neovim, changes what is drawn in others:
+---a global one and one that is global unless a window has its own.
+---@type table<string, boolean>
+local SHARED_OPTIONS = { ambiwidth = true, listchars = true }
+
+local options_pending = false
+
+---An option that changes what fits a window was set: draw the rendered buffers again, once for
+---all the options set at a time. Later, not now: while an option of another window is set
+---(`vim.wo[win]`), Neovim makes that window the current one for a moment, and a draw would take
+---its cursor for the one that reveals a line. Nothing is drawn for an option of a window that
+---shows no rendered buffer.
+---@param option string
+local function on_option_set(option)
+  local buf = vim.api.nvim_win_get_buf(vim.api.nvim_get_current_win())
+  if options_pending or not (SHARED_OPTIONS[option] or attached[buf]) then
+    return
+  end
+  options_pending = true
+  vim.schedule(function()
+    options_pending = false
+    render_visible()
+  end)
+end
+
 ---Windows in a WinScrolled or WinResized event (`v:event` keys that are window ids).
 local function event_windows()
   local wins = {}
@@ -241,10 +266,10 @@ local function create_global_autocmds()
   add("ColorScheme", function()
     require("rubric.highlights").setup()
   end)
-  -- What fits a window depends on 'wrap' and on the columns beside the text: a Mermaid diagram
-  -- wider than the window's text area is drawn only when lines do not wrap. And none is drawn
-  -- while 'ambiwidth' makes its glyphs two cells wide. (A sign column that appears by itself
-  -- sets no option.)
+  -- What fits a window depends on 'wrap', on the columns beside the text and on the cell 'list'
+  -- shows at the end of a line: a Mermaid diagram wider than the window's text area is drawn
+  -- only when lines do not wrap. And none is drawn while 'ambiwidth' makes its glyphs two cells
+  -- wide. (A sign column that appears by itself sets no option.)
   vim.api.nvim_create_autocmd("OptionSet", {
     group = global_group,
     pattern = {
@@ -256,8 +281,12 @@ local function create_global_autocmds()
       "signcolumn",
       "foldcolumn",
       "statuscolumn",
+      "list",
+      "listchars",
     },
-    callback = render_visible,
+    callback = function(args)
+      on_option_set(args.match)
+    end,
   })
 end
 
