@@ -10,7 +10,8 @@
 --- buffer anew (the cursor line of the current window is the one that shows its original text).
 --- See |rubric-activation|.
 --- A rendered buffer also loses the conceals of Neovim's own Markdown highlighting
---- (lua/rubric/conceals.lua), until it is detached.
+--- (lua/rubric/conceals.lua for tree-sitter, lua/rubric/legacy_conceals.lua for the syntax file),
+--- until it is detached.
 
 local M = {}
 
@@ -22,6 +23,7 @@ M.DEBOUNCE_MS = 100
 ---@field reveal? integer|false row revealed by the last draw (false: none)
 ---@field auto boolean enabled because of its filetype, rather than by :Rubric enable
 ---@field conceals_pending? boolean a `conceals.apply()` is scheduled
+---@field syntax_pending? boolean a `legacy_conceals.apply()` is scheduled, or runs
 ---@field limit? integer|false the width the buffer's lines wrap at (`util.wrap_width()`) at the last draw (false: no window wraps them)
 ---@field limit_pending? boolean a draw for another such width is scheduled
 ---@field watched? boolean the changes of its text are watched (watch_text())
@@ -65,6 +67,26 @@ local function strip_conceals(buf, state)
   if owns_conceals(buf, state) then
     require("rubric.conceals").apply(buf)
   end
+end
+
+---Turn the conceals of the Markdown syntax file off in `buf`, once the current command is over.
+---Not at once: `Syntax` autocommands may come before Neovim's own, which loads the syntax, and
+---cannot load it again; and tree-sitter highlighting may start right after the syntax was loaded
+---(Neovim 0.12), which then has no use for it. `syntax_pending` stays set while the syntax is
+---loaded again, so the `Syntax` event of that does not ask for another time.
+---@param buf integer
+local function strip_syntax_later(buf)
+  local state = attached[buf]
+  if not state or state.syntax_pending then
+    return
+  end
+  state.syntax_pending = true
+  vim.schedule(function()
+    if attached[buf] == state and vim.api.nvim_buf_is_loaded(buf) and owns_conceals(buf, state) then
+      require("rubric.legacy_conceals").apply(buf)
+    end
+    state.syntax_pending = nil
+  end)
 end
 
 local function render(buf)
@@ -348,6 +370,14 @@ local function create_global_autocmds()
       require("rubric.render").forget(args.buf)
     end,
   })
+  -- The syntax of a buffer was loaded, with its conceals: a filetype was set, `:syntax on`,
+  -- `vim.treesitter.stop()`.
+  vim.api.nvim_create_autocmd("Syntax", {
+    group = global_group,
+    callback = function(args)
+      strip_syntax_later(args.buf)
+    end,
+  })
   vim.api.nvim_create_autocmd("WinClosed", {
     group = global_group,
     callback = function(args)
@@ -459,8 +489,10 @@ function M.detach(buf, unloading)
   require("rubric.keymaps").remove(buf)
   if unloading then
     require("rubric.conceals").forget(buf)
+    require("rubric.legacy_conceals").forget(buf)
   else
     require("rubric.conceals").restore(buf)
+    require("rubric.legacy_conceals").restore(buf)
   end
   if vim.api.nvim_buf_is_valid(buf) then
     sync_windows(buf)
@@ -495,6 +527,7 @@ function M.enable(buf, auto)
     -- A special buffer the user now enabled loses Neovim's conceals (owns_conceals()), and gets
     -- what is not drawn while it keeps them (tables).
     strip_conceals(buf, state)
+    strip_syntax_later(buf)
     if not state.watched and vim.api.nvim_buf_is_loaded(buf) then
       -- The text may have changed unseen meanwhile.
       watch_text(buf, state)
@@ -520,6 +553,7 @@ function M.enable(buf, auto)
   require("rubric.keymaps").apply(buf)
   sync_windows(buf)
   render(buf)
+  strip_syntax_later(buf)
   -- Once more after the other FileType autocommands: one of them may start tree-sitter
   -- highlighting (Neovim's Markdown filetype plugin does), which would otherwise keep its
   -- conceals until the next draw.
