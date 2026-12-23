@@ -65,6 +65,12 @@ Editing:
   runs where rubric has nothing to do. A buffer-local mapping of a key is used instead of rubric's. Turn the keys off
   with `keymaps = { list_enter = false, list_below = false, list_above = false }`, or map
   `<Plug>(rubric-list-enter)`, `<Plug>(rubric-list-below)` and `<Plug>(rubric-list-above)` yourself.
+- Leaving insert mode in a pipe table aligns it in the source: every cell is padded to the width of its column, the
+  delimiter row is widened and keeps its alignment colons, and missing pipes and cells are added. Wide characters
+  (CJK, emoji) count as two columns. The cursor stays in its cell, and the alignment is an undo step of its own:
+  `u` takes it back and keeps what was typed. `tables.auto_align = false` turns it off.
+- `:Rubric table align` aligns the table under the cursor, and with a range every table in it:
+  `:%Rubric table align`. It works in any buffer.
 
 Commands and window options:
 
@@ -209,6 +215,7 @@ require("rubric").setup({
     },
     highlight = "RubricTableBorder",
     header_highlight = "RubricTableHeader", -- the header's text
+    auto_align = true, -- align the table under the cursor when insert mode is left
   },
   -- The keys of the editing helpers, set in rendered buffers: a key, or false for no key.
   keymaps = {

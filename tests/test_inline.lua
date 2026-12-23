@@ -363,6 +363,66 @@ T["matches a label that ends with an escaped bracket"] = function()
   })
 end
 
+-- What a footnote's definition can look like. The parser reads all but the last as the definition
+-- of a link's label.
+local FOOTNOTE_DEFINITIONS = {
+  { kind = "one word", text = "word" },
+  { kind = "a bare URL", text = "https://example.com" },
+  { kind = "a URL with a title", text = 'https://example.com "Title"' },
+  { kind = "several words", text = "Some words of text." },
+}
+
+T["leaves footnote references raw"] = MiniTest.new_set()
+
+for _, case in ipairs(FOOTNOTE_DEFINITIONS) do
+  T["leaves footnote references raw"]["defined as " .. case.kind] = function()
+    -- The normal link on the last row shows that the buffer is rendered.
+    open_lines({
+      "One[^1] and named[^note].",
+      "Two[^1][^note] and three[^1][^note][^1].",
+      "[text][^1] [^1][r] [^1][] ![^1] ![alt][^1] ![^1][r] ![^1][]",
+      "[r]",
+      "",
+      "[^1]: " .. case.text,
+      "",
+      "[^note]: " .. case.text,
+      "",
+      "[r]: url",
+    })
+    eq(marks(0), {})
+    eq(marks(1), {})
+    eq(marks(2), {})
+    eq(helpers.mark_rows(child), { 3 })
+    -- Back to the top of the file, with the cursor on a blank line.
+    child.cmd("normal! gg5G")
+    eq(screen_rows(2), { "One[^1] and named[^note].", "Two[^1][^note] and three[^1][^note][^1]." })
+  end
+end
+
+T["renders a reference link next to a footnote reference"] = function()
+  open_lines({ "text[^1] and [t][r]", "", "[^1]: word", "[r]: url" })
+  eq(marks(0), {
+    "13-14 conceal",
+    "13 glyph [↗ ] RubricLink",
+    "14-15 RubricLink",
+    "15-19 conceal",
+  })
+end
+
+T["renders an inline link and image whose text starts with a caret"] = function()
+  open_lines({ "[^up](https://example.com) ![^up](a.png)", "", "[^up]: word" })
+  eq(marks(0), {
+    "0-1 conceal",
+    "0 glyph [↗ ] RubricLink",
+    "1-4 RubricLink",
+    "4-26 conceal",
+    "27-29 conceal",
+    "27 glyph [▨ ] RubricImage",
+    "29-32 RubricImage",
+    "32-40 conceal",
+  })
+end
+
 T["shows autolinks as a glyph and their address"] = function()
   open_inline(18)
   -- Auto <http://example.com> and <a@b.c>.
