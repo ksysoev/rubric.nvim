@@ -55,9 +55,11 @@ two windows the cursor line of the current window is the one shown raw, in
 both windows.
 
 Only the lines the windows show, plus 100 lines around them, are drawn;
-scrolling draws the new lines. After an edit the buffer is drawn again
-100 ms after the last change. rubric parses in the background, so its own
-work does not block the editor.
+scrolling draws the new lines. After a change of its text the buffer is drawn
+again 100 ms after the last change: an edit, but also a change made from
+elsewhere while the buffer is shown in another window (a plugin, an LSP
+edit, a reload of a file changed on disk). rubric parses in the background,
+so its own work does not block the editor.
 
 Headings ~
 An ATX heading (`#` to `######`) shows its level's glyph in place of its `#`
