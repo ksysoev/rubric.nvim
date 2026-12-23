@@ -377,6 +377,41 @@ local function get_parser(buf)
   return own_parsers[buf]
 end
 
+---Whether `query` has the pattern of queries/markdown/injections.scm.
+---@param query vim.treesitter.Query|nil
+---@return boolean
+local function reads_all_names(query)
+  return type(query) == "table" and vim.list_contains(query.captures, "_rubric")
+end
+
+---Make the parser of `buf` read the block languages that queries/markdown/injections.scm adds
+---(`c++`, `{.python}`). A parser made before rubric was on 'runtimepath' (a lazy-loaded plugin)
+---keeps the injection query of that time, and nothing public replaces it: the field is private,
+---hence the pcall. Such a parser would go on without colors for these blocks.
+---@param buf integer
+---@return boolean changed whether the query was replaced: the buffer must be parsed again
+function M.sync_injections(buf)
+  local ok, changed = pcall(function()
+    local parser = get_parser(buf) --[[@as table]]
+    if not parser or reads_all_names(parser._injection_query) then
+      return false
+    end
+    local query = vim.treesitter.query.get("markdown", "injections")
+    if not reads_all_names(query) then
+      -- Neovim keeps a query it has read; it misses a 'runtimepath' changed in an autocommand.
+      ---@diagnostic disable-next-line: undefined-field
+      vim.treesitter.query.get:clear("markdown", "injections")
+      query = vim.treesitter.query.get("markdown", "injections")
+    end
+    if not reads_all_names(query) then
+      return false
+    end
+    parser._injection_query = query
+    return true
+  end)
+  return ok and changed
+end
+
 ---Make the next parse of `buf` start over, injected languages included: a code block parsed
 ---before its language got an alias (lua/rubric/languages.lua) has no injected tree until then.
 ---@param buf integer

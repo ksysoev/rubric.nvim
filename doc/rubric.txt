@@ -177,7 +177,6 @@ Tree-sitter comes first: the fallback colors nothing in a block whose
 language has a parser. A parser installed later is noticed when `setup()` is
 called or a buffer is enabled, and takes over from then on. The aliases
 apply (|rubric-code-aliases|): `py` is colored as `python`, `rs` as `rust`.
-A name that Neovim cannot look up (`c++`, `{.python}`) stays uncolored.
 
 The syntax file is looked for under these names, in order: an alias you
 wrote for the name yourself in `code.aliases`, the name as written, the
@@ -224,6 +223,9 @@ that reads the block. The defaults:
   viml, vimscript           vim
   jsonc                     json
   docker                    dockerfile
+  c++                       cpp
+  c#                        c_sharp
+  f#                        fsharp
 
 Add your own, or remove a default with `false`, in `code.aliases`
 (|rubric-config-code|). rubric installs no parsers: an alias works when its
@@ -242,10 +244,21 @@ after rubric made it. An alias is taken back in the same way once a parser
 of its name is installed. With `code.enabled = false` nothing is registered,
 and what was is taken back.
 
-Neovim only looks up a language made of letters, digits and `_`, after
-lowering its case and turning `-` into `_`. A block tagged `objective-c` is
-found under `objective_c`; one tagged `c++`, `c#` or `{.python}` cannot be
-mapped, and shows as a block with no language.
+A name is made of letters, digits, `_`, `+` and `#`. It is matched in any
+case, with `-` as `_`: a block tagged `objective-c` is found under
+`objective_c`. A block tagged with a Pandoc class, `{.python}`, has the
+language `python`, whatever attributes follow the class; the label leaves the
+dot out, and `{.mermaid}` is a Mermaid block (|rubric-mermaid|). The class
+must come first and right after the brace: `{ .python }` and `{#id .python}`
+show as a block with no language, and so does a name with any other
+character.
+
+Neovim's own injection rejects a name with `+`, `#` or `.`. rubric extends
+its query for Markdown (`queries/markdown/injections.scm`) to rewrite these
+names to ones Neovim takes: `+` as `_plus`, `#` as `_hash`, no leading dot.
+So `c++` is registered as `c_plus_plus`. Like the registration, the query
+holds for every Markdown buffer, rendered or not; `code.enabled = false`
+does not take it back, so `{.python}` keeps its tree-sitter colors.
 
                                                               *rubric-mermaid*
 Mermaid diagrams ~
@@ -739,6 +752,7 @@ Defaults: >lua
           cs = "c_sharp", csharp = "c_sharp", kt = "kotlin",
           viml = "vim", vimscript = "vim",
           jsonc = "json", docker = "dockerfile",
+          ["c++"] = "cpp", ["c#"] = "c_sharp", ["f#"] = "fsharp",
         },
       },
       mermaid = {
@@ -996,8 +1010,8 @@ code ~
       (|rubric-code-syntax|).
     • `aliases`: names written after a fence, each with the tree-sitter
       parser that reads the block, or `false` to remove a default one
-      (|rubric-code-aliases|). A name is made of letters, digits and `_`,
-      and is matched in any case.
+      (|rubric-code-aliases|). A name is made of letters, digits, `_`, `+`
+      and `#`, and is matched in any case.
     For example, a band as wide as the code, and aliases of your own: >lua
         require("rubric").setup({
           code = {

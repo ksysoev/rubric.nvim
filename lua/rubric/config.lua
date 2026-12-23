@@ -216,6 +216,9 @@ M.defaults = {
       vimscript = "vim",
       jsonc = "json",
       docker = "dockerfile",
+      ["c++"] = "cpp",
+      ["c#"] = "c_sharp",
+      ["f#"] = "fsharp",
     },
   },
   mermaid = {
@@ -362,13 +365,14 @@ local function validate_code_width(v)
 end
 
 -- The alias table of code blocks. Its keys are the user's, and Neovim only looks up a language
--- name made of letters, digits and `_`: any other key could never match.
+-- name made of letters, digits and `_`, which rubric adds `+` and `#` to
+-- (queries/markdown/injections.scm): any other key could never match.
 local function validate_aliases(v)
   if not validate_options(v) then
     return false
   end
   for key in pairs(v) do
-    if type(key) ~= "string" or not key:match("^[%w_]+$") then
+    if type(key) ~= "string" or not key:match("^[%w_+#]+$") then
       return false, ("invalid alias %q"):format(tostring(key))
     end
   end
@@ -472,7 +476,7 @@ M.schema["code.label_highlight"] = { type = "string" }
 M.schema["code.syntax_fallback"] = { type = "boolean" }
 M.schema["code.aliases"] = {
   type = validate_aliases,
-  desc = "a table of aliases, not a list, whose keys are made of letters, digits and _",
+  desc = "a table of aliases, not a list, whose keys are made of letters, digits, _, + and #",
 }
 M.schema["code.aliases.*"] = {
   type = validate_alias,

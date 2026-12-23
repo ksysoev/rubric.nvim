@@ -181,7 +181,7 @@ T["setup()"]["defaults of the code block options"] = function()
   -- No alias names itself: that would be no alias.
   for alias, parser in pairs(aliases) do
     MiniTest.expect.no_equality(alias, parser)
-    eq({ alias, alias:match("^[%l%d_]+$") }, { alias, alias })
+    eq({ alias, alias:match("^[%l%d_+#]+$") }, { alias, alias })
   end
 end
 
@@ -235,10 +235,10 @@ T["setup()"]["merges the Mermaid options"] = function()
 end
 
 T["setup()"]["rejects an alias whose name Neovim cannot look up"] = function()
-  local res = setup({ code = { aliases = { ["c++"] = "cpp" } } })
+  local res = setup({ code = { aliases = { ["{.python}"] = "python" } } })
   eq(res.ok, nil)
   expect_contains(res.err, "code.aliases")
-  expect_contains(res.err, 'invalid alias "c++"')
+  expect_contains(res.err, 'invalid alias "{.python}"')
   eq(helpers.notifications(child)[1].level, vim.log.levels.ERROR)
 end
 
@@ -566,7 +566,7 @@ T["validate()"]["checks the code block options"] = function()
     -- Only `false` removes an alias.
     { code = { aliases = { sh = true } } },
     { code = { aliases = { sh = { "bash" } } } },
-    { code = { aliases = { ["c++"] = "cpp" } } },
+    { code = { aliases = { [".python"] = "python" } } },
     { code = { aliases = { ["objective-c"] = "objc" } } },
     { code = { aliases = { [""] = "lua" } } },
   }
@@ -583,6 +583,7 @@ T["validate()"]["checks the code block options"] = function()
     { code = { label_icon = false } },
     { code = { syntax_fallback = false } },
     { code = { aliases = { sh = false, objective_c = "objc", F90 = "fortran" } } },
+    { code = { aliases = { ["c++"] = "cpp", ["F#"] = false } } },
     { code = {} },
     { code = { aliases = {} } },
   }
