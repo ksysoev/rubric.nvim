@@ -9,7 +9,7 @@
 08|│ ↗ first     │  漢字  │                          
 09|│ 🎉 party    │  gone  │                          
 10|└─────────────┴────────┘                          
-11|<sts/fixtures/tables_inline.md  1,1            All
+11|tests/fixtures/tables_text.md   1,1            All
 12|                                                  
 
 --|---------|---------|---------|---------|---------|

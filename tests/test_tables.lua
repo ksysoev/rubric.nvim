@@ -12,9 +12,9 @@ local T = MiniTest.new_set({ hooks = { pre_case = child.setup, post_once = child
 
 local TABLES = "tests/fixtures/tables.md"
 local ALIGN = "tests/fixtures/tables_align.md"
-local INLINE = "tests/fixtures/tables_inline.md"
-local NESTED = "tests/fixtures/tables_nested.md"
-local MALFORMED = "tests/fixtures/tables_malformed.md"
+local INLINE = "tests/fixtures/tables_text.md"
+local NESTED = "tests/fixtures/tables_nest.md"
+local MALFORMED = "tests/fixtures/tables_bad.md"
 
 local BORDER = "RubricTableBorder"
 

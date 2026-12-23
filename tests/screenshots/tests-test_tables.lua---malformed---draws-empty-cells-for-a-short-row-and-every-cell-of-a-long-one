@@ -19,7 +19,7 @@
 18|                                                  
 19|end                                               
 20|~                                                 
-21|</fixtures/tables_malformed.md  15,1           All
+21|tests/fixtures/tables_bad.md    15,1           All
 22|                                                  
 
 --|---------|---------|---------|---------|---------|
