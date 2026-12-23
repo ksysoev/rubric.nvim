@@ -733,6 +733,9 @@ T["aliases"]["find a Pandoc class after spaces, an id and other attributes"] = f
     { "{key=val .lua}", "lua", "lua" },
     { [[{#id a="x .vim" b='y .vim' c.d=e.f .lua}]], "lua", "lua" },
     { "{.lua #id}", "lua", "lua" },
+    -- Not Pandoc's, but the Markdown grammar ends a name at a comma.
+    { "{.lua, .vim}", "lua", "lua" },
+    { "{ .lua, .vim}", "lua", "lua" },
     -- The name comes first here, and the class is not the language.
     { "{lua .vim}", "lua", "lua" },
     { "lua { .vim }", "lua", "lua" },
@@ -765,6 +768,25 @@ T["aliases"]["find a Pandoc class after spaces, an id and other attributes"] = f
     eq({ info, (parts(2).label or {}).text }, { info, label or nil })
   end
   expect_no_errors()
+end
+
+T["aliases"]["read a very long info string without a freeze"] = function()
+  local word = ("a"):rep(50000)
+  for _, info in ipairs({ word, "{" .. word, "{ ." .. word, "{ #" .. word, "{ " .. word .. "=" }) do
+    local ms = child.lua(
+      [[
+        local info = ...
+        local text = "```" .. info .. "\nx\n```\n"
+        local start = vim.uv.hrtime()
+        require("rubric.languages").pandoc_class(info)
+        vim.treesitter.get_string_parser(text, "markdown"):parse(true)
+        return (vim.uv.hrtime() - start) / 1e6
+      ]],
+      { info }
+    )
+    -- A few milliseconds; more than ten seconds when the time grows with the square of the length.
+    eq({ info:sub(1, 3), ms < 2000 }, { info:sub(1, 3), true })
+  end
 end
 
 T["aliases"]["inject a block once whose name the injection query rewrites"] = function()

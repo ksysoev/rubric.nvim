@@ -19,7 +19,8 @@
 ; no language) and `{#id key="value" .python}` (it gives `#id`). The language is taken from the whole
 ; info string: without the values in quotes, the `key=value` pairs and the ids, the class comes
 ; first. An info string with no class there (`{python .x}`, `{#id}`) keeps its brace, and Neovim
-; takes no such name. Keep this equal to pandoc_class() in lua/rubric/languages.lua.
+; takes no such name. The frontiers (`%f`) keep a pattern from being tried again at every character of
+; a long word, which would freeze Neovim. Keep this equal to pandoc_class() in lua/rubric/languages.lua.
 ((fenced_code_block
   (info_string) @injection.language
   (code_fence_content) @injection.content)
@@ -27,8 +28,8 @@
   (#not-lua-match? @injection.language "^{%.")
   (#gsub! @injection.language "=\"[^\"]*\"" "=")
   (#gsub! @injection.language "='[^']*'" "=")
-  (#gsub! @injection.language "[^%s{}]+=[^%s}]*" "")
+  (#gsub! @injection.language "%f[^%s{}][^%s{}]+=[^%s}]*" "")
   (#gsub! @injection.language "([%s{])#[^%s}]*" "%1")
-  (#gsub! @injection.language "^{%s*%.([^%s}]+)[^}]*}%s*$" "%1")
+  (#gsub! @injection.language "^{%s*%.([^%s},]+)%f[%s},][^}]*}%s*$" "%1")
   (#gsub! @injection.language "%+" "_plus")
   (#gsub! @injection.language "#" "_hash"))
