@@ -298,16 +298,19 @@ end
 
 T["setup()"]["defaults of the editing options"] = function()
   local config = child.lua_get('require("rubric.config").get()')
-  eq(config.keymaps, { checkbox = "<C-Space>" })
+  eq(config.keymaps, { checkbox = "<C-Space>", list_enter = "<CR>", list_below = "o", list_above = "O" })
   eq(config.checkboxes.cycle, { " ", "x" })
 end
 
 T["setup()"]["merges the editing options"] = function()
   local config = child.lua([[
-      require("rubric").setup({ keymaps = { checkbox = false }, checkboxes = { cycle = { " ", "x", "-" } } })
+      require("rubric").setup({
+        keymaps = { checkbox = false, list_enter = "<S-CR>", list_above = false },
+        checkboxes = { cycle = { " ", "x", "-" } },
+      })
       return require("rubric.config").get()
     ]])
-  eq(config.keymaps, { checkbox = false })
+  eq(config.keymaps, { checkbox = false, list_enter = "<S-CR>", list_below = "o", list_above = false })
   -- A list replaces the default.
   eq(config.checkboxes.cycle, { " ", "x", "-" })
   eq(config.checkboxes.enabled, true)
@@ -321,7 +324,10 @@ T["setup()"]["rejects a key that is not a string or false and keeps the previous
   expect_contains(res.err, "keymaps.checkbox")
   expect_contains(res.err, "a key (as in a mapping's left side), or false for no key")
   eq(res.log_level, "debug")
-  eq(child.lua_get('require("rubric.config").get().keymaps'), { checkbox = "<C-Space>" })
+  eq(
+    child.lua_get('require("rubric.config").get().keymaps'),
+    { checkbox = "<C-Space>", list_enter = "<CR>", list_below = "o", list_above = "O" }
+  )
   local notes = helpers.notifications(child)
   eq(#notes, 1)
   eq(notes[1].level, vim.log.levels.ERROR)
@@ -348,6 +354,10 @@ T["validate()"]["checks the editing options"] = function()
     { keymaps = { checkbox = "" } },
     { keymaps = { checkbox = 1 } },
     { keymaps = { checkbox = { "<C-Space>" } } },
+    { keymaps = { list_enter = true } },
+    { keymaps = { list_enter = "" } },
+    { keymaps = { list_below = 1 } },
+    { keymaps = { list_above = { "O" } } },
     { checkboxes = { cycle = {} } },
     { checkboxes = { cycle = "x" } },
     { checkboxes = { cycle = { " ", 1 } } },
@@ -368,6 +378,8 @@ T["validate()"]["checks the editing options"] = function()
     { keymaps = {} },
     { keymaps = { checkbox = false } },
     { keymaps = { checkbox = "<leader>x" } },
+    { keymaps = { list_enter = false, list_below = false, list_above = false } },
+    { keymaps = { list_enter = "<S-CR>", list_below = "<leader>o", list_above = "<leader>O" } },
     { checkboxes = { cycle = { "x" } } },
     { checkboxes = { cycle = { " ", "x", "-", "wip" } } },
   }
