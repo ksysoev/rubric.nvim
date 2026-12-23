@@ -22,6 +22,7 @@ M.DEBOUNCE_MS = 100
 ---@field conceals_pending? boolean a `conceals.apply()` is scheduled
 ---@field limit? integer|false the width the buffer's lines wrap at (`util.wrap_width()`) at the last draw (false: no window wraps them)
 ---@field limit_pending? boolean a draw for another such width is scheduled
+---@field watched? boolean the changes of its text are watched (watch_text())
 ---@field reveal_pending? boolean a look at the cursor line is scheduled (on_win_enter())
 
 ---Rendered buffers.
@@ -110,11 +111,13 @@ end
 ---shown in another window and changed from elsewhere (`nvim_buf_set_lines()`, a plugin, an LSP
 ---edit, `:checktime`) would keep its old marks. A watcher cannot be removed from outside: one
 ---whose `state` is no longer the buffer's (disabled, or enabled again since) removes itself at
----the next change, and Neovim drops them all when the buffer is unloaded.
+---the next change, and Neovim drops them all when the buffer is unloaded. `state.watched` tells
+---whether the buffer's own is in place: enable() watches again when it is not (the buffer was not
+---loaded yet, or was unloaded without a BufUnload event, as by `:noautocmd edit!`).
 ---@param buf integer
 ---@param state rubric.attach.State
 local function watch_text(buf, state)
-  local ok = vim.api.nvim_buf_attach(buf, false, {
+  state.watched = vim.api.nvim_buf_attach(buf, false, {
     -- Runs while the text may not be changed (textlock): only the timer is started here.
     on_lines = function()
       if attached[buf] ~= state then
@@ -129,8 +132,11 @@ local function watch_text(buf, state)
         render_later(buf)
       end
     end,
+    on_detach = function()
+      state.watched = false
+    end,
   })
-  if not ok then
+  if not state.watched then
     require("rubric.log").warn("buffer %d is not loaded: its changes are not watched", buf)
   end
 end
@@ -443,7 +449,11 @@ function M.enable(buf, auto)
     -- A special buffer the user now enabled loses Neovim's conceals (owns_conceals()), and gets
     -- what is not drawn while it keeps them (tables).
     strip_conceals(buf, state)
-    if owns_conceals(buf, state) ~= owned then
+    if not state.watched then
+      -- The text may have changed unseen meanwhile.
+      watch_text(buf, state)
+      render(buf)
+    elseif owns_conceals(buf, state) ~= owned then
       render(buf)
     end
     return true
