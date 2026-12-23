@@ -102,6 +102,45 @@ T["reveal"]["follows the current window of a buffer in two windows"] = function(
   helpers.expect_screenshot(child)
 end
 
+-- Type `keys` that end in a command showing a buffer in the window, and wait for that command.
+-- Typed, unlike child.cmd(): Neovim then fires CursorMoved for the motion before the command, as
+-- it does for a user. Not child.type_keys(): it fails on the `v:errmsg` that the undo of
+-- Neovim's Markdown filetype plugin leaves on a reload.
+local function type_and_wait(keys)
+  child.lua([[
+    _G.shown = false
+    vim.api.nvim_create_autocmd("BufWinEnter", { once = true, callback = function() _G.shown = true end })
+  ]])
+  child.api.nvim_input(keys)
+  helpers.wait(child, [[_G.shown and vim.fn.mode() == "n"]])
+end
+
+-- Neovim puts the cursor back on its line only after the events of a reload, and that fires no
+-- CursorMoved: line 1, where the cursor was meanwhile, must not stay raw. The window shows the
+-- whole buffer, so that it does not scroll either (WinScrolled draws again).
+T["reveal"]["is the cursor line after :edit loads the buffer again"] = function()
+  child.o.lines = 24
+  open_headings()
+  type_and_wait("7G:edit<CR>")
+  eq(child.fn.line("."), 7)
+  eq(helpers.mark_rows(child), ALL_ROWS)
+  type_and_wait("2G:edit<CR>")
+  eq(child.fn.line("."), 2)
+  eq(helpers.mark_rows(child), without(ALL_ROWS, 1))
+end
+
+-- The same when a hidden buffer comes back to a window whose cursor was at the same position in
+-- the buffer it showed before: no CursorMoved either.
+T["reveal"]["is the cursor line after the buffer comes back to its window"] = function()
+  child.o.lines = 24
+  open_headings()
+  child.cmd("edit tests/fixtures/basic.md")
+  type_and_wait("7G:buffer #<CR>")
+  eq(child.fn.bufname(), HEADINGS)
+  eq(child.fn.line("."), 7)
+  eq(helpers.mark_rows(child), ALL_ROWS)
+end
+
 T["re-renders after an edit"] = function()
   open_headings()
   -- A change off the cursor line, drawn after the debounce.
