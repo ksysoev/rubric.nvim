@@ -1,7 +1,8 @@
 -- Code blocks: the band, the hidden fences, the language label, the alias table, nesting, the
--- two widths, the cursor line and the options (lua/rubric/elements/code.lua,
--- lua/rubric/languages.lua). The child has the parsers Neovim ships only (c, lua, markdown,
--- query, vim, vimdoc): a case that needs an installed parser uses one of those.
+-- two widths, the cursor line, the options and the regex syntax fallback
+-- (lua/rubric/elements/code.lua, lua/rubric/languages.lua, lua/rubric/syntax.lua). The child has the parsers Neovim ships only (c, lua, markdown,
+-- query, vim, vimdoc): a case that needs an installed parser uses one of those, and `python` is
+-- a language with a Vim syntax file and no parser.
 
 local MiniTest = require("mini.test")
 local helpers = require("tests.helpers")
@@ -15,6 +16,10 @@ local CODE = "tests/fixtures/code.md"
 local PLAIN = "tests/fixtures/code_plain.md"
 local NESTED = "tests/fixtures/code_nested.md"
 local INDENTED = "tests/fixtures/code_indent.md"
+local SYNTAX = "tests/fixtures/code_syntax.md"
+
+-- The priority of the marks of the regex syntax fallback (SYNTAX_PRIORITY in code.lua).
+local SYNTAX_PRIORITY = 101
 
 -- Open a fixture with the cursor on a blank line outside the blocks, which has nothing to
 -- reveal. `lines` makes the screen tall enough for a longer fixture.
@@ -44,11 +49,12 @@ local function buffer(lines)
 end
 
 -- The parts of the code block drawn on `row`: the band (where it starts, whether it runs to the
--- window's edge, its highlight and priority), what is hidden, the label and the padding.
+-- window's edge, its highlight and priority), what is hidden, the label and the padding. Not
+-- the colors of the regex syntax fallback: colors() reads those.
 local function parts(row)
   return child.lua(
     [[
-      local row = ...
+      local row, syntax_priority = ...
       local ns = vim.api.nvim_get_namespaces().rubric
       local out = {}
       for _, mark in ipairs(vim.api.nvim_buf_get_extmarks(0, ns, { row, 0 }, { row, -1 }, { details = true })) do
@@ -59,7 +65,7 @@ local function parts(row)
           out.label = { col = mark[3], text = d.virt_text[1][1], hl = d.virt_text[1][2] }
         elseif d.virt_text then
           out.padding = { col = mark[3], chunks = d.virt_text }
-        elseif d.hl_group then
+        elseif d.hl_group and d.priority ~= syntax_priority then
           out.band = {
             col = mark[3],
             hl = d.hl_group,
@@ -71,8 +77,51 @@ local function parts(row)
       end
       return out
     ]],
-    { row }
+    { row, SYNTAX_PRIORITY }
   )
+end
+
+-- The colors the regex syntax fallback placed on `row`, in column order: { col, end_col, group }.
+local function colors(row)
+  return child.lua(
+    [[
+      local row, syntax_priority = ...
+      local ns = vim.api.nvim_get_namespaces().rubric
+      local out = {}
+      for _, mark in ipairs(vim.api.nvim_buf_get_extmarks(0, ns, { row, 0 }, { row, -1 }, { details = true })) do
+        local d = mark[4]
+        if d.hl_group and d.priority == syntax_priority then
+          out[#out + 1] = { mark[3], d.end_col, d.hl_group }
+        end
+      end
+      table.sort(out, function(a, b)
+        return a[1] < b[1]
+      end)
+      return out
+    ]],
+    { row, SYNTAX_PRIORITY }
+  )
+end
+
+-- Wait until the regex syntax fallback has placed (or, with `present` false, has no) color on
+-- `row`.
+local function wait_colors(row, present)
+  helpers.wait(
+    child,
+    ([[(function()
+      local ns = vim.api.nvim_get_namespaces().rubric
+      for _, mark in ipairs(vim.api.nvim_buf_get_extmarks(0, ns, { %d, 0 }, { %d, -1 }, { details = true })) do
+        if mark[4].hl_group and mark[4].priority == %d then
+          return true
+        end
+      end
+      return false
+    end)() == %s]]):format(row, row, SYNTAX_PRIORITY, tostring(present ~= false))
+  )
+end
+
+local function wait_marks()
+  helpers.wait(child, "#vim.api.nvim_buf_get_extmarks(0, vim.api.nvim_get_namespaces().rubric, 0, -1, {}) > 0")
 end
 
 local function full_band(col, hl)
@@ -618,6 +667,870 @@ T["aliases"]["show no label for a name Neovim cannot look up"] = function()
   helpers.wait(child, "#vim.api.nvim_buf_get_extmarks(0, vim.api.nvim_get_namespaces().rubric, 0, -1, {}) > 0")
   eq(parts(2), { band = full_band(0), hidden = { 0, 6 } })
   eq(parts(6), { band = full_band(0), hidden = { 0, 9 } })
+  expect_no_errors()
+end
+
+T["syntax fallback"] = MiniTest.new_set()
+
+local PYTHON = { "text", "", "```python", "def f():", '    return "s"', "```" }
+
+T["syntax fallback"]["colors and labels a block of a language with a syntax file and no parser"] = function()
+  open(SYNTAX, 2)
+  eq(child.lua_get([[require("rubric.languages").resolve("python")]]), vim.NIL)
+  eq(colors(3), { { 0, 3, "pythonStatement" }, { 4, 5, "pythonFunction" } })
+  local second = colors(4)
+  eq(second[1], { 4, 10, "pythonStatement" })
+  eq(second[#second], { 19, 25, "pythonComment" })
+  -- The fences have no colors; the band and the label are those of a block with a parser.
+  eq(colors(2), {})
+  eq(colors(5), {})
+  eq(parts(2), {
+    band = full_band(0),
+    hidden = { 0, 9 },
+    label = { col = 0, text = "python", hl = LABEL_HL },
+  })
+  eq(parts(3), { band = full_band(0) })
+  eq(parts(5), { band = full_band(0), hidden = { 0, 3 } })
+  expect_no_errors()
+  helpers.expect_screenshot(child)
+end
+
+T["syntax fallback"]["places nothing for a language with a parser"] = function()
+  open(CODE, 2)
+  eq(child.lua_get([[require("rubric.languages").resolve("lua")]]), "lua")
+  for row = 2, 9 do
+    eq({ row, colors(row) }, { row, {} })
+  end
+  eq(child.lua_get([[require("rubric.syntax").stats().evaluated]]), 0)
+end
+
+T["syntax fallback"]["stops when a parser appears"] = function()
+  open(CODE, 2)
+  eq(colors(3), {})
+  -- As if Neovim had no lua parser: setup() looks the languages up again.
+  child.lua([[
+    _G.language_add = vim.treesitter.language.add
+    vim.treesitter.language.add = function(lang, ...)
+      if lang == "lua" then
+        return nil, "no parser for lua"
+      end
+      return _G.language_add(lang, ...)
+    end
+  ]])
+  setup({})
+  wait_colors(3)
+  eq(colors(3)[1], { 0, 5, "luaStatement" })
+  eq(parts(2).label, { col = 0, text = "lua", hl = LABEL_HL })
+  -- The parser is installed.
+  child.lua([[vim.treesitter.language.add = _G.language_add]])
+  setup({})
+  wait_colors(3, false)
+  for row = 2, 9 do
+    eq({ row, colors(row) }, { row, {} })
+  end
+  eq(parts(2).label, { col = 0, text = "lua", hl = LABEL_HL })
+  expect_no_errors()
+end
+
+T["syntax fallback"]["leaves a language with neither a parser nor a syntax file uncolored"] = function()
+  open(SYNTAX, 2)
+  eq(child.lua_get([[require("rubric.languages").syntax("nolang")]]), vim.NIL)
+  eq(parts(7), { band = full_band(0), hidden = { 0, 9 } })
+  eq(parts(8), { band = full_band(0) })
+  for row = 7, 9 do
+    eq({ row, colors(row) }, { row, {} })
+  end
+  expect_no_errors()
+end
+
+T["syntax fallback"]["finds no syntax for a name that is no language"] = function()
+  local names = { "nolang", "c++", "{.python}", "syntax", "nosyntax", "hitest", "2html", "manual", "synload", "" }
+  for _, name in ipairs(names) do
+    eq({ name, child.lua_get([[require("rubric.languages").syntax(...)]], { name }) }, { name, vim.NIL })
+  end
+  eq(child.lua_get([[require("rubric.languages").syntax("Python")]]), "python")
+  -- Sourcing syntax/nosyntax.vim would turn syntax highlighting off.
+  buffer({ "text", "", "```nosyntax", "x", "```", "", "```python", "def f():", "```" })
+  wait_colors(7)
+  eq(child.g.syntax_on, 1)
+  eq(parts(2).label, nil)
+  expect_no_errors()
+end
+
+T["syntax fallback"]["keeps the buffer's own 'syntax' and 'filetype'"] = function()
+  -- What Neovim itself leaves on a Markdown buffer, read while the buffer is empty and the fallback has
+  -- nothing to color: the legacy syntax on 0.11 ("markdown" in both), tree-sitter and so neither on 0.12.
+  child.lua([[vim.bo.filetype = "markdown"]])
+  local syntax, current_syntax = child.bo.syntax, child.lua_get("vim.b.current_syntax")
+  child.api.nvim_buf_set_lines(0, 0, -1, false, PYTHON)
+  wait_colors(3)
+  eq(child.bo.syntax, syntax)
+  eq(child.bo.filetype, "markdown")
+  eq(child.lua_get("vim.b.current_syntax"), current_syntax)
+  eq(current_syntax ~= "python", true)
+  -- The syntax is evaluated in a buffer of its own, which is not listed.
+  eq(#child.lua_get("vim.fn.getbufinfo({ buflisted = 1 })"), 1)
+  -- And with the buffer's syntax set by hand.
+  child.cmd("setlocal syntax=OFF")
+  child.cmd("normal! 2G")
+  wait_colors(3)
+  eq(child.bo.syntax, "OFF")
+  expect_no_errors()
+end
+
+T["syntax fallback"]["colors a block tagged with an alias"] = function()
+  buffer({ "text", "", "```py", "def f():", "```", "", "```rs", "fn main() {}", "```", "", "```yml", "a: 1", "```" })
+  wait_colors(3)
+  eq(get_lang("py"), "python")
+  eq(colors(3)[1], { 0, 3, "pythonStatement" })
+  -- The label is the name as written.
+  eq(parts(2).label, { col = 0, text = "py", hl = LABEL_HL })
+  -- Names with no syntax file of their own: the syntax is the one of the alias's parser.
+  eq(child.lua_get([[require("rubric.languages").syntax("rs")]]), "rust")
+  eq(colors(7)[1], { 0, 2, "rustKeyword" })
+  eq(parts(6).label, { col = 0, text = "rs", hl = LABEL_HL })
+  eq(child.lua_get([[require("rubric.languages").syntax("yml")]]), "yaml")
+  eq(colors(11)[1][3]:match("^yaml") ~= nil, true)
+  expect_no_errors()
+end
+
+T["syntax fallback"]["can be turned off with syntax_fallback = false"] = function()
+  setup({ code = { syntax_fallback = false } })
+  open(SYNTAX, 2)
+  eq(parts(2), { band = full_band(0), hidden = { 0, 9 } })
+  for row = 2, 5 do
+    eq({ row, colors(row) }, { row, {} })
+  end
+  eq(child.lua_get([[require("rubric.syntax").stats().evaluated]]), 0)
+  -- And on again.
+  setup({})
+  wait_colors(3)
+  eq(parts(2).label, { col = 0, text = "python", hl = LABEL_HL })
+  expect_no_errors()
+end
+
+T["syntax fallback"]["evaluates nothing with :syntax off"] = function()
+  eq(child.lua_get([[require("rubric.syntax").available()]]), true)
+  -- Before a Markdown buffer is opened: Neovim's tree-sitter highlighting, which 0.12 starts for
+  -- Markdown, loads the syntax machinery again.
+  child.cmd("syntax off")
+  eq(child.lua_get([[require("rubric.syntax").available()]]), false)
+  eq(child.lua_get([[require("rubric.syntax").spans("python", { "def f():" }, 1, 1)]]), vim.NIL)
+  eq(child.lua_get([[require("rubric.syntax").stats().evaluated]]), 0)
+  child.cmd("syntax on")
+  eq(child.lua_get([[require("rubric.syntax").spans("python", { "def f():" }, 1, 1)[1][1].hl]]), "pythonStatement")
+  expect_no_errors()
+end
+
+T["syntax fallback"]["recolors a block after an edit inside it"] = function()
+  buffer({ "text", "", "```python", "x = 1", "y = 2", "```" })
+  wait_marks()
+  eq(colors(4), { { 4, 5, "pythonNumber" } })
+  child.api.nvim_buf_set_lines(0, 4, 5, false, { "def f(): pass" })
+  wait_colors(4)
+  helpers.wait(child, "require('rubric.syntax').stats().evaluated >= 3")
+  eq(colors(4), { { 0, 3, "pythonStatement" }, { 4, 5, "pythonFunction" }, { 9, 13, "pythonStatement" } })
+  -- A string opened on one line colors the lines after it.
+  child.api.nvim_buf_set_lines(0, 3, 4, false, { 'x = """' })
+  helpers.wait(child, "require('rubric.syntax').stats().evaluated >= 5")
+  eq(colors(4), { { 0, 13, "pythonString" } })
+  expect_no_errors()
+end
+
+T["syntax fallback"]["evaluates only the edited block of a buffer with 100 blocks"] = function()
+  local lines = { "text", "" }
+  for index = 1, 100 do
+    vim.list_extend(lines, { "```python", ("x%d = %d"):format(index, index), "def f():", "    return x", "```", "" })
+  end
+  child.o.lines = 40
+  buffer(lines)
+  wait_colors(3)
+  local function evaluated()
+    return child.lua_get([[require("rubric.syntax").stats().evaluated]])
+  end
+  local first_draw = evaluated()
+  -- Only the blocks near the window are drawn.
+  eq(first_draw >= 3 and first_draw <= 300, true)
+  -- A redraw evaluates nothing.
+  child.cmd("normal! 10G")
+  child.cmd("normal! 2G")
+  child.lua("vim.wait(200)")
+  eq(evaluated(), first_draw)
+  -- An edit in one block evaluates the rows of that block only.
+  child.api.nvim_buf_set_lines(0, 9, 10, false, { "y = 'edited'" })
+  helpers.wait(child, ("require('rubric.syntax').stats().evaluated > %d"):format(first_draw))
+  child.lua("vim.wait(200)")
+  eq(evaluated(), first_draw + 3)
+  eq(colors(9), { { 4, 5, "pythonQuotes" }, { 5, 11, "pythonString" }, { 11, 12, "pythonQuotes" } })
+  expect_no_errors()
+end
+
+T["syntax fallback"]["colors a block in a list or a quote at its columns"] = function()
+  buffer({
+    "text",
+    "",
+    "- item",
+    "",
+    "  ```python",
+    "  def f():",
+    "",
+    "      return 1",
+    "  ```",
+    "",
+    "> ```python",
+    "> def g():",
+    ">",
+    "> ```",
+    "",
+    "  ```python",
+    "  def h():",
+    "def i():",
+    "  ```",
+  })
+  wait_colors(5)
+  eq(colors(5), { { 2, 5, "pythonStatement" }, { 6, 7, "pythonFunction" } })
+  eq(colors(6), {})
+  eq(colors(7), { { 6, 12, "pythonStatement" }, { 13, 14, "pythonNumber" } })
+  eq(colors(11), { { 2, 5, "pythonStatement" }, { 6, 7, "pythonFunction" } })
+  eq(colors(12), {})
+  -- A fence indented at the top level: its lines lose that indentation, when they have it.
+  eq(colors(16), { { 2, 5, "pythonStatement" }, { 6, 7, "pythonFunction" } })
+  eq(colors(17), { { 0, 3, "pythonStatement" }, { 4, 5, "pythonFunction" } })
+  expect_no_errors()
+end
+
+T["syntax fallback"]["colors an unclosed block to its last line"] = function()
+  buffer({ "text", "", "```python", "def f():", "    return 1" })
+  wait_colors(4)
+  eq(colors(3), { { 0, 3, "pythonStatement" }, { 4, 5, "pythonFunction" } })
+  eq(colors(4), { { 4, 10, "pythonStatement" }, { 11, 12, "pythonNumber" } })
+  expect_no_errors()
+end
+
+T["syntax fallback"]["keeps the colors of the cursor line"] = function()
+  open(SYNTAX, 2)
+  local code_row = colors(3)
+  eq(#code_row, 2)
+  child.cmd("normal! 4G")
+  eq(colors(3), code_row)
+  eq(parts(3), { band = full_band(0) })
+  -- The opening fence shows as text, without colors.
+  child.cmd("normal! 3G")
+  eq(colors(2), {})
+  eq(parts(2), { band = full_band(0) })
+  eq(colors(3), code_row)
+end
+
+T["syntax fallback"]["draws the band when a syntax cannot be evaluated"] = function()
+  child.lua([[
+    vim.fn.synID = function()
+      error("no synID")
+    end
+  ]])
+  open(SYNTAX, 2)
+  eq(parts(2).label, { col = 0, text = "python", hl = LABEL_HL })
+  eq(parts(3), { band = full_band(0) })
+  eq(colors(3), {})
+  expect_no_errors()
+  eq(child.lua_get([[require("rubric.syntax").spans("python", { "def f():" }, 1, 1)]]), vim.NIL)
+  -- reset() makes it be tried again.
+  child.lua([[
+    vim.fn.synID = nil
+    require("rubric.syntax").reset()
+  ]])
+  eq(child.lua_get([[require("rubric.syntax").spans("python", { "def f():" }, 1, 1)[1][1].hl]]), "pythonStatement")
+end
+
+T["syntax fallback"]["colors again after an error that passes"] = function()
+  -- As under a text lock (E565): the lines of the block cannot be loaded, once.
+  child.lua([[
+    _G.set_lines = vim.api.nvim_buf_set_lines
+    _G.thrown = 0
+    vim.api.nvim_buf_set_lines = function(...)
+      if _G.thrown == 0 then
+        _G.thrown = 1
+        error("E565: Not allowed to change text or change window")
+      end
+      return _G.set_lines(...)
+    end
+  ]])
+  eq(child.lua_get([[require("rubric.syntax").spans("python", { "def f():" }, 1, 1)]]), vim.NIL)
+  eq(child.lua_get("_G.thrown"), 1)
+  eq(child.lua_get([[require("rubric.syntax").stats().evaluated]]), 0)
+  eq(child.lua_get([[require("rubric.syntax").usable("python")]]), true)
+  -- The same lines once more: nothing was kept of the call that failed.
+  eq(child.lua_get([[require("rubric.syntax").spans("python", { "def f():" }, 1, 1)[1][1].hl]]), "pythonStatement")
+  child.lua([[vim.api.nvim_buf_set_lines = _G.set_lines]])
+  open(SYNTAX, 2)
+  eq(colors(3), { { 0, 3, "pythonStatement" }, { 4, 5, "pythonFunction" } })
+  expect_no_errors()
+end
+
+T["syntax fallback"]["shows no label for a syntax that fails to load, until setup()"] = function()
+  child.lua([[
+    _G.cmd = vim.cmd
+    _G.loads = 0
+    vim.cmd = setmetatable({}, {
+      __index = _G.cmd,
+      __call = function(_, command)
+        if command == "setlocal syntax=python" then
+          _G.loads = _G.loads + 1
+          error("E484: Can't open file syntax/python.vim")
+        end
+        return _G.cmd(command)
+      end,
+    })
+    -- Every label placed, also one a later draw takes away.
+    _G.set_extmark = vim.api.nvim_buf_set_extmark
+    _G.labels = 0
+    vim.api.nvim_buf_set_extmark = function(buf, ns, row, col, opts)
+      if opts.virt_text and opts.virt_text[1][1] == "python" then
+        _G.labels = _G.labels + 1
+      end
+      return _G.set_extmark(buf, ns, row, col, opts)
+    end
+  ]])
+  open(SYNTAX, 2)
+  -- From the first draw: a block that is not colored is a band with no label.
+  eq(child.lua_get("_G.labels"), 0)
+  eq(child.lua_get("_G.loads"), 1)
+  eq(child.lua_get([[require("rubric.syntax").usable("python")]]), false)
+  eq(parts(2), { band = full_band(0), hidden = { 0, 9 } })
+  eq(colors(3), {})
+  -- Not tried again on a redraw.
+  local loads = child.lua_get("_G.loads")
+  child.cmd("normal! 7G")
+  child.cmd("normal! 2G")
+  child.lua("vim.wait(200)")
+  eq(child.lua_get("_G.loads"), loads)
+  expect_no_errors()
+  -- setup() tries the syntax again.
+  child.lua([[
+    vim.cmd = _G.cmd
+    vim.api.nvim_buf_set_extmark = _G.set_extmark
+  ]])
+  setup({})
+  wait_colors(3)
+  eq(colors(3), { { 0, 3, "pythonStatement" }, { 4, 5, "pythonFunction" } })
+  eq(parts(2).label, { col = 0, text = "python", hl = LABEL_HL })
+  expect_no_errors()
+end
+
+T["syntax fallback"]["shows no label with :syntax off"] = function()
+  child.cmd("syntax off")
+  buffer(PYTHON)
+  wait_marks()
+  -- Neovim's tree-sitter highlighting, which 0.12 starts for Markdown, may turn syntax on again.
+  child.cmd("syntax off")
+  child.cmd("normal! 2G")
+  child.cmd("normal! 1G")
+  child.lua("vim.wait(200)")
+  eq(child.lua_get([[require("rubric.syntax").available()]]), false)
+  eq(parts(2), { band = full_band(0), hidden = { 0, 9 } })
+  eq(colors(3), {})
+  expect_no_errors()
+end
+
+T["syntax fallback"]["evaluates and caches nothing while the Syntax event is ignored"] = function()
+  local spans = [[require("rubric.syntax").spans("python", { "def f():" }, 1, 1)]]
+  for _, value in ipairs({ "all", "Syntax", "BufEnter,syntax", "ALL" }) do
+    child.o.eventignore = value
+    eq({ value, child.lua_get(spans) }, { value, vim.NIL })
+  end
+  eq(child.lua_get([[require("rubric.syntax").stats().evaluated]]), 0)
+  child.o.eventignore = "BufEnter"
+  eq(child.lua_get(spans .. "[1][1].hl"), "pythonStatement")
+  -- What is cached is still given.
+  child.o.eventignore = "all"
+  eq(child.lua_get(spans .. "[1][1].hl"), "pythonStatement")
+  eq(child.lua_get([[require("rubric.syntax").spans("python", { "x = 1" }, 1, 1)]]), vim.NIL)
+  child.o.eventignore = ""
+  eq(child.lua_get([[require("rubric.syntax").spans("python", { "x = 1" }, 1, 1)[1][1].hl]]), "pythonNumber")
+  expect_no_errors()
+end
+
+T["syntax fallback"]["finds the syntax of a name whose syntax file has another name"] = function()
+  eq(child.lua_get([[require("rubric.languages").syntax("tsx")]]), "typescriptreact")
+  -- The default aliases, registered when a buffer is enabled.
+  buffer({ "text" })
+  local expected = { cs = "cs", sh = "sh", py = "python", rs = "rust", yml = "yaml", python = "python" }
+  for name, syntax in pairs(expected) do
+    eq({ name, child.lua_get([[require("rubric.languages").syntax(...)]], { name }) }, { name, syntax })
+  end
+  for _, name in ipairs({ "nolang", "{.python}", "c++" }) do
+    eq({ name, child.lua_get([[require("rubric.languages").syntax(...)]], { name }) }, { name, vim.NIL })
+  end
+  expect_no_errors()
+end
+
+T["syntax fallback"]["prefers the syntax file of the name to the one of a default alias"] = function()
+  buffer({ "text" })
+  -- The default aliases give these names the parser of another language (json, bash).
+  eq(get_lang("jsonc"), "json")
+  eq(get_lang("zsh"), "bash")
+  for _, name in ipairs({ "jsonc", "zsh" }) do
+    eq({ name, child.lua_get([[require("rubric.languages").syntax(...)]], { name }) }, { name, name })
+  end
+  -- A default alias written again in the config is still a default.
+  setup({ code = { aliases = { jsonc = "json" } } })
+  eq(child.lua_get([[require("rubric.languages").syntax("jsonc")]]), "jsonc")
+  -- An alias of the user's own comes before the name.
+  setup({ code = { aliases = { jsonc = "javascript" } } })
+  eq(child.lua_get([[require("rubric.languages").syntax("jsonc")]]), "javascript")
+  expect_no_errors()
+end
+
+T["syntax fallback"]["gives no syntax to a name that is only a file extension"] = function()
+  buffer({ "text" })
+  -- Neovim detects lifelines, st and modsim3 for files with these extensions.
+  for _, name in ipairs({ "ll", "cls", "mod" }) do
+    eq(child.lua_get(([[#vim.api.nvim_get_runtime_file("syntax/%s.*", false)]]):format(name)), 0)
+    eq({ name, child.lua_get([[require("rubric.languages").syntax(...)]], { name }) }, { name, vim.NIL })
+  end
+  eq(child.lua_get([[require("rubric.languages").syntax("tsx")]]), "typescriptreact")
+  expect_no_errors()
+end
+
+T["syntax fallback"]["keeps the scratch buffers and the colors when another buffer is enabled"] = function()
+  open(SYNTAX, 2)
+  local first = child.api.nvim_get_current_buf()
+  local before = child.api.nvim_list_bufs()
+  local evaluated = child.lua_get([[require("rubric.syntax").stats().evaluated]])
+  eq(evaluated > 0, true)
+  child.cmd("enew")
+  local second = child.api.nvim_get_current_buf()
+  buffer({ "text", "", "```lua", "local x = 1", "```" })
+  wait_marks()
+  -- The first buffer, drawn again.
+  child.api.nvim_set_current_buf(first)
+  child.cmd("normal! 7G")
+  child.cmd("normal! 2G")
+  child.lua("vim.wait(200)")
+  eq(colors(3), { { 0, 3, "pythonStatement" }, { 4, 5, "pythonFunction" } })
+  eq(child.lua_get([[require("rubric.syntax").stats().evaluated]]), evaluated)
+  local after = vim.tbl_filter(function(buf)
+    return buf ~= second
+  end, child.api.nvim_list_bufs())
+  eq(after, before)
+  expect_no_errors()
+end
+
+T["syntax fallback"]["lets an alias override a syntax file that has the name"] = function()
+  -- syntax/tf.vim is TinyFugue's.
+  buffer({ "text", "", "```tf", 'resource "a" "b" {}', "```" })
+  wait_marks()
+  eq(child.lua_get([[require("rubric.languages").syntax("tf")]]), "tf")
+  setup({ code = { aliases = { tf = "terraform" } } })
+  eq(get_lang("tf"), "terraform")
+  eq(child.lua_get([[require("rubric.languages").syntax("tf")]]), "terraform")
+  helpers.wait(
+    child,
+    [[(function()
+      local ns = vim.api.nvim_get_namespaces().rubric
+      for _, mark in ipairs(vim.api.nvim_buf_get_extmarks(0, ns, { 3, 0 }, { 3, -1 }, { details = true })) do
+        if mark[4].hl_group == "hclBlockType" then
+          return true
+        end
+      end
+      return false
+    end)()]]
+  )
+  eq(colors(3)[1], { 0, 8, "hclBlockType" })
+  eq(parts(2).label, { col = 0, text = "tf", hl = LABEL_HL })
+  expect_no_errors()
+end
+
+T["language icons"] = MiniTest.new_set()
+
+-- Icon plugins in the child. `plugins.mini` and `plugins.devicons` are each: a table of the
+-- plugin's icons, `{ <filetype> = { <icon>, <highlight group> } }`; "throws", for a plugin whose
+-- lookup fails; or nil, for a plugin that is not installed: its module then fails to load,
+-- whatever is installed on this machine. mini.icons is set up (the `MiniIcons` global, which its
+-- `setup()` defines) unless `plugins.mini_set_up` is false. The lookups are recorded in
+-- `_G.icon_lookups`, the failed loads of a module that is not installed in `_G.icon_load_failures`.
+local function icon_plugins(plugins)
+  child.lua(
+    [[
+      local plugins = ...
+      _G.icon_lookups = {}
+      _G.icon_load_failures = 0
+      _G.MiniIcons = plugins.mini ~= nil and plugins.mini_set_up ~= false and {} or nil
+      local function find(plugin, icons, filetype)
+        table.insert(_G.icon_lookups, plugin .. ":" .. filetype)
+        if icons == "throws" then
+          error("the icon plugin failed")
+        end
+        return icons[filetype]
+      end
+      local function preload(name, icons, module)
+        package.preload[name] = function()
+          if icons == nil then
+            _G.icon_load_failures = _G.icon_load_failures + 1
+            -- As for a module no loader is found for: nothing is left of the attempt, where a
+            -- loader that fails leaves a mark that makes the next require() fail without it.
+            package.loaded[name] = nil
+            error("module '" .. name .. "' not found")
+          end
+          return module
+        end
+      end
+      preload("mini.icons", plugins.mini, {
+        -- As MiniIcons.get(): the icon, its highlight group, and whether it is the default one.
+        get = function(category, name)
+          assert(category == "filetype")
+          local found = find("mini", plugins.mini, name)
+          if found then
+            return found[1], found[2], false
+          end
+          return "?", "MiniIconsGrey", true
+        end,
+      })
+      preload("nvim-web-devicons", plugins.devicons, {
+        -- As get_icon_by_filetype(): the icon and its highlight group, or nothing.
+        get_icon_by_filetype = function(filetype, opts)
+          local found = find("devicons", plugins.devicons, filetype)
+          if found then
+            return found[1], found[2]
+          end
+          if not opts or opts.default ~= false then
+            return "?", "DevIconDefault"
+          end
+          return nil
+        end,
+      })
+    ]],
+    { plugins }
+  )
+end
+
+local MINI = { lua = { "M", "MiniIconsAzure" } }
+local DEVICONS = { lua = { "D", "DevIconLua" } }
+
+-- The chunks of the label on `row`.
+local function label_chunks(row)
+  return child.lua(
+    [[
+      local row = ...
+      local ns = vim.api.nvim_get_namespaces().rubric
+      for _, mark in ipairs(vim.api.nvim_buf_get_extmarks(0, ns, { row, 0 }, { row, -1 }, { details = true })) do
+        if mark[4].virt_text and mark[4].right_gravity == false then
+          return mark[4].virt_text
+        end
+      end
+      return {}
+    ]],
+    { row }
+  )
+end
+
+local NAME_ONLY = { { "lua", LABEL_HL } }
+
+T["language icons"]["come from mini.icons with the nerd preset"] = function()
+  icon_plugins({ mini = MINI })
+  setup({ preset = "nerd" })
+  open(CODE, 2)
+  -- The icon in the plugin's color, on the band; the language as without an icon.
+  eq(label_chunks(2), { { "M ", { "RubricCode", "MiniIconsAzure" } }, { "lua", LABEL_HL } })
+  eq(label_chunks(7), { { "M ", { "RubricCode", "MiniIconsAzure" } }, { "lua", LABEL_HL } })
+  -- The fence is hidden as without an icon, and the other rows have no label.
+  eq(parts(2).hidden, { 0, 6 })
+  eq(label_chunks(3), {})
+  eq(label_chunks(5), {})
+  expect_no_errors()
+  -- On the screen: the icon, a space and the language, in place of the fence.
+  local rows = vim.split(helpers.screen_text(child), "\n")
+  eq({ vim.trim(rows[3]), vim.trim(rows[4]) }, { "M lua", "local x = 1" })
+end
+
+T["language icons"]["come from nvim-web-devicons without mini.icons"] = function()
+  icon_plugins({ devicons = DEVICONS })
+  setup({ preset = "nerd" })
+  open(CODE, 2)
+  eq(label_chunks(2), { { "D ", { "RubricCode", "DevIconLua" } }, { "lua", LABEL_HL } })
+  expect_no_errors()
+end
+
+T["language icons"]["are left out, with no error, when no icon plugin is installed"] = function()
+  icon_plugins({})
+  setup({ preset = "nerd" })
+  open(CODE, 2)
+  eq(parts(2), {
+    band = full_band(0),
+    hidden = { 0, 6 },
+    label = { col = 0, text = "lua", hl = LABEL_HL },
+  })
+  eq(label_chunks(2), NAME_ONLY)
+  eq(child.lua_get("_G.icon_lookups"), {})
+  expect_no_errors()
+end
+
+T["language icons"]["come from mini.icons when both plugins are installed"] = function()
+  icon_plugins({ mini = MINI, devicons = DEVICONS })
+  setup({ preset = "nerd" })
+  buffer({ "text", "", "```lua", "local x = 1", "```", "", "```vim", "let x = 1", "```" })
+  child.cmd("normal! 2G")
+  eq(label_chunks(2), { { "M ", { "RubricCode", "MiniIconsAzure" } }, { "lua", LABEL_HL } })
+  -- nvim-web-devicons is not asked, also for a language mini.icons has no icon for.
+  eq(label_chunks(6), { { "vim", LABEL_HL } })
+  for _, lookup in ipairs(child.lua_get("_G.icon_lookups")) do
+    eq(vim.startswith(lookup, "mini:"), true)
+  end
+end
+
+T["language icons"]["come from nvim-web-devicons when mini.icons is not set up"] = function()
+  icon_plugins({ mini = MINI, mini_set_up = false, devicons = DEVICONS })
+  setup({ preset = "nerd" })
+  open(CODE, 2)
+  eq(label_chunks(2), { { "D ", { "RubricCode", "DevIconLua" } }, { "lua", LABEL_HL } })
+  eq(child.lua_get("_G.icon_lookups[1]"), "devicons:lua")
+  expect_no_errors()
+end
+
+T["language icons"]["are left out when mini.icons is not set up and it is the only plugin"] = function()
+  icon_plugins({ mini = MINI, mini_set_up = false })
+  setup({ preset = "nerd" })
+  open(CODE, 2)
+  eq(label_chunks(2), NAME_ONLY)
+  eq(child.lua_get("_G.icon_lookups"), {})
+  -- Its setup() running later is seen at the next drawing.
+  child.lua("_G.MiniIcons = {}")
+  setup({ preset = "nerd" })
+  eq(label_chunks(2), { { "M ", { "RubricCode", "MiniIconsAzure" } }, { "lua", LABEL_HL } })
+  expect_no_errors()
+end
+
+T["language icons"]["are shown once a plugin reaches the runtimepath after the first drawing"] = function()
+  icon_plugins({})
+  setup({ preset = "nerd" })
+  open(CODE, 2)
+  eq(label_chunks(2), NAME_ONLY)
+  -- As a plugin manager that adds the plugin later does.
+  icon_plugins({ devicons = DEVICONS })
+  child.lua([[vim.opt.runtimepath:append(vim.fn.tempname())]])
+  setup({ preset = "nerd" })
+  eq(label_chunks(2), { { "D ", { "RubricCode", "DevIconLua" } }, { "lua", LABEL_HL } })
+  expect_no_errors()
+end
+
+T["language icons"]["are shown once a plugin is loaded, with the runtimepath unchanged"] = function()
+  icon_plugins({})
+  setup({ preset = "nerd" })
+  open(CODE, 2)
+  eq(label_chunks(2), NAME_ONLY)
+  icon_plugins({ devicons = DEVICONS })
+  child.lua([[require("nvim-web-devicons")]])
+  setup({ preset = "nerd" })
+  eq(label_chunks(2), { { "D ", { "RubricCode", "DevIconLua" } }, { "lua", LABEL_HL } })
+  expect_no_errors()
+end
+
+T["language icons"]["do not look for a plugin again while the runtimepath is unchanged"] = function()
+  icon_plugins({})
+  setup({ preset = "nerd" })
+  open(CODE, 2)
+  eq(label_chunks(2), NAME_ONLY)
+  -- One attempt for each plugin, at the first drawing.
+  eq(child.lua_get("_G.icon_load_failures"), 2)
+  setup({ preset = "nerd" })
+  child.cmd("normal! 4G")
+  child.cmd("redraw")
+  child.cmd("normal! 2G")
+  child.cmd("redraw")
+  eq(label_chunks(2), NAME_ONLY)
+  eq(child.lua_get("_G.icon_load_failures"), 2)
+  -- And one more for each when the runtimepath changed.
+  child.lua([[vim.opt.runtimepath:append(vim.fn.tempname())]])
+  setup({ preset = "nerd" })
+  eq(label_chunks(2), NAME_ONLY)
+  eq(child.lua_get("_G.icon_load_failures"), 4)
+  expect_no_errors()
+end
+
+T["language icons"]["are left out for a language the plugin has no icon of its own for"] = function()
+  for _, plugins in ipairs({ { mini = {} }, { devicons = {} } }) do
+    child.setup()
+    icon_plugins(plugins)
+    setup({ preset = "nerd" })
+    open(CODE, 2)
+    -- Not the plugin's default icon: that one says nothing about the language.
+    eq(label_chunks(2), NAME_ONLY)
+    MiniTest.expect.no_equality(child.lua_get("_G.icon_lookups"), {})
+    expect_no_errors()
+  end
+end
+
+T["language icons"]["are left out, with no error, when the plugin fails"] = function()
+  for _, plugins in ipairs({ { mini = "throws" }, { devicons = "throws" } }) do
+    child.setup()
+    icon_plugins(plugins)
+    setup({ preset = "nerd" })
+    open(CODE, 2)
+    eq(label_chunks(2), NAME_ONLY)
+    eq(parts(3), { band = full_band(0) })
+    MiniTest.expect.no_equality(child.lua_get("_G.icon_lookups"), {})
+    expect_no_errors()
+  end
+end
+
+T["language icons"]["are left out when the plugin gives something that is no icon"] = function()
+  icon_plugins({ mini = { lua = { "", "MiniIconsAzure" } } })
+  setup({ preset = "nerd" })
+  open(CODE, 2)
+  eq(label_chunks(2), NAME_ONLY)
+  expect_no_errors()
+end
+
+T["language icons"]["are shown without a highlight group of their own when the plugin gives none"] = function()
+  icon_plugins({ devicons = { lua = { "D" } } })
+  setup({ preset = "nerd" })
+  open(CODE, 2)
+  eq(label_chunks(2), { { "D ", "RubricCode" }, { "lua", LABEL_HL } })
+  expect_no_errors()
+end
+
+T["language icons"]["are off with the unicode preset"] = function()
+  icon_plugins({ mini = MINI, devicons = DEVICONS })
+  open(CODE, 2)
+  eq(label_chunks(2), NAME_ONLY)
+  setup({ preset = "unicode" })
+  eq(label_chunks(2), NAME_ONLY)
+  -- The icon plugin is not even looked for.
+  eq(child.lua_get("_G.icon_lookups"), {})
+  eq(child.lua_get([[package.loaded["mini.icons"] == nil and package.loaded["nvim-web-devicons"] == nil]]), true)
+end
+
+T["language icons"]["follow code.label_icon over the preset"] = function()
+  icon_plugins({ mini = MINI })
+  setup({ code = { label_icon = true } })
+  open(CODE, 2)
+  eq(label_chunks(2), { { "M ", { "RubricCode", "MiniIconsAzure" } }, { "lua", LABEL_HL } })
+  setup({ preset = "nerd", code = { label_icon = false } })
+  eq(label_chunks(2), NAME_ONLY)
+end
+
+T["language icons"]["are left out with the label, with label = false"] = function()
+  icon_plugins({ mini = MINI })
+  setup({ preset = "nerd", code = { label = false } })
+  open(CODE, 2)
+  eq(parts(2), { band = full_band(0), hidden = { 0, 6 } })
+  eq(label_chunks(2), {})
+end
+
+T["language icons"]["are not shown on the cursor line, which shows the fence"] = function()
+  icon_plugins({ mini = MINI })
+  setup({ preset = "nerd" })
+  open(CODE, 3)
+  eq(label_chunks(2), {})
+  eq(parts(2), { band = full_band(0) })
+end
+
+T["language icons"]["are looked up by the name as written, the parser and its filetypes"] = function()
+  -- `viml` is an alias of the parser `vim`; `mylua` has an icon under its own name only.
+  icon_plugins({ mini = { vim = { "V", "MiniIconsGreen" }, mylua = { "U", "MiniIconsBlue" } } })
+  setup({ preset = "nerd", code = { aliases = { mylua = "lua" } } })
+  buffer({ "text", "", "```VimL", "let x = 1", "```", "", "```MyLua", "local x = 1", "```" })
+  child.cmd("normal! 2G")
+  eq(label_chunks(2), { { "V ", { "RubricCode", "MiniIconsGreen" } }, { "VimL", LABEL_HL } })
+  eq(label_chunks(6), { { "U ", { "RubricCode", "MiniIconsBlue" } }, { "MyLua", LABEL_HL } })
+  -- The name as written is asked first, in lower case, then the parser's name.
+  eq(vim.list_slice(child.lua_get("_G.icon_lookups"), 1, 2), { "mini:viml", "mini:vim" })
+end
+
+T["language icons"]["are the ones of the name as written over the ones of its parser"] = function()
+  -- `zsh` and `py` are aliases of the parsers `bash` and `python`.
+  icon_plugins({
+    mini = {
+      zsh = { "Z", "MiniIconsGreen" },
+      bash = { "B", "MiniIconsGrey" },
+      python = { "P", "MiniIconsYellow" },
+    },
+  })
+  -- The parsers need not be installed for a label: a name the language registry knows is enough.
+  child.lua([[
+    local resolve = require("rubric.languages").resolve
+    require("rubric.languages").resolve = function(name)
+      return ({ zsh = "bash", py = "python" })[name] or resolve(name)
+    end
+  ]])
+  setup({ preset = "nerd" })
+  buffer({ "text", "", "```zsh", "echo", "```", "", "```py", "x = 1", "```" })
+  child.cmd("normal! 2G")
+  eq(label_chunks(2), { { "Z ", { "RubricCode", "MiniIconsGreen" } }, { "zsh", LABEL_HL } })
+  -- A name with no icon of its own gets the one of its parser.
+  eq(label_chunks(6), { { "P ", { "RubricCode", "MiniIconsYellow" } }, { "py", LABEL_HL } })
+  expect_no_errors()
+end
+
+T["language icons"]["come from mini.icons once it is set up after nvim-web-devicons was found"] = function()
+  icon_plugins({ mini = MINI, mini_set_up = false, devicons = DEVICONS })
+  setup({ preset = "nerd" })
+  open(CODE, 2)
+  eq(label_chunks(2), { { "D ", { "RubricCode", "DevIconLua" } }, { "lua", LABEL_HL } })
+  -- The global alone is not enough: with the module not loaded, it is not required again.
+  child.lua([[
+    package.loaded["mini.icons"] = nil
+    _G.MiniIcons = {}
+  ]])
+  setup({ preset = "nerd" })
+  eq(label_chunks(2), { { "D ", { "RubricCode", "DevIconLua" } }, { "lua", LABEL_HL } })
+  eq(child.lua_get([[package.loaded["mini.icons"] == nil]]), true)
+  -- As its setup() does: the module is loaded and the global defined.
+  child.lua([[require("mini.icons")]])
+  setup({ preset = "nerd" })
+  eq(label_chunks(2), { { "M ", { "RubricCode", "MiniIconsAzure" } }, { "lua", LABEL_HL } })
+  -- mini.icons, once found, stays.
+  child.lua([[_G.MiniIcons = nil]])
+  setup({ preset = "nerd" })
+  eq(label_chunks(2), { { "M ", { "RubricCode", "MiniIconsAzure" } }, { "lua", LABEL_HL } })
+  expect_no_errors()
+end
+
+T["language icons"]["count in the width of a block"] = function()
+  -- An icon of two cells: the label takes 2 + 1 + 3 columns, and is the longest row.
+  icon_plugins({ mini = { lua = { "月", "MiniIconsAzure" } } })
+  setup({ preset = "nerd", code = { width = "block" } })
+  buffer({ "", "```lua", "x", "```" })
+  local function band(end_col)
+    return { col = 0, hl = "RubricCode", priority = 90, to_edge = false, end_col = end_col }
+  end
+  local function pad(col, count)
+    return { col = col, chunks = { { (" "):rep(count), "RubricCode" } } }
+  end
+  eq(label_chunks(1), { { "月 ", { "RubricCode", "MiniIconsAzure" } }, { "lua", LABEL_HL } })
+  -- The fence row is as wide as the block: no padding. The other rows are padded to it.
+  eq(parts(1).padding, nil)
+  eq(parts(2), { band = band(1), padding = pad(1, 5) })
+  eq(parts(3), { band = band(3), hidden = { 0, 3 }, padding = pad(3, 6) })
+  -- Without the icon the block is three columns narrower.
+  setup({ preset = "nerd", code = { width = "block", label_icon = false } })
+  eq(parts(2), { band = band(1), padding = pad(1, 2) })
+end
+
+T["language icons"]["leave a fence row on one screen line in a window that wraps"] = function()
+  icon_plugins({ mini = MINI })
+  setup({ preset = "nerd", code = { width = "block" } })
+  child.o.columns = 20
+  child.o.wrap = true
+  buffer({ "", "```lua", ("x"):rep(30), "```", "end" })
+  -- The label and its padding fill the window's width and no more: the next row follows.
+  local rows = vim.split(helpers.screen_text(child), "\n")
+  eq(vim.trim(rows[2]), "M lua")
+  eq(rows[3], ("x"):rep(20))
+end
+
+T["language icons"]["are shown for a block colored by the regex syntax fallback"] = function()
+  -- `python` has a Vim syntax file and no parser: the icon is looked up by the name as written.
+  icon_plugins({ mini = { python = { "P", "MiniIconsYellow" } } })
+  setup({ code = { label_icon = true } })
+  buffer({ "text", "", "```python", "def f():", "```", "", "```py", "x = 1", "```" })
+  child.cmd("normal! 2G")
+  wait_colors(3)
+  eq(child.lua_get([[require("rubric.languages").resolve("python")]]), vim.NIL)
+  eq(label_chunks(2), { { "P ", { "RubricCode", "MiniIconsYellow" } }, { "python", LABEL_HL } })
+  eq(colors(3)[1], { 0, 3, "pythonStatement" })
+  -- A name with no icon of its own gets the one of its syntax.
+  eq(label_chunks(6), { { "P ", { "RubricCode", "MiniIconsYellow" } }, { "py", LABEL_HL } })
+  eq(vim.list_slice(child.lua_get("_G.icon_lookups"), 1, 1), { "mini:python" })
   expect_no_errors()
 end
 

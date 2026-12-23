@@ -3,6 +3,8 @@
 --- has one, a default in `defaults`. Read options with `get()` at call time rather than caching
 --- them. See |rubric-config|.
 
+local presets = require("rubric.presets")
+
 local M = {}
 
 ---@class rubric.config.Heading
@@ -38,6 +40,7 @@ local M = {}
 ---@field unchecked rubric.config.CheckboxState `[ ]`
 ---@field checked rubric.config.CheckboxState `[x]`
 ---@field custom table<string, rubric.config.CustomCheckboxState|false> by the text between the brackets
+---@field cycle string[] the states the checkbox toggle goes through, in order: each the text between the brackets
 
 ---@class rubric.config.Quotes
 ---@field enabled boolean
@@ -67,8 +70,10 @@ local M = {}
 ---@field enabled boolean
 ---@field width "full"|"block" how far the band reaches: the window's right edge, or the block's longest line
 ---@field label boolean show the language on the opening fence's line
+---@field label_icon boolean show the language's icon before the label, when an icon plugin is installed
 ---@field highlight string highlight group of the band
 ---@field label_highlight string highlight group of the language label
+---@field syntax_fallback boolean color a block whose language has no parser with Vim's regex syntax
 ---@field aliases table<string, string|false> info-string language to tree-sitter parser; false removes a default
 
 ---@class rubric.config.Emphasis
@@ -113,11 +118,15 @@ local M = {}
 ---@field border rubric.config.TableBorder
 ---@field highlight string highlight group of the border
 ---@field header_highlight string highlight group of the header cells' text
+---The key of each editing helper: the left side of a mapping, or `false` for no key.
+---@class rubric.config.Keymaps
+---@field checkbox string|false toggle the checkbox of a list item
 
 ---@class rubric.Config
 ---@field log_level string|integer log level name or vim.log.levels number
 ---@field enabled boolean render buffers of the listed filetypes when they open
 ---@field filetypes string[] filetypes whose buffers are rendered
+---@field preset "unicode"|"nerd" the glyph set; a glyph set in the config wins over it
 ---@field headings rubric.config.Headings per level: glyph and highlight
 ---@field bullets rubric.config.Bullets bullet glyphs of unordered lists
 ---@field checkboxes rubric.config.Checkboxes task list items
@@ -130,13 +139,16 @@ local M = {}
 ---@field links rubric.config.Links links, reference links and autolinks
 ---@field images rubric.config.Images images, shown as their alt text
 ---@field tables rubric.config.Tables pipe tables
+---@field keymaps rubric.config.Keymaps keys of the editing helpers, set in rendered buffers
 
 ---@type rubric.Config
 M.defaults = {
   log_level = "warn",
   enabled = true,
   filetypes = { "markdown" },
-  -- Plain Unicode glyphs, so any font shows them.
+  preset = presets.DEFAULT,
+  -- Plain Unicode glyphs, so any font shows them: the "unicode" preset. The other presets are in
+  -- lua/rubric/presets.lua.
   headings = {
     h1 = { glyph = "◉ ", highlight = "RubricH1" },
     h2 = { glyph = "◎ ", highlight = "RubricH2" },
@@ -151,6 +163,7 @@ M.defaults = {
     unchecked = { glyph = "☐", highlight = "RubricCheckboxUnchecked" },
     checked = { glyph = "☑", highlight = "RubricCheckboxChecked" },
     custom = { ["-"] = { glyph = "⊟", highlight = "RubricCheckboxCustom" } },
+    cycle = { " ", "x" },
   },
   quotes = { enabled = true, glyph = "┃", highlight = "RubricQuote", repeat_linebreak = false },
   callouts = {
@@ -166,8 +179,10 @@ M.defaults = {
     enabled = true,
     width = "full",
     label = true,
+    label_icon = false,
     highlight = "RubricCode",
     label_highlight = "RubricCodeLabel",
+    syntax_fallback = true,
     -- Names people write after a fence that are not the name of the parser. The parsers are named
     -- as nvim-treesitter names them.
     aliases = {
@@ -221,6 +236,7 @@ M.defaults = {
     highlight = "RubricTableBorder",
     header_highlight = "RubricTableHeader",
   },
+  keymaps = { checkbox = "<C-Space>" },
 }
 
 ---The callout types, in the order GitHub documents them. Each is a key of `callouts`.
@@ -272,6 +288,31 @@ local function validate_nonempty_string(v)
   return type(v) == "string" and v ~= ""
 end
 
+-- A non-empty list of non-empty strings.
+local function validate_nonempty_string_list(v)
+  return validate_string_list(v) and not vim.tbl_contains(v, "")
+end
+
+-- The states of the checkbox toggle: a non-empty list of texts that can stand between brackets.
+local function validate_cycle(v)
+  if not validate_nonempty_string_list(v) then
+    return false
+  end
+  for _, state in ipairs(v) do
+    if state:find("[%[%]\r\n]") then
+      return false
+    end
+  end
+  return true
+end
+
+-- The key of an editing helper: the left side of a mapping, or false for no key.
+local function validate_key(v)
+  return validate_nonempty_string(v) or v == false
+end
+
+local KEY_DESC = "a key (as in a mapping's left side), or false for no key"
+
 -- A table of options. A non-empty list is not one: it would replace the default table whole
 -- instead of merging into it.
 local function validate_options(v)
@@ -284,6 +325,19 @@ local OPTIONS_DESC = "a table of options, not a list"
 local function validate_custom_state(v)
   return validate_options(v) or v == false
 end
+
+-- The name of a glyph preset (lua/rubric/presets.lua).
+local function validate_preset(v)
+  return type(v) == "string" and vim.tbl_contains(presets.NAMES, v)
+end
+
+local PRESET_DESC = "one of "
+  .. table.concat(
+    vim.tbl_map(function(name)
+      return ("%q"):format(name)
+    end, presets.NAMES),
+    ", "
+  )
 
 local function validate_code_width(v)
   return v == "full" or v == "block"
@@ -328,6 +382,7 @@ M.schema = {
     type = validate_string_list,
     desc = "a non-empty list of filetype names (set enabled = false to render none)",
   },
+  preset = { type = validate_preset, desc = PRESET_DESC },
   headings = { type = validate_options, desc = OPTIONS_DESC },
 }
 
@@ -354,6 +409,11 @@ M.schema["checkboxes.custom"] = { type = validate_options, desc = OPTIONS_DESC }
 M.schema["checkboxes.custom.*"] = {
   type = validate_custom_state,
   desc = "a table of options (glyph, highlight, text_highlight), not a list, or false to remove the state",
+}
+M.schema["checkboxes.cycle"] = {
+  type = validate_cycle,
+  desc = 'a non-empty list of states, each the text between the brackets, e.g. { " ", "x" },'
+    .. " with no bracket and no line break in it",
 }
 for _, prefix in ipairs({ "checkboxes.unchecked", "checkboxes.checked", "checkboxes.custom.*" }) do
   M.schema[prefix] = M.schema[prefix] or { type = validate_options, desc = OPTIONS_DESC }
@@ -388,8 +448,10 @@ M.schema.code = { type = validate_options, desc = OPTIONS_DESC }
 M.schema["code.enabled"] = { type = "boolean" }
 M.schema["code.width"] = { type = validate_code_width, desc = '"full" or "block"' }
 M.schema["code.label"] = { type = "boolean" }
+M.schema["code.label_icon"] = { type = "boolean" }
 M.schema["code.highlight"] = { type = "string" }
 M.schema["code.label_highlight"] = { type = "string" }
+M.schema["code.syntax_fallback"] = { type = "boolean" }
 M.schema["code.aliases"] = {
   type = validate_aliases,
   desc = "a table of aliases, not a list, whose keys are made of letters, digits and _",
@@ -430,6 +492,9 @@ for _, part in ipairs(M.TABLE_BORDER_PARTS) do
 end
 M.schema["tables.highlight"] = { type = "string" }
 M.schema["tables.header_highlight"] = { type = "string" }
+-- One key per editing helper (lua/rubric/keymaps.lua).
+M.schema.keymaps = { type = validate_options, desc = OPTIONS_DESC }
+M.schema["keymaps.checkbox"] = { type = validate_key, desc = KEY_DESC }
 
 ---@type rubric.Config|nil
 local current
@@ -561,7 +626,8 @@ local function lower_alias_keys(opts)
 end
 
 ---Validate and apply user options over the defaults. Each call starts from the defaults
----again, so calling it twice does not stack. On a validation error the previous config is
+---again, so calling it twice does not stack. The glyphs of the preset go between the two: an
+---option set by the user wins over the preset. On a validation error the previous config is
 ---kept and an error is shown. Unknown options produce one warning.
 ---@param opts? table user options
 ---@return boolean|nil ok
@@ -580,7 +646,8 @@ function M.setup(opts)
   if #unknown > 0 then
     util.notify("unknown option(s): " .. table.concat(unknown, ", "), vim.log.levels.WARN)
   end
-  current = merge(vim.deepcopy(M.defaults), lower_alias_keys(opts))
+  local preset = presets.glyphs[opts.preset or presets.DEFAULT]
+  current = merge(merge(vim.deepcopy(M.defaults), preset), lower_alias_keys(opts))
   return true
 end
 

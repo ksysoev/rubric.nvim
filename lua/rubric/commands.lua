@@ -171,6 +171,17 @@ M.register("toggle", {
   end,
 })
 
+M.register("checkbox", {
+  desc = "Toggle the checkbox of the list items in the range (default: the cursor line)",
+  impl = function(_, opts)
+    local first, last = vim.fn.line("."), vim.fn.line(".")
+    if opts.range > 0 then
+      first, last = opts.line1, opts.line2
+    end
+    return require("rubric.checkbox").toggle(0, first, last)
+  end,
+})
+
 M.register("health", {
   desc = "Run :checkhealth rubric",
   impl = function()

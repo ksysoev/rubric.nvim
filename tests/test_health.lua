@@ -34,6 +34,23 @@ T["reports Neovim, the parsers and the default config"] = function()
   expect_line(report, "OK", "setup() not called, using the default config")
 end
 
+T["reports that the regex syntax fallback for code blocks is available"] = function()
+  expect_line(checkhealth(), "OK", "regex syntax fallback for code blocks is available")
+end
+
+T["reports a regex syntax fallback that is turned off"] = function()
+  child.lua([[require("rubric").setup({ code = { syntax_fallback = false } })]])
+  -- An info line has no status word on every Neovim version.
+  expect_line(checkhealth(), "", "regex syntax fallback for code blocks is turned off (code.syntax_fallback)")
+end
+
+T["warns that the regex syntax fallback needs syntax highlighting"] = function()
+  child.cmd("syntax off")
+  local report = checkhealth()
+  expect_line(report, "WARNING", "regex syntax fallback for code blocks is not available")
+  expect_line(report, "", ":syntax on")
+end
+
 T["reports a valid config"] = function()
   child.lua([[require("rubric").setup({ log_level = "info" })]])
   expect_line(checkhealth(), "OK", "config is valid")
@@ -47,6 +64,105 @@ end
 T["reports unknown options"] = function()
   child.lua([[require("rubric").setup({ nope = 1 })]])
   expect_line(checkhealth(), "WARNING", "unknown option(s): nope")
+end
+
+-- Icon plugins in the child: each of `installed` is a module that loads, the other one fails to
+-- load as a plugin that is not installed does (whatever is installed on this machine). mini.icons
+-- is set up (the `MiniIcons` global, which its `setup()` defines) unless `mini_set_up` is false.
+local function icon_plugins(installed, mini_set_up)
+  child.lua(
+    [[
+      local installed, mini_set_up = ...
+      _G.MiniIcons = vim.tbl_contains(installed, "mini.icons") and mini_set_up ~= false and {} or nil
+      local fakes = {
+        ["mini.icons"] = { get = function() end },
+        ["nvim-web-devicons"] = { get_icon_by_filetype = function() end },
+      }
+      for name, fake in pairs(fakes) do
+        package.preload[name] = function()
+          if not vim.tbl_contains(installed, name) then
+            error("module '" .. name .. "' not found")
+          end
+          return fake
+        end
+      end
+    ]],
+    { installed, mini_set_up }
+  )
+end
+
+local NO_ICON_PLUGIN = "language icons: none (mini.icons is not set up, nvim-web-devicons is not installed),"
+  .. " code block labels show the language name only"
+
+T["reports the unicode preset and no language icons by default"] = function()
+  icon_plugins({ "mini.icons", "nvim-web-devicons" })
+  local report = checkhealth()
+  expect_line(report, "", "preset: unicode")
+  expect_line(report, "", "language icons: off (code.label_icon is false)")
+end
+
+T["reports the nerd preset and mini.icons"] = function()
+  icon_plugins({ "mini.icons" })
+  child.lua([[require("rubric").setup({ preset = "nerd" })]])
+  local report = checkhealth()
+  expect_line(report, "", "preset: nerd")
+  expect_line(report, "OK", "language icons: from mini.icons")
+end
+
+T["reports nvim-web-devicons when mini.icons is not installed"] = function()
+  icon_plugins({ "nvim-web-devicons" })
+  child.lua([[require("rubric").setup({ preset = "nerd" })]])
+  expect_line(checkhealth(), "OK", "language icons: from nvim-web-devicons")
+end
+
+T["reports mini.icons when both icon plugins are installed"] = function()
+  icon_plugins({ "mini.icons", "nvim-web-devicons" })
+  child.lua([[require("rubric").setup({ code = { label_icon = true } })]])
+  local report = checkhealth()
+  expect_line(report, "", "preset: unicode")
+  expect_line(report, "OK", "language icons: from mini.icons")
+end
+
+T["reports nvim-web-devicons when mini.icons is not set up"] = function()
+  icon_plugins({ "mini.icons", "nvim-web-devicons" }, false)
+  child.lua([[require("rubric").setup({ preset = "nerd" })]])
+  expect_line(checkhealth(), "OK", "language icons: from nvim-web-devicons")
+end
+
+T["reports mini.icons once it is set up after nvim-web-devicons was found"] = function()
+  icon_plugins({ "mini.icons", "nvim-web-devicons" }, false)
+  child.lua([[require("rubric").setup({ preset = "nerd" })]])
+  expect_line(checkhealth(), "OK", "language icons: from nvim-web-devicons")
+  -- As its setup() does: the module is loaded and the global defined.
+  child.lua([[
+    require("mini.icons")
+    _G.MiniIcons = {}
+  ]])
+  expect_line(checkhealth(), "OK", "language icons: from mini.icons")
+end
+
+T["reports no icon plugin when mini.icons is not set up and it is the only one"] = function()
+  icon_plugins({ "mini.icons" }, false)
+  child.lua([[require("rubric").setup({ preset = "nerd" })]])
+  expect_line(checkhealth(), "", NO_ICON_PLUGIN)
+end
+
+T["reports that no icon plugin is installed"] = function()
+  icon_plugins({})
+  child.lua([[require("rubric").setup({ preset = "nerd" })]])
+  local report = checkhealth()
+  expect_line(report, "", "preset: nerd")
+  expect_line(report, "", NO_ICON_PLUGIN)
+  MiniTest.expect.equality(report:find("ERROR", 1, true), nil)
+  MiniTest.expect.equality(report:find("WARNING", 1, true), nil)
+end
+
+T["reports the nerd preset with the language icons turned off"] = function()
+  icon_plugins({ "mini.icons" })
+  child.lua([[require("rubric").setup({ preset = "nerd", code = { label_icon = false } })]])
+  local report = checkhealth()
+  expect_line(report, "", "preset: nerd")
+  expect_line(report, "", "language icons: off (code.label_icon is false)")
 end
 
 return T
