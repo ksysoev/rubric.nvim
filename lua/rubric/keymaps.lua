@@ -51,6 +51,7 @@ M.helpers = {
 ---@field plug string the right side `apply()` gave it
 ---@field saved? table<string, any> the buffer-local mapping the key had, as maparg() gives it
 ---@field fallback? string the private `<Plug>` mapping that runs `saved`
+---@field calls? integer how often the right side of `saved` names the helper's `<Plug>`
 
 ---The mappings `apply()` set, by buffer.
 ---@type table<integer, rubric.keymaps.Applied[]>
@@ -60,18 +61,21 @@ local applied = {}
 ---@type table<string, boolean>
 local reported = {}
 
----The fallbacks whose mapping may be calling the helper back, by buffer and helper: a call of
----the helper now gets the built-in key.
+---Where the editor was when fallback() last ran the mapping of a helper, by buffer and helper:
+---the change of the buffer, the cursor and the mode. A call of the helper that finds the same
+---comes from that mapping: nothing else happened since.
+---@type table<string, string>
+local records = {}
+
+---The helpers whose mapping called them back, by buffer and helper: they get the built-in key
+---until Neovim waits for a key. A mapping may call its helper more than once.
 ---@type table<string, boolean>
-local falling = {}
+local looping = {}
 
----How many fallbacks ran a mapping since Neovim last waited for a key, by buffer and helper.
+---How many calls of a helper the right side of the mapping fallback() ran makes itself, by
+---buffer and helper: each gets the built-in key, whatever the mapping did before it.
 ---@type table<string, integer>
-local rounds = {}
-
----More fallbacks than this without a wait for a key are a loop: a mapping that calls the helper
----back in a way `falling` does not see.
-local MAX_ROUNDS = 200
+local owed = {}
 
 ---@param keys string
 ---@return string
@@ -114,6 +118,16 @@ end
 ---@return string
 local function fallback_plug(name)
   return ("<Plug>(rubric-fallback-%s)"):format(name)
+end
+
+---How often the right side of the mapping `map` names the `<Plug>` mapping `plug`: the calls of
+---the helper that follow when the mapping runs.
+---@param map table<string, any> a mapping as maparg() gives it
+---@param plug string
+---@return integer
+local function count_calls(map, plug)
+  local _, count = (map.rhs or ""):lower():gsub(vim.pesc(plug:lower()), "")
+  return count
 end
 
 ---Set a copy of the mapping `map` on the key `lhs`, in `mode` only: in `buf`, or globally
@@ -212,6 +226,7 @@ function M.apply(buf)
             map.saved = saved
             local plug = fallback_plug(name)
             map.fallback = copy_map(saved, plug, mode, buf) and plug or nil
+            map.calls = count_calls(saved, helper.plug)
           end
           maps[#maps + 1] = map
         end
@@ -225,44 +240,27 @@ end
 ---is looked up when the key is pressed: a plugin loaded later may have set it after rubric's.
 ---@param map rubric.keymaps.Applied
 ---@return string|nil plug the `<Plug>` mapping to feed; nil when the key has no global mapping
+---@return integer|nil calls how often its right side names the helper's `<Plug>`
 local function global_fallback(map)
   for _, global in ipairs(vim.api.nvim_get_keymap(map.mode)) do
     local same = map.raw ~= nil and (global.lhsraw == map.raw or global.lhsrawalt == map.raw)
     -- A global mapping to the helper itself would only come back here.
     if same and global.rhs ~= map.plug then
       local plug = fallback_plug(map.name)
-      return copy_map(global, plug, map.mode) and plug or nil
+      if not copy_map(global, plug, map.mode) then
+        return nil
+      end
+      return plug, count_calls(global, map.plug)
     end
   end
   return nil
 end
 
----The keys that call `M.fallen(id, step)` when they are read.
----@param id string
----@param step string
----@return string
-local function marker(id, step)
-  return termcodes(("<Cmd>lua require('rubric.keymaps').fallen('%s', '%s')<CR>"):format(id, step))
-end
-
----Follow the keys fallback() fed, to know when a call of the helper comes from the mapping it
----ran. Called by the keys of marker(), which fallback() feeds around the mapping.
----@param id string the buffer and the helper, as fallback() names them
----@param step string "mapped": the mapping has run; "typed": the keys typed ahead are read,
----the ones the mapping fed after them follow; "done": those are read too
-function M.fallen(id, step)
-  if step == "typed" then
-    falling[id] = true
-    vim.api.nvim_feedkeys(marker(id, "done"), "n", false)
-  else
-    falling[id] = nil
-  end
-end
-
 ---Do what the key of the `wrap` helper `name` does without rubric, in the current buffer: run
 ---the buffer-local mapping rubric's key was set over, else a global mapping of the key, else the
----built-in key. The keys are fed before any typed ahead. Called by the helper's `<Plug>` mapping
----when it has nothing to do. A mapping that calls the `<Plug>` back gets the built-in key.
+---built-in key. The keys are fed before any typed ahead, and nothing else is: a command that
+---waits for a key gets the next one typed. Called by the helper's `<Plug>` mapping when it has
+---nothing to do. A mapping that calls the `<Plug>` back gets the built-in key.
 ---@param name string the helper's key in the `keymaps` option
 function M.fallback(name)
   local helper = M.helpers[name]
@@ -277,37 +275,49 @@ function M.fallback(name)
   end
 
   local id = ("%d:%s"):format(buf, name)
-  local plug
-  -- When the mapping fed below called the helper again, the loop ends here.
-  if map and not falling[id] and (rounds[id] or 0) < MAX_ROUNDS then
-    plug = map.fallback or global_fallback(map)
+  local now = vim.api.nvim_get_mode().mode
+  local cursor = vim.api.nvim_win_get_cursor(0)
+  local record = ("%d:%d:%d:%s"):format(vim.api.nvim_buf_get_changedtick(buf), cursor[1], cursor[2], now)
+  local plug, calls
+  if (owed[id] or 0) > 0 then
+    owed[id] = owed[id] - 1
+  elseif records[id] == record then
+    looping[id] = true
+  elseif map and not looping[id] then
+    plug, calls = map.fallback, map.calls
+    if not map.saved then
+      plug, calls = global_fallback(map)
+    end
+  end
+
+  -- Fed last, so read first: the keys are the one Normal mode command of CTRL-O in Insert mode,
+  -- as the helper was.
+  local keys = now:sub(1, 2) == "ni" and termcodes("<C-o>") or ""
+  if mode == "n" and vim.v.count > 0 then
+    keys = keys .. tostring(vim.v.count)
   end
   if plug then
-    falling[id] = true
-    rounds[id] = (rounds[id] or 0) + 1
-    -- Fed keys are read before scheduled callbacks run: this is for keys that were dropped.
+    records[id] = record
+    owed[id] = calls
+    -- Fed keys are read before scheduled callbacks run: a key typed after them starts anew.
     vim.schedule(function()
-      falling[id] = nil
-      rounds[id] = nil
+      records[id] = nil
+      looping[id] = nil
+      owed[id] = nil
     end)
-    -- The mapping may feed the helper's `<Plug>`, before the keys typed ahead or after them.
-    -- Those keys are not the mapping's: a key typed ahead runs the mapping again.
-    vim.api.nvim_feedkeys(marker(id, "typed"), "n", false)
-    vim.api.nvim_feedkeys(marker(id, "mapped"), "in", false)
     vim.api.nvim_feedkeys(termcodes(plug), "im", false)
   else
     -- A key the helper was moved to does what that key does when it is not mapped.
-    local keys = termcodes(map and map.lhs or helper.key --[[@as string]])
-    local now = vim.api.nvim_get_mode().mode
+    local key = termcodes(map and map.lhs or helper.key --[[@as string]])
     if (now == "i" or now == "R" or now == "Rv") and vim.fn.pumvisible() == 0 then
       -- A typed key expands the abbreviation before the cursor, a fed one does not: CTRL-]
       -- does. With the popup menu it would end the completion, and after CTRL-X it starts one.
-      keys = termcodes("<C-]>") .. keys
+      key = termcodes("<C-]>") .. key
     end
-    vim.api.nvim_feedkeys(keys, "in", false)
+    vim.api.nvim_feedkeys(key, "in", false)
   end
-  if mode == "n" and vim.v.count > 0 then
-    vim.api.nvim_feedkeys(tostring(vim.v.count), "in", false)
+  if keys ~= "" then
+    vim.api.nvim_feedkeys(keys, "in", false)
   end
 end
 

@@ -148,7 +148,6 @@ T["Enter"]["on an empty item ends the list"] = function()
   local cases = {
     { { "- a", "- " }, { "- a", "" } },
     { { "1. a", "2. " }, { "1. a", "" } },
-    { { "1. a", "2." }, { "1. a", "" } },
     { { "- [ ] a", "- [ ] " }, { "- [ ] a", "" } },
     { { "- [ ] a", "- [x]" }, { "- [ ] a", "" } },
     -- Indented, but in no other list.
@@ -309,6 +308,62 @@ T["Enter"]["takes a number of up to 9 digits"] = function()
   expect_default({ "1234567890) a" }, 1, { "o", "x" })
 end
 
+T["Enter"]["continues the list with the popup menu open and no entry selected"] = function()
+  child.o.completeopt = "menuone,noselect"
+  open({ "- foobar", "- foobaz", "- foo" })
+  child.type_keys("G", "A", "<C-n>")
+  eq(child.fn.pumvisible(), 1)
+  eq(child.fn.complete_info({ "selected" }).selected, -1)
+  child.type_keys("<CR>")
+  eq(child.fn.pumvisible(), 0)
+  eq(mode(), "i")
+  child.type_keys("x", "<Esc>")
+  eq(lines(), { "- foobar", "- foobaz", "- foo", "- x" })
+  -- One undo step, as without the menu.
+  child.type_keys("u")
+  eq(lines(), { "- foobar", "- foobaz", "- foo" })
+
+  -- Outside a list the key is the one without rubric.
+  expect_default({ "foobar", "foobaz", "foo" }, 3, { "A", "<C-n>", "<CR>", "x" })
+  eq(helpers.notifications(child), {})
+end
+
+T["Enter"]["keeps the zeros before a number"] = function()
+  open({ "01. a", "02. b", "3. c" })
+  child.type_keys("A", "<CR>", "<Esc>")
+  eq(lines(), { "01. a", "02. ", "03. b", "04. c" })
+  open({ "08. a", "09. b" })
+  child.type_keys("G", "o", "<Esc>", "gg", "O", "<Esc>")
+  eq(lines(), { "08. ", "09. a", "10. b", "11. " })
+  open({ "007) a" })
+  child.type_keys("A", "<CR>", "<Esc>")
+  eq(lines(), { "007) a", "008) " })
+  -- A lone zero is a number, not padding.
+  open({ "0. a", "1. b" })
+  child.type_keys("G", "A", "<CR>", "<Esc>")
+  eq(lines(), { "0. a", "1. b", "2. " })
+  eq(helpers.notifications(child), {})
+end
+
+T["Enter"]["reads a checkbox as the checkbox toggle does"] = function()
+  -- Brackets with something else between them are text.
+  open({ "1. [A] Smith" })
+  child.type_keys("A", "<CR>", "<Esc>")
+  eq(lines(), { "1. [A] Smith", "2. " })
+  open({ "- [A] " })
+  child.type_keys("A", "<CR>", "<Esc>")
+  eq(lines(), { "- [A] ", "- " })
+
+  -- A state of the options is a checkbox, also a longer one.
+  setup({ checkboxes = { cycle = { " ", "wip", "x" } } })
+  open({ "- [wip] a" })
+  child.type_keys("A", "<CR>", "<Esc>")
+  eq(lines(), { "- [wip] a", "- [ ] " })
+  child.type_keys("k", "o", "<Esc>")
+  eq(lines(), { "- [wip] a", "- [ ] ", "- [ ] " })
+  eq(helpers.notifications(child), {})
+end
+
 T["Enter"]["passes over a quote in an item"] = function()
   open({ "- parent", "  > note", "  - child", "  - " })
   child.type_keys("G", "A", "<CR>", "<Esc>")
@@ -375,6 +430,41 @@ T["o and O"]["renumber the items after the new one"] = function()
   eq(helpers.notifications(child), {})
 end
 
+T["o and O"]["after CTRL-O in Insert mode start a new item"] = function()
+  open({ "- a" })
+  child.type_keys("A", "<C-o>", "o")
+  eq(lines(), { "- a", "- " })
+  eq(cursor(), { 2, 2 })
+  eq(mode(), "i")
+  child.type_keys("new", "<Esc>")
+  eq(lines(), { "- a", "- new" })
+  -- The new item and its text are one undo step.
+  child.type_keys("u")
+  eq(lines(), { "- a" })
+
+  open({ "1. a", "2. b" })
+  child.type_keys("A", "<C-o>", "O", "new", "<Esc>")
+  eq(lines(), { "1. new", "2. a", "3. b" })
+  child.type_keys("j", "0", "i", "<C-o>", "o", "more", "<Esc>")
+  eq(lines(), { "1. new", "2. a", "3. more", "4. b" })
+
+  -- Outside a list, and with a count, the keys are the ones without rubric.
+  open({ "plain" })
+  child.type_keys("A", "<C-o>", "o", "new", "<Esc>")
+  eq(lines(), { "plain", "new" })
+  expect_default({ "plain" }, 1, { "A", "<C-o>", "o", "new", "<Esc>" })
+  expect_default({ "plain" }, 1, { "A", "<C-o>", "O", "new", "<Esc>" })
+  expect_default({ "plain" }, 1, { "A", "<C-o>", "2o", "new", "<Esc>" })
+  expect_default({ "- a" }, 1, { "A", "<C-o>", "2o", "new", "<Esc>" })
+  expect_default({ "- a" }, 1, { "i", "<C-o>", "3O", "new", "<Esc>" })
+  -- So is a mapping of the key.
+  child.cmd("nnoremap o ox<Esc>")
+  expect_default({ "plain" }, 1, { "A", "<C-o>", "o" })
+  expect_default({ "plain" }, 1, { "A", "<C-o>", "2o" })
+  eq(lines(), { "plain", "x", "x" })
+  eq(helpers.notifications(child), {})
+end
+
 T["o and O"]["with a count do what they do without rubric"] = function()
   expect_default({ "- item", "- more" }, 1, { "2o", "x", "<Esc>" })
   expect_default({ "- item", "- more" }, 2, { "3O", "x", "<Esc>" })
@@ -434,6 +524,83 @@ T["default"]["is kept in fenced code blocks"] = function()
       expect_default(buffer, row, { "O", "x" })
     end
   end
+end
+
+T["default"]["is kept for a marker that ends the line"] = function()
+  local buffers = {
+    { "The war ended in", "1945." },
+    { "Heading", "-" },
+    { "1. a", "2." },
+    { "- a", "  *" },
+    { "7)" },
+  }
+  for _, buffer in ipairs(buffers) do
+    local row = #buffer
+    expect_default(buffer, row, { "A", "<CR>", "x" })
+    expect_default(buffer, row, { "o", "x" })
+    expect_default(buffer, row, { "O", "x" })
+  end
+  open({ "The war ended in", "1945." })
+  child.type_keys("G", "A", "<CR>", "<Esc>")
+  eq(lines(), { "The war ended in", "1945.", "" })
+
+  -- In a quote the line is text of the quote.
+  open({ "> -" })
+  child.type_keys("A", "<CR>", "<Esc>")
+  eq(lines(), { "> -", "> " })
+  -- The empty item rubric starts ends the list.
+  open({ "- a" })
+  child.type_keys("A", "<CR>", "<CR>", "<Esc>")
+  eq(lines(), { "- a", "" })
+  eq(helpers.notifications(child), {})
+end
+
+T["default"]["is kept in a prompt buffer"] = function()
+  child.cmd("enew!")
+  child.lua([[
+    vim.bo.buftype = "prompt"
+    vim.fn.prompt_setprompt(0, "> ")
+    vim.fn.prompt_setcallback(0, function(text)
+      _G.submitted = text
+    end)
+    vim.bo.filetype = "markdown"
+  ]])
+  eq(buffer_map("<CR>", "i"), ENTER)
+  child.type_keys("A", "hello", "<CR>")
+  eq(child.lua_get("_G.submitted"), "hello")
+  child.type_keys("- item", "<CR>")
+  eq(child.lua_get("_G.submitted"), "- item")
+  child.type_keys("<Esc>")
+  local before = lines()
+  child.type_keys("k", "o", "<Esc>")
+  setup({ keymaps = OFF })
+  local after = lines()
+  child.cmd("undo")
+  eq(lines(), before)
+  child.type_keys("o", "<Esc>")
+  eq(lines(), after)
+end
+
+T["default"]["is kept in a code block that starts on the line of an item"] = function()
+  local block = { "- ```lua", "  - in code", "  ```", "- next" }
+  for row = 1, 3 do
+    expect_default(block, row, { "A", "<CR>", "x" })
+    expect_default(block, row, { "o", "x" })
+    expect_default(block, row, { "O", "x" })
+  end
+  -- The block ends at its closing fence.
+  open(block)
+  child.type_keys("G", "A", "<CR>", "<Esc>")
+  eq(lines(), { "- ```lua", "  - in code", "  ```", "- next", "- " })
+
+  open({ "1. - ~~~", "     - in code", "     ~~~", "2. next", "> - ```", ">   1. in code" })
+  child.type_keys("4G", "o", "<Esc>")
+  eq(lines()[5], "3. ")
+  expect_default({ "1. - ~~~", "     - in code" }, 2, { "A", "<CR>", "x" })
+  expect_default({ "> - ```", ">   1. in code" }, 2, { "A", "<CR>", "x" })
+  -- A fence after a marker closes no block.
+  expect_default({ "```", "- ```", "- in code" }, 3, { "A", "<CR>", "x" })
+  eq(helpers.notifications(child), {})
 end
 
 T["default"]["ends where the code block ends"] = function()
@@ -674,7 +841,9 @@ T["other mappings"]["a mapping that feeds the <Plug> back after the typeahead do
   child.type_keys("ia<CR>b<CR>c")
   child.type_keys("<Esc>")
   eq(lines(), { "abc", "", "" })
-  eq(child.lua_get("_G.calls"), 2)
+  -- The first <Plug> it fed comes after the `c`: it reads as a key typed ahead, and runs the
+  -- mapping once more.
+  eq(child.lua_get("_G.calls"), 3)
 
   -- A mapping that feeds the <Plug> twice gets the built-in key twice.
   open({ "" }, "text")
@@ -694,7 +863,8 @@ end
 
 T["other mappings"]["a mapping that calls the <Plug> back by another mapping ends"] = function()
   open({ "" }, "text")
-  -- The <Plug> is fed after all that rubric follows: only the number of rounds ends this.
+  -- The <Plug> comes after the key typed ahead, which runs the mapping again. Nothing happens
+  -- before the <Plug> that this one feeds: that ends it.
   child.lua([[
     _G.calls = 0
     vim.keymap.set("i", "<Plug>(later)", function()
@@ -709,10 +879,82 @@ T["other mappings"]["a mapping that calls the <Plug> back by another mapping end
   child.type_keys("ia<CR>b")
   child.type_keys("<Esc>")
   eq(lines(), { "ab", "" })
-  eq(child.lua_get("_G.calls"), 200)
-  -- The next key starts from none.
+  eq(child.lua_get("_G.calls"), 2)
+  -- The next key runs the mapping again, once.
   child.type_keys("o", "<CR>", "<Esc>")
-  eq(child.lua_get("_G.calls"), 400)
+  eq(lines(), { "ab", "", "", "" })
+  eq(child.lua_get("_G.calls"), 3)
+  eq(helpers.notifications(child), {})
+end
+
+T["other mappings"]["a mapping that edits the buffer before it calls the <Plug> does not loop"] = function()
+  open({ "text" }, "text")
+  child.cmd("imap <buffer> <CR> !" .. ENTER)
+  child.cmd("Rubric enable")
+  eq(buffer_map("<CR>", "i"), ENTER)
+  child.type_keys("Aa<CR>b<CR>c<Esc>")
+  eq(lines(), { "texta!", "b!", "c" })
+
+  open({ "text" })
+  child.cmd("imap <CR> ?" .. ENTER .. "?" .. ENTER)
+  child.type_keys("A", "<CR>", "<Esc>")
+  eq(lines(), { "text?", "?", "" })
+  eq(helpers.notifications(child), {})
+end
+
+-- The lines, the cursor and the mode after typing each of `batches` at once, with the keys of
+-- the list continuation on (the default) or off.
+local function batched(before, batches, keymaps)
+  setup({ keymaps = keymaps })
+  open(before)
+  for _, batch in ipairs(batches) do
+    child.type_keys(batch)
+  end
+  local state = { lines = lines(), cursor = cursor(), mode = mode() }
+  child.type_keys("<Esc>")
+  return state
+end
+
+T["other mappings"]["leave the keys typed ahead to a command that waits for one"] = function()
+  -- CTRL-R takes the name of its register from the keys that follow the mapping's.
+  child.cmd("inoremap <CR> <CR>")
+  child.fn.setreg("a", "pasted")
+  eq(batched({ "plain" }, { "A<CR><C-r>", "a" }), batched({ "plain" }, { "A<CR><C-r>", "a" }, OFF))
+  eq(lines(), { "plain", "pasted" })
+  child.cmd("iunmap <CR>")
+
+  -- So does `f`.
+  child.cmd("nnoremap o ox<Esc>")
+  eq(batched({ "plain x" }, { "o0f", "x" }), batched({ "plain x" }, { "o0f", "x" }, OFF))
+  eq(lines(), { "plain x", "x" })
+  eq(cursor(), { 2, 0 })
+  child.cmd("nunmap o")
+  eq(batched({ "a x", "- b x" }, { "o0f", "x" }), batched({ "a x", "- b x" }, { "o0f", "x" }, OFF))
+
+  -- And a mapping that reads a key itself.
+  setup({})
+  open({ "plain" }, "text")
+  child.cmd("nnoremap <buffer> o <Cmd>let g:c = getcharstr()<CR>")
+  child.cmd("Rubric enable")
+  eq(buffer_map("o", "n"), BELOW)
+  child.type_keys("oz")
+  eq(child.g.c, "z")
+  eq(lines(), { "plain" })
+  eq(mode(), "n")
+  eq(helpers.notifications(child), {})
+end
+
+T["other mappings"]["run for each run of a macro"] = function()
+  open({ "" })
+  child.cmd("inoremap <CR> !<CR>")
+  child.type_keys("qq", "A", "x", "<CR>", "<Esc>", "q")
+  child.type_keys("249@q")
+  local expected = {}
+  for index = 1, 250 do
+    expected[index] = "x!"
+  end
+  expected[251] = ""
+  eq(lines(), expected)
   eq(helpers.notifications(child), {})
 end
 

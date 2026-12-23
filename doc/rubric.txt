@@ -344,17 +344,24 @@ The rules:
 • A continuation and the text typed after it are one undo step.
 • `.` repeats only the text typed after a continuation, not the new line.
 • A number has up to 9 digits. A line with a longer one is no list item.
+• Zeros before a number are kept: after `01.` comes `02.`.
+• Whitespace follows the marker of an item. A marker that ends the line is
+  text, as the `1945.` that ends a sentence: the keys do not continue it.
+• A checkbox is what the checkbox toggle reads as one
+  (|rubric-checkbox-toggle|): `[A] Smith` is text.
+• `o` and `O` after CTRL-O in Insert mode work as in Normal mode.
 
 Everywhere else the keys do what they do without rubric: on a line that is
 no list item and no quote, in a fenced code block, on a thematic break
-(`- - -`), and in a buffer that is not modifiable. So does Enter in Replace
-mode, after CTRL-X and with the cursor before the text of an item, and so do
-`o` and `O` with a count or on a closed fold. A line of an item's text that
-has no marker is not continued.
+(`- - -`), in a buffer that is not modifiable, and in a prompt buffer. So
+does Enter in Replace mode, after CTRL-X and with the cursor before the text
+of an item, and so do `o` and `O` with a count or on a closed fold. A line
+of an item's text that has no marker is not continued.
 
-Enter leaves the popup menu alone: while it is visible, Enter accepts the
-entry or does what your completion plugin mapped it to. A completion that
-shows no menu does not stop the continuation.
+Enter leaves a selected entry of the popup menu alone: it accepts the entry,
+or does what your completion plugin mapped it to. With no entry selected
+('completeopt' with "noselect"), Enter closes the menu and continues the
+list. A completion that shows no menu does not stop the continuation.
 
 rubric reads the text of the lines, not what is rendered, so the keys work
 with `bullets.enabled = false` too.
@@ -375,6 +382,12 @@ Other mappings of the same keys keep working:
       return "<Plug>(rubric-list-enter)"
     end, { buffer = true, expr = true, remap = true })
 <
+  With a mapping of your own that calls the `<Plug>`, set the key in
+  `keymaps` to `false`: rubric then leaves the key to your mapping, also
+  when yours is set first. Otherwise rubric runs a mapping set before its
+  own where it has nothing to do, and a mapping that changes the buffer and
+  then calls the `<Plug>` back would run again and again.
+
 To turn the list continuation off, set its keys to `false`: >lua
     require("rubric").setup({
       keymaps = {

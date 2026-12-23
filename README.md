@@ -53,8 +53,8 @@ Editing:
   text of an item splits it. Enter on an empty item ends the list, or moves a nested item one level out. The ordered
   items after a new one are renumbered. A continuation and its text are one undo step.
 - Outside lists and quotes, and in fenced code blocks, the three keys do what they do without rubric. Enter still
-  accepts an entry of the popup menu, and a mapping another plugin has on Enter (autopairs, completion) still runs
-  where rubric has nothing to do. Turn the keys off with `keymaps = { list_enter = false, list_below = false,
+  accepts the selected entry of the popup menu, and a mapping another plugin has on Enter (autopairs, completion)
+  still runs where rubric has nothing to do. Turn the keys off with `keymaps = { list_enter = false, list_below = false,
   list_above = false }`, or map `<Plug>(rubric-list-enter)`, `<Plug>(rubric-list-below)` and
   `<Plug>(rubric-list-above)` yourself.
 

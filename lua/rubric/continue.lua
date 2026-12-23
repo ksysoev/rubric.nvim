@@ -23,8 +23,9 @@ local M = {}
 ---@field marker? string the marker of a bullet item: `-`, `*` or `+`
 ---@field number? integer the number of an ordered item
 ---@field digits? integer how many characters the number takes
+---@field zeros? boolean the number is padded with zeros (`01.`): the next ones keep its width
 ---@field delim? string what follows the number: `.` or `)`
----@field pad string the whitespace after the marker; one space when the marker ends the line
+---@field pad string the whitespace after the marker
 ---@field task boolean the text starts with a checkbox
 ---@field text_col integer column (0-based, in bytes) of the text, after the marker and the checkbox
 ---@field empty boolean no text follows
@@ -69,25 +70,51 @@ local function is_rule(text)
   return (squeezed:match("^%-%-%-+$") or squeezed:match("^%*%*%*+$") or squeezed:match("^___+$")) ~= nil
 end
 
+---The end of the list marker (`-`, `*`, `+`, `1.` or `1)`) at `pos` of `line`. A number has up
+---to 9 digits, as in CommonMark.
+---@param line string
+---@param pos integer 1-based
+---@return integer|nil after index of the character after the marker; nil when there is none
+---@return string|nil number the digits of an ordered marker
+---@return string|nil delim what follows them: `.` or `)`
+local function marker_end(line, pos)
+  if line:find("^[-*+]", pos) then
+    return pos + 1
+  end
+  local number, delim = line:match("^(%d+)([.)])", pos)
+  if not number or #number > 9 then
+    return nil
+  end
+  return pos + #number + 1, number, delim
+end
+
+---Whether the brackets at `pos` of `line` are a checkbox, as the checkbox toggle reads one: a
+---known state between them (`checkboxes.custom` and `checkboxes.cycle` add to `[ ]`, `[x]` and
+---`[X]`), and whitespace or the end of the line after them. `[A]`, `[x]text` and `[link](url)`
+---are text.
+---@param line string
+---@param pos integer 1-based
+---@return integer|nil after index of the character after the `]`; nil when it is no checkbox
+local function checkbox_end(line, pos)
+  local state, after = line:match("^%[([^%]]+)%]()", pos)
+  if not state or not (after > #line or line:find("^[ \t]", after)) then
+    return nil
+  end
+  local states = require("rubric.checkbox").known_states(require("rubric.config").get().checkboxes)
+  return states[state] and after or nil
+end
+
 ---Read `line` as a list item (indentation, any `>` of block quotes, then `-`, `*`, `+`, `1.` or
----`1)` followed by whitespace or the end of the line) or as a line of a block quote. A number
----has up to 9 digits, as in CommonMark.
+---`1)` followed by whitespace) or as a line of a block quote. A marker that ends the line is
+---text: `1945.` may be the end of a sentence.
 ---@param line string
 ---@return rubric.continue.Item|nil item nil when the line is neither
 local function parse(line)
   local at = shape(line)
   local pos = at.pos
-  local marker = line:match("^[-*+]", pos)
-  local number, delim = line:match("^(%d+)([.)])", pos)
-  if number and #number > 9 then
-    number, delim = nil, nil
-  end
-  local after = pos + (marker and 1 or number and #number + 1 or 0)
-  local is_item = after > pos and (after > #line or line:find("^[ \t]", after) ~= nil)
-  if is_item and is_rule(line:sub(pos)) then
-    is_item = false
-  end
-  if not is_item then
+  local after, number, delim = marker_end(line, pos)
+  local pad = after and line:match("^[ \t]+", after)
+  if not after or not pad or is_rule(line:sub(pos)) then
     if at.quote == 0 then
       return nil
     end
@@ -104,14 +131,9 @@ local function parse(line)
     }
   end
 
-  local pad = line:match("^[ \t]+", after)
-  local text = after + #(pad or "")
-  local task = false
-  -- A checkbox has one character between its brackets, and whitespace or the end of the line
-  -- after it: `[x]text` and `[link](url)` are text.
-  local box_end = line:match("^%[[^%]\128-\191][\128-\191]*%]()", text)
-  if box_end and (box_end > #line or line:find("^[ \t]", box_end)) then
-    task = true
+  local text = after + #pad
+  local box_end = checkbox_end(line, text)
+  if box_end then
     text = line:match("^[ \t]*()", box_end)
   end
   ---@type rubric.continue.Item
@@ -120,12 +142,13 @@ local function parse(line)
     quote = at.quote,
     indent = at.indent,
     list = true,
-    marker = marker,
+    marker = not number and line:sub(pos, pos) or nil,
     number = tonumber(number),
     digits = number and #number or nil,
+    zeros = number and #number > 1 and number:sub(1, 1) == "0" or nil,
     delim = delim,
-    pad = pad or " ",
-    task = task,
+    pad = pad,
+    task = box_end ~= nil,
     text_col = text - 1,
     empty = text > #line,
   }
@@ -133,7 +156,8 @@ end
 
 ---Whether row `row` of `buf` is in a fenced code block, its fence lines included. The fences
 ---are found by reading the lines above: a line of three or more backticks or tildes opens a
----block, and a line of at least as many of the same closes it.
+---block, and a line of at least as many of the same closes it. The opening fence may follow the
+---markers of list items (`- ```lua`), the closing one may not.
 ---@param buf integer
 ---@param row integer 0-based
 ---@return boolean
@@ -149,6 +173,14 @@ local function in_fence(buf, row)
         char = nil
       end
     else
+      -- The text of an item starts after its marker and the whitespace that follows it.
+      local after = marker_end(text, 1)
+      local rest = after and text:match("^[ \t]+()", after)
+      while rest do
+        text = text:sub(rest)
+        after = marker_end(text, 1)
+        rest = after and text:match("^[ \t]+()", after)
+      end
       local run = text:match("^(```+)") or text:match("^(~~~+)")
       -- Backticks after the opening ones make the line inline code.
       if run and (run:sub(1, 1) == "~" or not text:find("`", #run + 1, true)) then
@@ -160,6 +192,18 @@ local function in_fence(buf, row)
   return inside
 end
 
+---The number `number` as the ordered item `item` writes its own: with zeros before it up to the
+---width of a padded one (`01.`).
+---@param item rubric.continue.Item an ordered item
+---@param number integer
+---@return string
+local function numeral(item, number)
+  if item.zeros then
+    return ("%0" .. item.digits .. "d"):format(number)
+  end
+  return ("%d"):format(number)
+end
+
 ---The start of the item that follows `item` in its list: its marker (for an ordered item the
 ---number plus `offset`), the whitespace after it, and an empty checkbox when `task`.
 ---@param item rubric.continue.Item a list item
@@ -167,7 +211,7 @@ end
 ---@param task boolean
 ---@return string
 local function next_marker(item, offset, task)
-  local marker = item.marker or (("%d"):format(item.number + offset) .. item.delim)
+  local marker = item.marker or (numeral(item, item.number + offset) .. item.delim)
   return marker .. item.pad .. (task and "[ ] " or "")
 end
 
@@ -202,7 +246,7 @@ local function renumber(buf, row)
           col,
           row + offset - 1,
           col + item.digits,
-          { ("%d"):format(expected) }
+          { numeral(first, expected) }
         )
       end
       expected = expected + 1
@@ -287,19 +331,23 @@ local function split(buf, row, col, line, item)
 end
 
 ---Enter in Insert mode: the right side of `<Plug>(rubric-list-enter)`. Continues the list item
----or quote of the cursor line. The key does what it does without rubric when the popup menu
----is visible, outside Insert mode (Replace mode has the same mappings), after CTRL-X, on a line
----that is no item or quote, in a fenced code block, and with the cursor before the text of an
----item.
----@param expanded? boolean the second run, which enter() feeds itself: the abbreviation before the
----cursor is expanded
-function M.enter(expanded)
+---or quote of the cursor line. The key does what it does without rubric when an entry of the
+---popup menu is selected, outside Insert mode (Replace mode has the same mappings), after CTRL-X,
+---in a prompt buffer, on a line that is no item or quote, in a fenced code block, and with the
+---cursor before the text of an item.
+---@param step? string a later run, which enter() feeds itself. "closed": the popup menu was
+---closed; "expanded": the abbreviation before the cursor is expanded too
+function M.enter(step)
   local keymaps = require("rubric.keymaps")
   local buf = vim.api.nvim_get_current_buf()
   local mode = vim.api.nvim_get_mode().mode
-  -- "ic": a completion that shows no menu, as CTRL-N with one match.
+  -- "ic": a completion, with the popup menu or without one, as CTRL-N with one match.
   local insert = mode == "i" or mode == "ic"
-  if not insert or vim.fn.pumvisible() == 1 or not vim.bo[buf].modifiable then
+  local menu = vim.fn.pumvisible() == 1
+  -- Enter accepts the selected entry of the menu. With none selected there is nothing to accept.
+  local accepts = menu and (step ~= nil or vim.fn.complete_info({ "selected" }).selected ~= -1)
+  -- In a prompt buffer Enter submits the line, whatever it reads as.
+  if not insert or accepts or not vim.bo[buf].modifiable or vim.bo[buf].buftype == "prompt" then
     keymaps.fallback("list_enter")
     return
   end
@@ -315,8 +363,15 @@ function M.enter(expanded)
   -- CTRL-] do that first, then run again: the line may have changed. The second run is told so
   -- by its argument: when the keys are dropped (an error in the abbreviation), nothing is left
   -- behind. During a completion CTRL-] is not fed: the word before the cursor was not typed.
-  if not expanded and mode == "i" then
-    local keys = "<C-]><Cmd>lua require('rubric.continue').enter(true)<CR>"
+  -- With the menu open, CTRL-Y closes it first and keeps the text as it is: none of its entries
+  -- is selected.
+  local keys
+  if menu then
+    keys = "<C-y><Cmd>lua require('rubric.continue').enter('closed')<CR>"
+  elseif step ~= "expanded" and mode == "i" then
+    keys = "<C-]><Cmd>lua require('rubric.continue').enter('expanded')<CR>"
+  end
+  if keys then
     vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes(keys, true, true, true), "in", false)
     return
   end
@@ -329,7 +384,8 @@ end
 
 ---`o` (`above` false) or `O` in Normal mode: the right side of `<Plug>(rubric-list-below)` and
 ---`<Plug>(rubric-list-above)`. The key does what it does without rubric with a count, on a
----closed fold, on a line that is no item or quote, and in a fenced code block.
+---closed fold, in a prompt buffer, on a line that is no item or quote, and in a fenced code
+---block.
 ---@param name string the helper's key in the `keymaps` option
 ---@param above boolean
 local function open(name, above)
@@ -337,6 +393,7 @@ local function open(name, above)
   local row = vim.api.nvim_win_get_cursor(0)[1]
   local handled = vim.v.count == 0
     and vim.bo[buf].modifiable
+    and vim.bo[buf].buftype ~= "prompt"
     and vim.fn.foldclosed(row) == -1
     and parse(vim.api.nvim_get_current_line()) ~= nil
     and not in_fence(buf, row - 1)
@@ -345,7 +402,11 @@ local function open(name, above)
     return
   end
   -- The line is added in Insert mode, so that it and the text typed next are one undo step.
-  local keys = ("A<Cmd>lua require('rubric.continue').open(%s)<CR>"):format(tostring(above))
+  -- As the one Normal mode command of CTRL-O, the key is followed by Insert mode again, where
+  -- the keys are read: that one is left first, or the `A` would be text and the line a step of
+  -- its own.
+  local leave = vim.api.nvim_get_mode().mode:sub(1, 2) == "ni" and "<Esc>" or ""
+  local keys = ("%sA<Cmd>lua require('rubric.continue').open(%s)<CR>"):format(leave, tostring(above))
   vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes(keys, true, true, true), "in", false)
 end
 
