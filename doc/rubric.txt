@@ -605,6 +605,11 @@ The rules:
   on the cursor line, which gets the next one.
 • The ordered items after a new one are numbered on from it, to the end of
   that list. Nested lists and other lists keep their numbers.
+• Where a number gets longer (`9.` to `10.`), the text of the item moves right.
+  The lines nested in it are indented by as much, when one of them would no
+  longer be in the item, or no longer be the indented code it was. With 4
+  spaces or a tab before them they mostly fit already, and stay as they are.
+  The lines after a new item are in that item, and are indented the same way.
 • A continuation and the text typed after it are one undo step.
 • `.` after `o` or `O` starts a new item again, with the text typed in the
   last one. The marker and the number are those of the line it is used on.

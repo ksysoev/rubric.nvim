@@ -1,8 +1,9 @@
 ---@brief List continuation: `<Plug>(rubric-list-enter)`, `<Plug>(rubric-list-below)` and
 --- `<Plug>(rubric-list-above)`. Enter in Insert mode and `o` / `O` in Normal mode start the next
 --- list item or block quote line, Enter on an empty item ends the list or moves it one level out,
---- and the ordered items after a new one are renumbered. Like the checkbox toggle, it reads the
---- lines of the buffer by pattern, not the tree-sitter tree: the parse can be behind the text.
+--- and the ordered items after a new one are renumbered, with their nested lines kept inside them.
+--- Like the checkbox toggle, it reads the lines of the buffer by pattern, not the tree-sitter tree:
+--- the parse can be behind the text.
 --- Where it has nothing to do, the key does what it does without rubric
 --- (`require("rubric.keymaps").fallback()`). See |rubric-list-continuation|.
 
@@ -241,43 +242,113 @@ local function next_marker(item, offset, task)
   return marker .. item.pad .. (task and "[ ] " or "")
 end
 
----Number the ordered items of the list after row `row` of `buf`, which holds an ordered item,
+---The column where the content of an ordered item starts, from the start of the line or of the
+---quote around it. A line of the item is indented at least that much. As in CommonMark, it is one
+---column after the marker when the item starts with an empty line or with indented code.
+---@param item rubric.continue.Item an ordered item
+---@param digits integer how many characters its number takes
+---@param filled? boolean read an empty item as one with text
+---@return integer
+local function content_col(item, digits, filled)
+  local marker = item.indent + digits + 1
+  local pad = width((" "):rep(marker) .. item.pad) - marker
+  if pad > 4 or (item.empty and not item.task and not filled) then
+    pad = 1
+  end
+  return marker + pad
+end
+
+---Keep the lines of an item inside it when its content moves right, from column `old` to `new`:
+---indent them by as much. They stay as they are when that changes nothing: with enough
+---indentation, all are still in the item, and its indented code is still code.
+---@param buf integer
+---@param first integer the row of the first line after the item's own, 0-based
+---@param last integer the row after its last line
+---@param quote integer the number of `>` around the list
+---@param old integer
+---@param new integer
+local function keep_inside(buf, first, last, quote, old, new)
+  if new <= old then
+    return
+  end
+  local inside = {} ---@type { row: integer, col: integer }[]
+  local moves = false
+  local nested = false
+  for index, line in ipairs(vim.api.nvim_buf_get_lines(buf, first, last, false)) do
+    local at = shape(line, quote)
+    -- A line with less indentation was not in the item.
+    if at.pos <= #line and at.indent >= old then
+      if at.indent - old < 4 then
+        local item = parse(line:sub(at.pos))
+        nested = item ~= nil and item.list
+      end
+      local code = not nested and at.indent - old >= 4
+      moves = moves or at.indent < new or (code and at.indent - new < 4)
+      -- The spaces go where the content starts, so that a tab in a line of code stays in the code.
+      -- The first space after a `>` belongs to it.
+      local space = line:sub(1, at.pos - 1):match("[ \t]*$") --[[@as string]]
+      local target = old + (quote > 0 and 1 or 0)
+      local len = 0
+      while len < #space and width(space:sub(1, len)) < target do
+        len = len + 1
+      end
+      inside[#inside + 1] = { row = first + index - 1, col = at.pos - 1 - #space + len }
+    end
+  end
+  if not moves then
+    return
+  end
+  local shift = (" "):rep(new - old)
+  for _, pos in ipairs(inside) do
+    vim.api.nvim_buf_set_text(buf, pos.row, pos.col, pos.row, pos.col, { shift })
+  end
+end
+
+---Number the ordered items of the list after row `row` of `buf`, which holds a new ordered item,
 ---on from its number. Blank lines and the lines in the items (nested items, quotes) are skipped;
----the list ends at any other line.
+---the list ends at any other line. The lines in an item whose number gets longer stay in it, see
+---keep_inside().
 ---@param buf integer
 ---@param row integer 0-based
-local function renumber(buf, row)
+---@param source rubric.continue.Item the item that the lines after the new one were in
+local function renumber(buf, row, source)
   local lines = vim.api.nvim_buf_get_lines(buf, row, -1, false)
   local first = parse(lines[1] or "")
   if not first or not first.number then
     return
   end
   local expected = first.number + 1
+  -- The item whose lines are being passed: its first line after the marker's, and its columns.
+  local body = row + 1
+  local old, new = content_col(source, source.digits), content_col(first, first.digits, true)
+  local last = row + #lines
   for offset = 2, #lines do
     local line = lines[offset]
     -- A quote in an item is a line of the item: only the `>` around the list are read.
     local at = shape(line, first.quote)
     if at.pos <= #line and (at.quote ~= first.quote or at.indent <= first.indent) then
+      local item_row = row + offset - 1
       local item = parse(line)
       local sibling = item and item.number and item.quote == first.quote and item.indent == first.indent
       if not item or not sibling or item.delim ~= first.delim then
-        return
+        last = item_row
+        break
       end
+      keep_inside(buf, body, item_row, first.quote, old, new)
+      local digits = item.digits --[[@as integer]]
       if item.number ~= expected then
         -- Only the digits change, so the marks on the rest of the line stay.
         local col = #item.prefix
-        vim.api.nvim_buf_set_text(
-          buf,
-          row + offset - 1,
-          col,
-          row + offset - 1,
-          col + item.digits,
-          { numeral(first, expected) }
-        )
+        local number = numeral(first, expected)
+        vim.api.nvim_buf_set_text(buf, item_row, col, item_row, col + item.digits, { number })
+        digits = #number
       end
+      body = item_row + 1
+      old, new = content_col(item, item.digits), content_col(item, digits)
       expected = expected + 1
     end
   end
+  keep_inside(buf, body, last, first.quote, old, new)
 end
 
 ---The item that the list of `item`, on row `row` of `buf`, is nested in: the nearest list item
@@ -317,14 +388,13 @@ end
 ---@param item rubric.continue.Item
 local function end_item(buf, row, line, item)
   local text
-  local ordered = false
+  local parent ---@type rubric.continue.Item|nil
   if not item.list then
     text = item.prefix:gsub(">[ \t]*$", "")
   else
-    local parent = find_parent(buf, row, item)
+    parent = find_parent(buf, row, item)
     if parent then
       text = parent.prefix .. next_marker(parent, 1, item.task)
-      ordered = parent.number ~= nil
     else
       text = item.prefix
     end
@@ -335,8 +405,8 @@ local function end_item(buf, row, line, item)
   end
   vim.api.nvim_buf_set_text(buf, row, 0, row, #line, { text })
   vim.api.nvim_win_set_cursor(0, { row + 1, #text })
-  if ordered then
-    renumber(buf, row)
+  if parent and parent.number then
+    renumber(buf, row, parent)
   end
 end
 
@@ -352,7 +422,7 @@ local function split(buf, row, col, line, item)
   vim.api.nvim_buf_set_text(buf, row, col, row, #line, { "", head .. rest })
   vim.api.nvim_win_set_cursor(0, { row + 2, #head })
   if item.number then
-    renumber(buf, row + 1)
+    renumber(buf, row + 1, item)
   end
 end
 
@@ -479,7 +549,7 @@ local function add_item(item, above, tail)
   vim.api.nvim_win_set_cursor(0, { row + 1, #text })
   vim.api.nvim_set_option_value("virtualedit", virtualedit, scope)
   if item.number then
-    renumber(buf, row)
+    renumber(buf, row, item)
   end
 end
 
