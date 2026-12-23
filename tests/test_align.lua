@@ -202,6 +202,61 @@ T["leaving insert mode"]["aligns when a <C-o> command ends the insert"] = functi
   eq(helpers.notifications(child), {})
 end
 
+-- Each case: what an insert-mode mapping of <F2> runs. `:normal` goes to Normal mode and back
+-- while the insert goes on.
+local NORMAL_MAPPINGS = {
+  ["a <Cmd> mapping"] = [[vim.keymap.set("i", "<F2>", "<Cmd>normal! l<CR>")]],
+  ["a Lua mapping"] = [[vim.keymap.set("i", "<F2>", function() vim.cmd("normal! l") end)]],
+}
+
+for name, mapping in pairs(NORMAL_MAPPINGS) do
+  T["leaving insert mode"]["does not align while " .. name .. " runs :normal"] = function()
+    open(RAW)
+    child.lua(mapping)
+    child.api.nvim_win_set_cursor(0, { 3, 3 })
+    local seq = undo_seq()
+    child.type_keys("a", "X", "<F2>", "Y")
+    eq(mode(), "i")
+    local typed = { "| a | bbb |", "|:-|-:|", "| ccXcYc | d |" }
+    eq(lines(), typed)
+    child.type_keys("<Esc>")
+    eq(lines(), { "| a      | bbb |", "|:-------|----:|", "| ccXcYc |   d |" })
+    -- What was typed is one undo step, the alignment another.
+    eq(undo_seq(), seq + 2)
+    child.type_keys("u")
+    eq(lines(), typed)
+    child.type_keys("u")
+    eq(lines(), RAW)
+    eq(helpers.notifications(child), {})
+  end
+end
+
+T["leaving insert mode"]["does not align when a <C-o> command inserts and the insert goes on"] = function()
+  open(RAW)
+  child.api.nvim_win_set_cursor(0, { 3, 3 })
+  child.type_keys("a", "X", "<C-o>:normal! ix<CR>", "Y")
+  eq(mode(), "i")
+  local typed = lines()
+  eq({ typed[1], typed[2] }, { "| a | bbb |", "|:-|-:|" })
+  eq(typed[3]:find("X", 1, true) ~= nil and typed[3]:find("x", 1, true) ~= nil, true)
+  -- Nor once the command is over: the insert is not.
+  child.lua("vim.wait(50)")
+  eq(lines(), typed)
+  child.type_keys("<Esc>")
+  eq(vim.list_slice(lines(), 1, 2), { "| a       | bbb |", "|:--------|----:|" })
+  child.type_keys("u")
+  eq(lines(), typed)
+  eq(helpers.notifications(child), {})
+end
+
+T["leaving insert mode"]["aligns before the rest of a mapping that starts with <Esc>"] = function()
+  open(RAW)
+  child.lua([[vim.keymap.set("i", "<F2>", "<Esc>:let g:seen = getline(1)<CR>")]])
+  child.type_keys("i", "<F2>")
+  eq(child.g.seen, ALIGNED[1])
+  eq(lines(), ALIGNED)
+end
+
 T["leaving insert mode"]["leaves the tables the cursor is not in"] = function()
   local text = { "| a | bbb |", "|-|-|", "", "text", "", "| c |", "|-|", "| ddd |" }
   open(text)
@@ -235,12 +290,19 @@ T["leaving insert mode"]["is silent on a broken table and in a buffer that is no
   child.type_keys("i", "<Esc>")
   eq(lines(), broken)
   -- Neovim refuses to insert in such a buffer, so the mode is not left: ask as the event does.
+  -- A write that is tried fails, which goes to the log: a fresh one stays empty.
+  local log = child.lua([[
+    vim.env.XDG_STATE_HOME = vim.fs.joinpath(vim.fn.tempname(), "state")
+    package.loaded["rubric.log"] = nil
+    return require("rubric.log").path()
+  ]])
   open(RAW)
   child.bo.modifiable = false
   child.lua([[require("rubric.align").on_insert_leave(vim.api.nvim_get_current_buf())]])
   eq(lines(), RAW)
   eq(child.v.errmsg, "")
   eq(helpers.notifications(child), {})
+  eq(child.lua_get("vim.uv.fs_stat(...) ~= nil and vim.fn.readfile(...) or {}", { log }), {})
 end
 
 T[":Rubric table align"] = MiniTest.new_set()
@@ -293,6 +355,25 @@ T[":Rubric table align"]["leaves a broken table alone"] = function()
   child.cmd("%Rubric table align")
   eq(lines(), { "| a   |", "|-----|", "| bbb |", "", "| e |", "|---|", "|| ffff |" })
   eq(#helpers.notifications(child), 1)
+end
+
+T[":Rubric table align"]["leaves a table that could not be read once aligned"] = function()
+  -- The row `| | |` is read as written, and ends the table in a parse error once it is padded.
+  local fragile = { "| a | b |", "|--|--|", "| long cell | 1 | extra |", "| | |", "| x | y |" }
+  open(fragile)
+  local tick = changedtick()
+  child.cmd("%Rubric table align")
+  eq(lines(), fragile)
+  eq(changedtick(), tick)
+  -- When insert mode is left too.
+  child.api.nvim_win_set_cursor(0, { 3, 3 })
+  child.type_keys("i", "<Esc>")
+  eq(lines(), fragile)
+  -- A table next to it is aligned, and nothing is reported: the table was read.
+  open(vim.iter({ fragile, "", RAW }):flatten():totable())
+  child.cmd("%Rubric table align")
+  eq(lines(), vim.iter({ fragile, "", ALIGNED }):flatten():totable())
+  eq(helpers.notifications(child), {})
 end
 
 T[":Rubric table align"]["writes nothing when the table is aligned"] = function()
@@ -391,6 +472,13 @@ T["format"]["drops the whitespace around the cells, and after the row"] = functi
   open({ "|   a   |b|  ", "|  -  | - |", "|\tc\t| d |" })
   align_all()
   eq(lines(), { "| a | b |", "|---|---|", "| c | d |" })
+end
+
+T["format"]["keeps the carriage return a row ends with"] = function()
+  -- The text of a file with CRLF line ends, read with 'fileformat' "unix".
+  open({ "| a | b |\r", "|-|-|\r", "| ccc | d |  \r", "e | f\r" })
+  align_all()
+  eq(lines(), { "| a   | b |\r", "|-----|---|\r", "| ccc | d |\r", "| e   | f |\r" })
 end
 
 T["format"]["measures cells by their display width"] = function()

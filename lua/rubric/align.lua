@@ -44,7 +44,8 @@ end
 ---Lay out a row of `tbl`: `<prefix>| cell | cell |`, with each cell padded to the width of its
 ---column by the column's alignment, and an empty cell for each column the row lacks. The prefix
 ---(indentation, the marks of a quote, a list marker) is kept as it is; whitespace after the row
----is dropped. The text of the cells stays in place: the edits replace what is between them, so a
+---is dropped, but for a carriage return that ends the line (the text of a file with CRLF line
+---ends, read as one with LF). The text of the cells stays in place: the edits replace what is between them, so a
 ---row that is aligned has none. The delimiter row has no text to keep, and is one edit.
 ---@param tbl rubric.tables.Table
 ---@param row rubric.tables.Row
@@ -58,6 +59,8 @@ local function lay_out(tbl, row, line, widths)
   local parts = { line:sub(1, row.col) }
   -- Bytes of the aligned text so far.
   local length = row.col
+  -- Where the line ends, before the carriage return it may end with.
+  local stop = #line - (line:sub(-1) == "\r" and 1 or 0)
 
   ---@param text string
   local function keep(text)
@@ -84,7 +87,8 @@ local function lay_out(tbl, row, line, widths)
       text = text .. cell .. "|"
       layout.pipes[column + 1] = length + #text - 1
     end
-    put(row.col, #line, text)
+    put(row.col, stop, text)
+    keep(line:sub(stop + 1))
     layout.text = table.concat(parts)
     return layout
   end
@@ -118,7 +122,8 @@ local function lay_out(tbl, row, line, widths)
     gap = gap .. (" "):rep(right) .. " |"
     layout.pipes[column + 1] = length + #gap - 1
   end
-  put(from, #line, gap)
+  put(from, stop, gap)
+  keep(line:sub(stop + 1))
   layout.text = table.concat(parts)
   return layout
 end
@@ -185,6 +190,60 @@ local function cursor_col(row, layout, col)
   return col
 end
 
+---@type vim.treesitter.Query|nil
+local table_query
+
+---Whether the rows of `tbl` are still one table that can be read whole once they have the text
+---of `layouts`. Not every table is: a row of empty cells that tree-sitter reads while it is
+---written `| | |` ends the table in a parse error once it is padded. The aligned rows are parsed
+---as a text of their own, without what stands before each row.
+---@param tbl rubric.tables.Table
+---@param layouts rubric.align.Layout[] of the rows of `tbl`, in their order
+---@return boolean
+local function stays_readable(tbl, layouts)
+  local text = {}
+  for index, row in ipairs(tbl.rows) do
+    text[index] = layouts[index].text:sub(row.col + 1)
+  end
+  local source = table.concat(text, "\n") .. "\n"
+  local parsed, trees = pcall(function()
+    return vim.treesitter.get_string_parser(source, "markdown"):parse()
+  end)
+  if not parsed or type(trees) ~= "table" or not trees[1] then
+    return false
+  end
+  local root = trees[1]:root()
+  if root:has_error() then
+    return false
+  end
+  table_query = table_query or vim.treesitter.query.parse("markdown", "(pipe_table) @table")
+  ---@type TSNode|nil
+  local found
+  for _, node in table_query:iter_captures(root, source) do
+    if found then
+      return false
+    end
+    found = node
+  end
+  if not found then
+    return false
+  end
+  -- The same rows, in the same order: a row read as text, or as the start of another table, is
+  -- not among them.
+  local kinds = { pipe_table_header = "header", pipe_table_delimiter_row = "delimiter", pipe_table_row = "row" }
+  local index = 0
+  for child in found:iter_children() do
+    local kind = kinds[child:type()]
+    if kind then
+      index = index + 1
+      if not tbl.rows[index] or tbl.rows[index].kind ~= kind then
+        return false
+      end
+    end
+  end
+  return index == #tbl.rows
+end
+
 ---A row to align.
 ---@class rubric.align.Change
 ---@field row rubric.tables.Row the row as it was read
@@ -221,7 +280,7 @@ end
 
 ---The rows to align of the tables of `buf` that have a row between the rows `first` and `last`
 ---(exclusive). A table tree-sitter could not read whole (`broken`) is left alone: its rows are
----not all known.
+---not all known. So is one that could not be read whole once aligned (stays_readable()).
 ---@param buf integer
 ---@param first integer 0-based
 ---@param last integer 0-based, exclusive
@@ -242,15 +301,16 @@ local function find_changes(buf, first, last)
       for index, row in ipairs(tbl.rows) do
         lines[index] = vim.api.nvim_buf_get_lines(buf, row.row, row.row + 1, false)[1] or ""
       end
-      local changed = false
-      for index, layout in ipairs(lay_out_rows(tbl, lines)) do
+      local layouts = lay_out_rows(tbl, lines)
+      local changed = {}
+      for index, layout in ipairs(layouts) do
         if #layout.edits > 0 then
-          changed = true
-          changes[#changes + 1] = { row = tbl.rows[index], layout = layout }
+          changed[#changed + 1] = { row = tbl.rows[index], layout = layout }
         end
       end
-      if changed then
+      if #changed > 0 and stays_readable(tbl, layouts) then
         count = count + 1
+        vim.list_extend(changes, changed)
       end
     end
   end

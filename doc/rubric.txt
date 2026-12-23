@@ -459,7 +459,7 @@ the command still works. That alignment does not need tables to be drawn
 The rules:
 • A row is written as `| cell | cell |`: one space on each side of a cell,
   and every cell padded to the width of its column. Whitespace after the
-  row is dropped.
+  row is dropped, but for a carriage return that ends the line.
 • The delimiter row keeps its alignment colons, and its dashes fill the
   columns: `|-----|:----|----:|:---:|`. The cells of a column are padded by
   its alignment: `:--` and `---` left, `--:` right, `:-:` centered.
@@ -492,14 +492,18 @@ The rules:
 Leaving insert mode means reaching Normal mode, with <Esc> or otherwise,
 from Insert or Replace mode. CTRL-O, which runs one Normal mode command and
 goes on inserting (|i_CTRL-O|), does not align, unless that command ends
-the insert (|:stopinsert|). Only the table on the cursor line is aligned,
-and only in the buffers rubric renders.
+the insert (|:stopinsert|). Nor does a mapping that runs |:normal| from
+insert mode: the insert goes on after it. Only the table on the cursor
+line is aligned, and only in the buffers rubric renders. The mark of the
+last insert (|'^|) stays at its column, so |gi| after an alignment may
+start at another place of the text.
 
 A table tree-sitter cannot read whole is left alone, as it is left
-undrawn: one with a row of empty cells (`| | |`) after its first body row,
-for instance.
-|:Rubric-table-align| then reports that there is no table to align; leaving
-insert mode reports nothing.
+undrawn: one with a row of empty cells (`||`) after its first body row,
+for instance. |:Rubric-table-align| then reports that there is no table to
+align; leaving insert mode reports nothing. A table that could not be read
+whole once it is aligned is left alone too, with no report: some rows of
+empty cells are read as they are written, and no longer when padded.
 
                                                               *rubric-keymaps*
 Keys ~
