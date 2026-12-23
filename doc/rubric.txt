@@ -382,8 +382,12 @@ highlights.
 A reference link or image is one only when the buffer defines its label
 (`[ref]: url`; `[text][]` and `[text]` use the text as the label), as in
 CommonMark, whatever the case of its letters; `array[i]` and `m[a][b]` stay
-as written. So do escaped markers (`\*a\*`), markers inside inline code,
-and a link or image with no text, such as `[](url)`. An element that wraps
+as written. Footnote references (`[^1]`, `[^1][^2]`) show as written too,
+whatever their definition: a reference whose text or label starts with `^`
+is never a link or an image.
+
+Escaped markers (`\*a\*`), markers inside inline code, and a link or image
+with no text, such as `[](url)`, also stay as written. An element that wraps
 over several lines is rendered on each of them but the cursor line. Neovim
 wraps a long line by its full text, hidden markers and URLs included, so a
 rendered line can wrap before the window's edge.
