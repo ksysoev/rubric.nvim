@@ -48,6 +48,15 @@ Editing:
   `<Plug>(rubric-checkbox)` yourself: `vim.keymap.set({ "n", "x" }, "<leader>x", "<Plug>(rubric-checkbox)")`.
 - Some terminals and tmux setups do not pass Ctrl-Space through to Neovim. When the key does nothing, map another
   one.
+- Enter in Insert mode, and `o` and `O` in Normal mode, continue the list item or block quote of the cursor line: the
+  same indentation and marker, the next number for an ordered item, an empty `[ ]` for a task item. Enter in the
+  text of an item splits it. Enter on an empty item ends the list, or moves a nested item one level out. The ordered
+  items after a new one are renumbered. A continuation and its text are one undo step.
+- Outside lists and quotes, and in fenced code blocks, the three keys do what they do without rubric. Enter still
+  accepts an entry of the popup menu, and a mapping another plugin has on Enter (autopairs, completion) still runs
+  where rubric has nothing to do. Turn the keys off with `keymaps = { list_enter = false, list_below = false,
+  list_above = false }`, or map `<Plug>(rubric-list-enter)`, `<Plug>(rubric-list-below)` and
+  `<Plug>(rubric-list-above)` yourself.
 
 Commands and window options:
 
@@ -119,7 +128,12 @@ require("rubric").setup({
   links = { enabled = true, glyph = "↗ ", highlight = "RubricLink" }, -- reference links and autolinks too
   images = { enabled = true, glyph = "▨ ", highlight = "RubricImage" },
   -- The keys of the editing helpers, set in rendered buffers: a key, or false for no key.
-  keymaps = { checkbox = "<C-Space>" },
+  keymaps = {
+    checkbox = "<C-Space>", -- toggle the checkbox of a list item
+    list_enter = "<CR>", -- Insert mode: continue the list item or quote
+    list_below = "o", -- new list item or quote line below
+    list_above = "O", -- new list item or quote line above
+  },
 })
 ```
 

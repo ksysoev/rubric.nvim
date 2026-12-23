@@ -280,7 +280,7 @@ plugins' conceals show as they do with `:set conceallevel=2`.
 4. EDITING                                                    *rubric-editing*
 
 rubric has keys that edit Markdown. They are set in the buffers rubric
-renders, and only there. So far there is one: the checkbox toggle.
+renders, and only there: the checkbox toggle and the list continuation.
 
                                                       *rubric-checkbox-toggle*
 Checkbox toggle ~
@@ -316,13 +316,80 @@ also takes a line that looks like a list item inside a code block.
 Some terminals and tmux setups do not pass Ctrl-Space through to Neovim.
 When the key does nothing, map another one (|rubric-keymaps|).
 
+                                                    *rubric-list-continuation*
+List continuation ~
+Enter in Insert mode, and `o` and `O` in Normal mode, continue the list item
+or block quote of the cursor line. The new line gets the same indentation,
+the same `>` and the same marker. An ordered item gets the next number, and
+a task item an empty checkbox.
+
+  Line                  After Enter at its end, or `o` ~
+  `- item`  `* item`      `- `  `* `
+  `1. item`  `1) item`    `2. `  `2) `
+  `- [x] item`            `- [ ] `
+  `> text`                `> `
+  `  > - item`            `  > - `
+
+The rules:
+• Enter in the text of an item splits it: the text after the cursor becomes
+  the next item.
+• Enter on an empty item ends the list: the marker goes, and no line is
+  added. An empty item of a nested list moves one level out instead: it
+  becomes an item of the list around it.
+• Enter on an empty line of a quote removes one `>`.
+• `O` starts an item above the cursor line. It takes the number of the item
+  on the cursor line, which gets the next one.
+• The ordered items after a new one are numbered on from it, to the end of
+  that list. Nested lists and other lists keep their numbers.
+• A continuation and the text typed after it are one undo step.
+
+Everywhere else the keys do what they do without rubric: on a line that is
+no list item and no quote, in a fenced code block, on a thematic break
+(`- - -`), and in a buffer that is not modifiable. So does Enter in Replace
+mode and with the cursor before the text of an item, and so do `o` and `O`
+with a count or on a closed fold. A line of an item's text that has no
+marker is not continued.
+
+Enter leaves the popup menu alone: while it is visible, Enter accepts the
+entry or does what your completion plugin mapped it to.
+
+rubric reads the text of the lines, not what is rendered, so the keys work
+with `bullets.enabled = false` too.
+
+Other mappings of the same keys keep working:
+• A buffer-local mapping that is on the key when rubric starts rendering the
+  buffer, such as the Enter of an autopairs plugin: rubric sets its key over
+  it, and runs it where rubric has nothing to do. |:Rubric-disable| puts it
+  back.
+• A global mapping of the key runs the same way, also one set later.
+• A buffer-local mapping set after rubric's replaces it. To keep the list
+  continuation, have that mapping call `<Plug>(rubric-list-enter)`, which
+  ends with the built-in Enter where rubric has nothing to do: >lua
+    vim.keymap.set("i", "<CR>", function()
+      if vim.fn.pumvisible() == 1 then
+        return "<C-y>"
+      end
+      return "<Plug>(rubric-list-enter)"
+    end, { buffer = true, expr = true, remap = true })
+<
+To turn the list continuation off, set its keys to `false`: >lua
+    require("rubric").setup({
+      keymaps = {
+        list_enter = false,
+        list_below = false,
+        list_above = false,
+      },
+    })
+<
                                                               *rubric-keymaps*
 Keys ~
 The keys are buffer-local. A buffer gets them when rubric starts rendering
 it, by its filetype or with |:Rubric-enable|. |:Rubric-disable| removes
-them. A buffer-local mapping of yours on the same key is left alone: rubric
-does not replace it and does not remove it. The `keymaps` option
-(|rubric-config-keymaps|) changes a key or turns it off: >lua
+them. A buffer-local mapping of yours on the key of the checkbox toggle is
+left alone: rubric does not replace it and does not remove it. The keys of
+the list continuation are set over such a mapping and still run it
+(|rubric-list-continuation|). The `keymaps` option (|rubric-config-keymaps|)
+changes a key or turns it off: >lua
     require("rubric").setup({
       keymaps = { checkbox = "<leader>x" }, -- or false, for no key
     })
@@ -333,6 +400,24 @@ does not replace it and does not remove it. The `keymaps` option
     buffer, whatever `keymaps.checkbox` is. Use it for a mapping of your
     own: >lua
         vim.keymap.set({ "n", "x" }, "<leader>x", "<Plug>(rubric-checkbox)")
+<
+                                                   *<Plug>(rubric-list-enter)*
+<Plug>(rubric-list-enter)
+    Enter of the list continuation (|rubric-list-continuation|), in Insert
+    mode. Where rubric has nothing to do it runs the mapping that Enter had,
+    else the built-in Enter.
+
+                                                   *<Plug>(rubric-list-below)*
+                                                   *<Plug>(rubric-list-above)*
+<Plug>(rubric-list-below)
+<Plug>(rubric-list-above)
+    `o` and `O` of the list continuation, in Normal mode. Where rubric has
+    nothing to do they run the mapping that `o` or `O` had, else the
+    built-in key.
+
+    Like <Plug>(rubric-checkbox), the three are defined in every buffer,
+    whatever the `keymaps` option is: >lua
+        vim.keymap.set("i", "<S-CR>", "<Plug>(rubric-list-enter)")
 <
 |:Rubric-checkbox| toggles from the command line.
 
@@ -428,7 +513,12 @@ Defaults: >lua
       inline_code = { enabled = true, highlight = "RubricInlineCode" },
       links = { enabled = true, glyph = "↗ ", highlight = "RubricLink" },
       images = { enabled = true, glyph = "▨ ", highlight = "RubricImage" },
-      keymaps = { checkbox = "<C-Space>" },
+      keymaps = {
+        checkbox = "<C-Space>",
+        list_enter = "<CR>",
+        list_below = "o",
+        list_above = "O",
+      },
     }
 <
 Tables merge: `headings = { h1 = { glyph = "# " } }` changes the level 1
@@ -696,6 +786,12 @@ keymaps ~
     key:
     • `checkbox`: toggle the checkbox of a list item, in Normal and Visual
       mode (|rubric-checkbox-toggle|). Default "<C-Space>".
+    • `list_enter`: continue the list item or quote of the cursor line, in
+      Insert mode (|rubric-list-continuation|). Default "<CR>".
+    • `list_below`: start a new item or quote line below the cursor line,
+      in Normal mode. Default "o".
+    • `list_above`: start a new item or quote line above the cursor line,
+      in Normal mode. Default "O".
 
 ==============================================================================
 6. COMMANDS                                                  *rubric-commands*
