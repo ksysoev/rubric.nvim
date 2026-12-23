@@ -516,8 +516,10 @@ emphasis and strikethrough markers, and the fences of the languages in
 again with `g:markdown_syntax_conceal` at 0 for the moment, and then puts
 the variable back: its value, also an explicit 1, counts for other buffers
 only. The colors stay those of the syntax file. |:Rubric-disable| loads the
-syntax once more, with its conceals. Items added to the buffer with `:syntax`
-by hand are lost then; those of an `after/syntax/markdown.vim` are not.
+syntax once more, with its conceals. Each time, items added to the buffer with
+`:syntax` by hand, by a `FileType` autocommand or by an ftplugin are lost: put
+them in `after/syntax/markdown.vim` or in a `Syntax` autocommand, which run
+again.
 
 Not covered: the conceals of other plugins, which show as they do with
 `:set conceallevel=2`. That includes a Markdown syntax file that comes before

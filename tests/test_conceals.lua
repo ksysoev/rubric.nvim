@@ -703,6 +703,41 @@ T["syntax file"]["another syntax is not loaded again"]["from a file before the b
   eq(hidden(helpers.screen_text(child)), true)
 end
 
+-- Whether the current buffer's syntax conceals the first `*` of line 3, seen from window `win`.
+local function star_concealed(win)
+  return child.lua("return vim.api.nvim_win_call(..., function() return vim.fn.synconcealed(3, 6)[1] end)", { win })
+    == 1
+end
+
+T["syntax file"]["a window with its own syntax does not get in the way"] = function()
+  open_syntax()
+  expect_syntax_markers()
+  local main = child.api.nvim_get_current_win()
+  child.cmd("split")
+  child.cmd("ownsyntax lua")
+  child.cmd("Rubric disable")
+  child.lua("for _, win in ipairs(vim.api.nvim_list_wins()) do vim.wo[win].conceallevel = 2 end")
+  eq(star_concealed(main), true)
+  child.cmd("Rubric enable")
+  child.lua("vim.wait(50)")
+  eq(star_concealed(main), false)
+  eq(child.w.current_syntax, "lua")
+end
+
+T["syntax file"]["it is loaded again while 'eventignore' has the event"] = function()
+  open_syntax()
+  expect_syntax_markers()
+  local win = child.api.nvim_get_current_win()
+  child.o.eventignore = "Syntax"
+  child.cmd("Rubric disable")
+  child.cmd("setlocal conceallevel=2")
+  eq(star_concealed(win), true)
+  child.cmd("Rubric enable")
+  child.lua("vim.wait(50)")
+  eq(star_concealed(win), false)
+  eq(child.o.eventignore, "Syntax")
+end
+
 T["syntax file"]["items of an after/syntax file are kept"] = function()
   local dir = child.fn.tempname()
   child.fn.mkdir(dir .. "/after/syntax", "p")

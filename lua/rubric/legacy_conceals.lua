@@ -20,12 +20,26 @@ local GROUPS = { "markdownItalic", "markdownBold", "markdownBoldItalic", "markdo
 ---@type table<integer, boolean>
 local stripped = {}
 
+---Run `fn` with `buf` current, in a window that shows the buffer's syntax: not one with its own
+---(`:ownsyntax`), unless there is no other.
+---@param buf integer
+---@param fn fun()
+local function in_buffer(buf, fn)
+  for _, win in ipairs(vim.fn.win_findbuf(buf)) do
+    if vim.w[win].current_syntax == nil then
+      vim.api.nvim_win_call(win, fn)
+      return
+    end
+  end
+  vim.api.nvim_buf_call(buf, fn)
+end
+
 ---The definitions of GROUPS in the syntax of `buf`, as `:syntax list` shows them.
 ---@param buf integer
 ---@return string items empty when the buffer's syntax has none of them
 local function syntax_items(buf)
   local parts = {}
-  vim.api.nvim_buf_call(buf, function()
+  in_buffer(buf, function()
     for _, group in ipairs(GROUPS) do
       -- Throws for a group that does not exist (E28).
       local ok, result = pcall(vim.api.nvim_exec2, "syntax list " .. group, { output = true })
@@ -46,12 +60,21 @@ local function is_bundled()
   return first ~= nil and bundled ~= nil and vim.uv.fs_realpath(first) == bundled
 end
 
----Load the syntax of `buf` again: setting 'syntax', to the value it has, does that.
+---Load the syntax of `buf` again: setting 'syntax', to the value it has, does that. Also while
+---'eventignore' has the `Syntax` event, which would load nothing: the buffer would keep the
+---conceals it should lose, or stay without those it should get back.
 ---@param buf integer
 local function reload(buf)
-  local ok, err = pcall(function()
+  local ignored = vim.o.eventignore
+  local ok, err = pcall(in_buffer, buf, function()
+    if ignored ~= "" then
+      vim.o.eventignore = ""
+    end
     vim.bo[buf].syntax = vim.bo[buf].syntax
   end)
+  if ignored ~= "" then
+    vim.o.eventignore = ignored
+  end
   if not ok then
     require("rubric.log").warn("conceals: could not load the syntax of buffer %d again: %s", buf, err)
   end
