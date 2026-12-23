@@ -165,6 +165,82 @@ T[":Rubric enable lasts when the buffer is loaded again"] = function()
   eq(has_marks(), false)
 end
 
+-- Without a detected filetype no FileType event follows the loading (#28).
+T[":Rubric enable lasts when a buffer without a filetype is loaded again"] = MiniTest.new_set()
+
+-- A condition for helpers.wait(): the current buffer has marks on its third line.
+local MARKS_ON_ROW_2 =
+  "#vim.api.nvim_buf_get_extmarks(0, vim.api.nvim_get_namespaces().rubric, { 2, 0 }, { 2, -1 }, {}) > 0"
+
+-- A file whose filetype is not detected, edited and enabled. The heading is below the lines
+-- Neovim looks for a "#" comment in (filetype "conf").
+---@return string path
+local function open_no_filetype()
+  local path = child.fn.tempname() .. ".rubricraw"
+  child.fn.writefile({ "text", "", "", "", "", "", "# One" }, path)
+  child.cmd("edit " .. vim.fn.fnameescape(path))
+  eq(child.bo.filetype, "")
+  child.cmd("Rubric enable")
+  eq(helpers.mark_rows(child), { 6 })
+  eq(winopts(), { 2, "v" })
+  return path
+end
+
+T[":Rubric enable lasts when a buffer without a filetype is loaded again"]["by :edit"] = function()
+  open_no_filetype()
+  child.cmd("edit")
+  eq(child.bo.filetype, "")
+  eq(helpers.mark_rows(child), { 6 })
+  eq(winopts(), { 2, "v" })
+  -- Its changes are watched again.
+  child.api.nvim_buf_set_lines(0, 2, 3, false, { "## Two" })
+  helpers.wait(child, MARKS_ON_ROW_2)
+  eq(helpers.mark_rows(child), { 2, 6 })
+end
+
+T[":Rubric enable lasts when a buffer without a filetype is loaded again"]["in a window, after :bunload"] = function()
+  local path = open_no_filetype()
+  child.cmd("edit tests/fixtures/basic.md")
+  child.cmd("bunload " .. vim.fn.fnameescape(path))
+  child.cmd("edit " .. vim.fn.fnameescape(path))
+  eq(child.bo.filetype, "")
+  eq(helpers.mark_rows(child), { 6 })
+  eq(winopts(), { 2, "v" })
+end
+
+T[":Rubric enable lasts when a buffer without a filetype is loaded again"]["without a window"] = function()
+  local path = open_no_filetype()
+  local buf = child.api.nvim_get_current_buf()
+  child.cmd("edit tests/fixtures/basic.md")
+  child.cmd("bunload " .. vim.fn.fnameescape(path))
+  eq(helpers.mark_rows(child, buf), {})
+  child.fn.bufload(buf)
+  eq(helpers.mark_rows(child, buf), { 6 })
+end
+
+T[":Rubric enable lasts when a buffer without a filetype is loaded again"]["not after :Rubric disable"] = function()
+  open_no_filetype()
+  child.cmd("Rubric disable")
+  child.cmd("edit")
+  eq(helpers.mark_rows(child), {})
+  eq(winopts(), { 0, "" })
+end
+
+T[":Rubric enable lasts when a scratch buffer is loaded again"] = function()
+  child.cmd("enew")
+  child.cmd("setlocal buftype=nofile bufhidden=hide")
+  local buf = child.api.nvim_get_current_buf()
+  -- Not empty, or :edit would take the buffer for the file.
+  child.api.nvim_buf_set_lines(buf, 0, -1, false, { "text" })
+  child.cmd("Rubric enable")
+  child.cmd("edit tests/fixtures/basic.md")
+  child.cmd("bunload " .. buf)
+  child.cmd("buffer " .. buf)
+  eq(winopts(), { 2, "v" })
+  child.api.nvim_buf_set_lines(buf, 0, -1, false, { "text", "", "# One" })
+  helpers.wait(child, MARKS_ON_ROW_2)
+end
+
 T["setup() keeps a buffer enabled with :Rubric enable"] = function()
   child.lua([[require("rubric").setup({ enabled = false })]])
   open_headings()
