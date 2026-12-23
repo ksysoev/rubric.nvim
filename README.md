@@ -4,7 +4,7 @@ Render Markdown in Neovim, in place: the most complete Markdown support, with ex
 syntax-highlighted code blocks.
 
 > Early development: it renders headings, lists, checkboxes, block quotes, callouts, horizontal rules, code blocks,
-> tables, emphasis, inline code, links and images so far. The design and roadmap are in
+> simple Mermaid flowcharts, tables, emphasis, inline code, links and images so far. The design and roadmap are in
 > [issue #1](https://github.com/ksysoev/rubric.nvim/issues/1).
 
 Requires Neovim 0.11 or later, with its bundled `markdown` and `markdown_inline` tree-sitter parsers.
@@ -23,10 +23,12 @@ text, in every mode. Rendering only adds extmarks: the text is never changed.
   their own color, which the quote's bars take too. A title written after the marker is kept.
 - Horizontal rules (`---`, `***`, `___`) show a line across the window.
 - Code blocks show on a background band, with their fences hidden and their language as a label. The code keeps the
-  colors of Neovim's tree-sitter highlighting when the language has a parser; names such as `sh`, `js` and `yml` are
-  mapped to their parsers by an alias table. A block whose language has no parser is colored with Vim's regex syntax
+  colors of Neovim's tree-sitter highlighting when the language has a parser; names such as `sh`, `js` and `c++` are
+  mapped to their parsers by an alias table, and Pandoc's `{.python}` is read as `python`. A block whose language has no parser is colored with Vim's regex syntax
   for the language (`syntax/python.vim`), so most languages are colored with no parser installed. Indented code
   blocks get the band too.
+- A `mermaid` code block that holds a simple flowchart is drawn as a text diagram in its place (see
+  [Mermaid diagrams](#mermaid-diagrams)).
 - Tables show with borders and aligned columns, whatever the alignment of the source, with the delimiter row as the
   line under the header and its `:---`, `:---:` and `---:` applied. A column is as wide as its cells are shown: hidden
   markup is not counted, wide characters count as two. A table that would not fit a window with `wrap` on is left as
@@ -54,6 +56,15 @@ Editing:
   `<Plug>(rubric-checkbox)` yourself: `vim.keymap.set({ "n", "x" }, "<leader>x", "<Plug>(rubric-checkbox)")`.
 - Some terminals and tmux setups do not pass Ctrl-Space through to Neovim. When the key does nothing, map another
   one.
+- Enter in Insert mode, and `o` and `O` in Normal mode, continue the list item or block quote of the cursor line: the
+  same indentation and marker, the next number for an ordered item, an empty `[ ]` for a task item. Enter in the
+  text of an item splits it. Enter on an empty item ends the list, or moves a nested item one level out. The ordered
+  items after a new one are renumbered. A continuation and its text are one undo step.
+- Outside lists and quotes, and in fenced code blocks, the three keys do what they do without rubric. Enter still
+  accepts the selected entry of the popup menu, and a global mapping another plugin has on Enter (autopairs) still
+  runs where rubric has nothing to do. A buffer-local mapping of a key is used instead of rubric's. Turn the keys off
+  with `keymaps = { list_enter = false, list_below = false, list_above = false }`, or map
+  `<Plug>(rubric-list-enter)`, `<Plug>(rubric-list-below)` and `<Plug>(rubric-list-above)` yourself.
 - Leaving insert mode in a pipe table aligns it in the source: every cell is padded to the width of its column, the
   delimiter row is widened and keeps its alignment colons, and missing pipes and cells are added. Wide characters
   (CJK, emoji) count as two columns. The cursor stays in its cell, and the alignment is an undo step of its own:
@@ -68,6 +79,60 @@ Commands and window options:
   previous values back when rendering is disabled or the window shows another buffer. Neovim's own tree-sitter
   conceals of Markdown (code fence lines, backticks, emphasis markers, link URLs) are turned off in rendered buffers,
   so only what rubric renders itself is hidden; other buffers keep them, and `:Rubric disable` brings them back.
+
+### Mermaid diagrams
+
+rubric parses and lays out a flowchart itself, in Lua, and draws it with box-drawing characters: no external tool, no
+image protocol.
+
+````markdown
+```mermaid
+flowchart TD
+  A[Start] --> B[Left]
+  A --> C[Right]
+  B --> D[End]
+  C --> D
+```
+````
+
+shows as
+
+```text
+     ┌───────┐
+     │ Start │
+     └───┬───┘
+   ┌─────┴─────┐
+   ▼           ▼
+┌──────┐   ┌───────┐
+│ Left │   │ Right │
+└──┬───┘   └───┬───┘
+   └─────┬─────┘
+         ▼
+      ┌─────┐
+      │ End │
+      └─────┘
+```
+
+- Supported so far: `flowchart` and `graph` diagrams in the directions `TD`, `TB`, `BT`, `LR` and `RL`; rectangular
+  nodes (`A`, `A[Text]`, `A["Text"]`, with `<br>` for a new line); `-->` links, chained (`A --> B --> C`) or one per
+  statement, cycles included; `;` between statements and `%%` comment lines.
+- With the cursor anywhere in the block, the whole block shows its source, as a code block. The diagram is virtual
+  text on the lines of the block (and below its last line, when the diagram is taller than the block): the buffer is
+  not changed, and the diagram is not searched or yanked.
+- Anything else stays a code block, with a short reason in place of the language label, such as
+  `mermaid: line 3: edge labels are not supported yet`: other diagram types, other node shapes, edge labels, other
+  kinds of link, subgraphs, styles, `&`, self-loops, and a block that does not parse. The reason is written to the
+  log too. Nothing is ever drawn from a part of a diagram.
+- A diagram wider than the window stays a code block while the window wraps its lines; with `nowrap` it is drawn,
+  and scrolls sideways with the text. Neovim wraps a line by its hidden text too, so with `wrap` each row of the
+  diagram must fit the window together with the source line it stands on.
+- A diagram of more than 100 nodes or 100 edges stays a code block (`mermaid: too large to draw (…)`): it is laid
+  out while the editor waits.
+- Diagrams need box-drawing characters that are one cell wide: with `ambiwidth=double` (or a `setcellwidths()` that
+  widens them) the blocks stay code blocks, with the reason `mermaid: needs single-width box characters`.
+- Where two lines cross, one passes over the other (`─│─`); a `┼` is a junction of one line.
+- `:checkhealth rubric` lists the supported diagram types. `mermaid = { enabled = false }` leaves the blocks as code
+  blocks.
 
 ## Configuration
 
@@ -125,7 +190,15 @@ require("rubric").setup({
       sh = "bash", shell = "bash", zsh = "bash", js = "javascript", jsx = "javascript", ts = "typescript",
       py = "python", rb = "ruby", rs = "rust", yml = "yaml", md = "markdown", golang = "go", cs = "c_sharp",
       csharp = "c_sharp", kt = "kotlin", viml = "vim", vimscript = "vim", jsonc = "json", docker = "dockerfile",
+      ["c++"] = "cpp", ["c#"] = "c_sharp", ["f#"] = "fsharp",
     },
+  },
+  mermaid = {
+    enabled = true, -- draw the flowcharts in `mermaid` code blocks as text; false leaves them code blocks
+    node_highlight = "RubricMermaidNode", -- the boxes
+    text_highlight = "RubricMermaidText", -- the text in them
+    edge_highlight = "RubricMermaidEdge", -- the lines and arrowheads
+    hint_highlight = "RubricMermaidHint", -- the reason a diagram is not drawn
   },
   emphasis = { enabled = true, italic = "RubricItalic", bold = "RubricBold", strikethrough = "RubricStrikethrough" },
   inline_code = { enabled = true, highlight = "RubricInlineCode" },
@@ -144,7 +217,12 @@ require("rubric").setup({
     auto_align = true, -- align the table under the cursor when insert mode is left
   },
   -- The keys of the editing helpers, set in rendered buffers: a key, or false for no key.
-  keymaps = { checkbox = "<C-Space>" },
+  keymaps = {
+    checkbox = "<C-Space>", -- toggle the checkbox of a list item
+    list_enter = "<CR>", -- Insert mode: continue the list item or quote
+    list_below = "o", -- new list item or quote line below
+    list_above = "O", -- new list item or quote line above
+  },
 })
 ```
 
@@ -206,6 +284,9 @@ Highlight groups, each linked to a standard group by default, so colorschemes ap
 - `RubricCalloutNote`, `RubricCalloutTip`, `RubricCalloutImportant`, `RubricCalloutWarning`, `RubricCalloutCaution`:
   the `Diagnostic*` groups.
 - `RubricCode`: `ColorColumn`, for the band of a code block. `RubricCodeLabel`: `@label`.
+- `RubricMermaidNode`: `Delimiter`, `RubricMermaidEdge`: `@punctuation.special`, `RubricMermaidHint`:
+  `DiagnosticHint`, for the boxes and lines of a diagram and the reason one is not drawn. `RubricMermaidText`, the
+  text in the boxes, has no attributes by default: it looks like the buffer's text.
 - `RubricItalic`, `RubricBold`, `RubricStrikethrough`: `@markup.italic`, `@markup.strong`, `@markup.strikethrough`.
 - `RubricInlineCode`: `ColorColumn`, for its background.
 - `RubricLink`, `RubricImage`: `@markup.link.label`.

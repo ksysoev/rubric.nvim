@@ -1,11 +1,14 @@
 ---@brief Which buffers are rendered, and when they are drawn again.
 --- plugin/rubric.lua calls `on_filetype()` for every FileType event; the :Rubric enable, disable
---- and toggle subcommands call `enable()`, `disable()` and `toggle()`. A rendered buffer is drawn
---- again when its text changes (after DEBOUNCE_MS), when the cursor moves to another line, when a
---- window showing it scrolls or is resized, when 'wrap' is set or the width its lines wrap at
---- changes otherwise (a table is drawn or not by it), and when the current window changes or
---- shows the buffer anew (the cursor line of the current window is the one that shows its original
---- text). See |rubric-activation|.
+--- and toggle subcommands call `enable()`, `disable()` and `toggle()`. A buffer the user enabled
+--- is rendered again when it is loaded again (`on_loaded()`). A rendered buffer is drawn
+--- again when its text changes (after DEBOUNCE_MS; whoever changes it, also while another buffer
+--- is current, and when it is read again from its file), when the cursor moves to another line,
+--- when a window showing it scrolls or is resized, when 'wrap' or another option that changes
+--- what fits a window is set, or the width its lines wrap at changes otherwise (a table or a
+--- Mermaid diagram is drawn or not by it), and when the current window changes or shows the
+--- buffer anew (the cursor line of the current window is the one that shows its original text).
+--- See |rubric-activation|.
 --- A rendered buffer also loses the conceals of Neovim's own Markdown highlighting
 --- (lua/rubric/conceals.lua), until it is detached. And the table under its cursor is aligned
 --- when insert mode is left (lua/rubric/align.lua).
@@ -22,6 +25,7 @@ M.DEBOUNCE_MS = 100
 ---@field conceals_pending? boolean a `conceals.apply()` is scheduled
 ---@field limit? integer|false the width the buffer's lines wrap at (`util.wrap_width()`) at the last draw (false: no window wraps them)
 ---@field limit_pending? boolean a draw for another such width is scheduled
+---@field watched? boolean the changes of its text are watched (watch_text())
 ---@field reveal_pending? boolean a look at the cursor line is scheduled (on_win_enter())
 
 ---Rendered buffers.
@@ -105,8 +109,43 @@ local function render_later(buf)
   )
 end
 
+---Watch the text of `buf` and draw it again, after the debounce, when it changes. The
+---TextChanged autocommands are not enough: they fire for the current buffer only, so a buffer
+---shown in another window and changed from elsewhere (`nvim_buf_set_lines()`, a plugin, an LSP
+---edit, `:checktime`) would keep its old marks. A watcher cannot be removed from outside: one
+---whose `state` is no longer the buffer's (disabled, or enabled again since) removes itself at
+---the next change, and Neovim drops them all when the buffer is unloaded. `state.watched` tells
+---whether the buffer's own is in place: enable() watches again when it is not (the buffer was not
+---loaded yet, or was unloaded without a BufUnload event, as by `:noautocmd edit!`).
+---@param buf integer
+---@param state rubric.attach.State
+local function watch_text(buf, state)
+  state.watched = vim.api.nvim_buf_attach(buf, false, {
+    -- Runs while the text may not be changed (textlock): only the timer is started here.
+    on_lines = function()
+      if attached[buf] ~= state then
+        return true
+      end
+      render_later(buf)
+    end,
+    -- The buffer was read again from its file without being unloaded (`:checktime`): that
+    -- replaces the whole text, and is not reported as a change of lines.
+    on_reload = function()
+      if attached[buf] == state then
+        render_later(buf)
+      end
+    end,
+    on_detach = function()
+      state.watched = false
+    end,
+  })
+  if not state.watched then
+    require("rubric.log").warn("buffer %d is not loaded: its changes are not watched", buf)
+  end
+end
+
 -- The cursor moved: draw again only when it reached another line, so typing does not redraw on
--- every key (TextChangedI does, after the debounce).
+-- every key (a change of the text does, after the debounce: watch_text(), TextChangedI).
 local function on_cursor_moved(buf)
   local state = attached[buf]
   if state and state.reveal ~= require("rubric.render").reveal_row(buf) then
@@ -135,6 +174,32 @@ local function render_visible()
       render(buf)
     end
   end
+end
+
+---The options whose value in one window, or for all of Neovim, changes what is drawn in others:
+---a global one and one that is global unless a window has its own.
+---@type table<string, boolean>
+local SHARED_OPTIONS = { ambiwidth = true, listchars = true }
+
+local options_pending = false
+
+---An option that changes what fits a window was set: draw the rendered buffers again, once for
+---all the options set at a time. Later, not now: while an option of another window is set
+---(`vim.wo[win]`), Neovim makes that window the current one for a moment, and a draw would take
+---its cursor for the one that reveals a line. Nothing is drawn for an option of a window that
+---shows no rendered buffer, unless only the global value is set (the window is not known then).
+---@param option string
+local function on_option_set(option)
+  local buf = vim.api.nvim_win_get_buf(vim.api.nvim_get_current_win())
+  local everywhere = SHARED_OPTIONS[option] or vim.v.option_command == "setglobal"
+  if options_pending or not (everywhere or attached[buf]) then
+    return
+  end
+  options_pending = true
+  vim.schedule(function()
+    options_pending = false
+    render_visible()
+  end)
 end
 
 ---Windows in a WinScrolled or WinResized event (`v:event` keys that are window ids).
@@ -326,6 +391,15 @@ local function create_global_autocmds()
       end,
     })
   end
+  -- Before on_win_enter(), which goes by whether the buffer is rendered. BufReadPost and BufNewFile
+  -- come for a buffer loaded without a window too (`bufload()`), BufWinEnter for one that reads
+  -- no file ('buftype' "nofile"): that one is rendered again only once a window shows it.
+  vim.api.nvim_create_autocmd({ "BufReadPost", "BufNewFile", "BufWinEnter" }, {
+    group = global_group,
+    callback = function(args)
+      M.on_loaded(args.buf)
+    end,
+  })
   add({ "BufWinEnter", "WinEnter" }, on_win_enter)
   add({ "WinScrolled", "WinResized" }, on_scrolled)
   -- A split copies the options of the window it was split from, rubric's among them. That window
@@ -357,24 +431,6 @@ local function create_global_autocmds()
       parsed_generation[args.buf] = nil
     end,
   })
-  -- A table is drawn only where it fits a window that wraps its lines: decide again. Later, not
-  -- now: while the option of another window is set, that window is the current one, and the
-  -- cursor line of the real current window would be drawn as any other.
-  vim.api.nvim_create_autocmd("OptionSet", {
-    group = global_group,
-    pattern = "wrap",
-    callback = function()
-      -- The window whose option is set is the current one, unless only the global value is.
-      local win = vim.v.option_command ~= "setglobal" and vim.api.nvim_get_current_win() or nil
-      vim.schedule(function()
-        if not win then
-          render_visible()
-        elseif vim.api.nvim_win_is_valid(win) then
-          render(vim.api.nvim_win_get_buf(win))
-        end
-      end)
-    end,
-  })
   vim.api.nvim_create_autocmd("ModeChanged", {
     group = global_group,
     pattern = { "*:i*", "*:R*" },
@@ -397,6 +453,29 @@ local function create_global_autocmds()
   add("ColorScheme", function()
     require("rubric.highlights").setup()
   end)
+  -- What fits a window depends on 'wrap', on the columns beside the text and on the cell 'list'
+  -- shows at the end of a line: a table, and a Mermaid diagram wider than the window's text
+  -- area, is drawn only where it fits a window that wraps its lines. And no diagram is drawn
+  -- while 'ambiwidth' makes its glyphs two cells wide. (A sign column that appears by itself
+  -- sets no option: watch_limit() sees the width change when the window is drawn.)
+  vim.api.nvim_create_autocmd("OptionSet", {
+    group = global_group,
+    pattern = {
+      "wrap",
+      "ambiwidth",
+      "number",
+      "relativenumber",
+      "numberwidth",
+      "signcolumn",
+      "foldcolumn",
+      "statuscolumn",
+      "list",
+      "listchars",
+    },
+    callback = function(args)
+      on_option_set(args.match)
+    end,
+  })
 end
 
 ---Register the aliases of code block languages and forget which languages have a parser: one
@@ -411,15 +490,18 @@ local function sync_languages()
   require("rubric.syntax").retry()
 end
 
----Make `buf` be parsed again when the aliases changed since it last was: highlighting may have
+---Make `buf` be parsed again when the aliases changed since it last was, or when its parser was
+---made before rubric's injection query could be read: highlighting may have
 ---parsed it before, and its code blocks were then read with the aliases of that time. That holds
 ---for every buffer, not only for the one rendered when the registration changed.
 ---@param buf integer
 local function sync_parser(buf)
+  local render_module = require("rubric.render")
   local generation = require("rubric.languages").generation()
-  if (parsed_generation[buf] or 0) ~= generation then
+  local injections_changed = render_module.sync_injections(buf)
+  if injections_changed or (parsed_generation[buf] or 0) ~= generation then
     parsed_generation[buf] = generation
-    require("rubric.render").invalidate(buf)
+    render_module.invalidate(buf)
   end
 end
 
@@ -438,6 +520,9 @@ local function create_buffer_autocmds(buf)
       end,
     })
   end
+  -- Besides watch_text(), which sees every change: Neovim also fires TextChanged for a change
+  -- made before the buffer was enabled, once it is idle, and that draw is kept. Both start the
+  -- same timer, so a change still draws once.
   add({ "TextChanged", "TextChangedI", "TextChangedP" }, render_later)
   add({ "CursorMoved", "CursorMovedI" }, on_cursor_moved)
   -- Buffer numbers are not reused, so `user_disabled` and `user_enabled` need no cleanup.
@@ -482,7 +567,8 @@ local function warn_missing_parser(err, auto)
   end
 end
 
----Render `buf`. Does nothing when it is rendered already.
+---Render `buf`. One that is rendered already is left as it is, unless the changes of its text
+---are no longer watched (watch_text()): then it is watched and drawn again.
 ---@param buf? integer default: the current buffer
 ---@param auto? boolean enabled because of its filetype
 ---@return boolean ok false when a parser is missing: the buffer stays raw, and a warning is shown
@@ -499,7 +585,11 @@ function M.enable(buf, auto)
     -- A special buffer the user now enabled loses Neovim's conceals (owns_conceals()), and gets
     -- what is not drawn while it keeps them (tables).
     strip_conceals(buf, state)
-    if owns_conceals(buf, state) ~= owned then
+    if not state.watched and vim.api.nvim_buf_is_loaded(buf) then
+      -- The text may have changed unseen meanwhile.
+      watch_text(buf, state)
+      render(buf)
+    elseif owns_conceals(buf, state) ~= owned then
       render(buf)
     end
     return true
@@ -515,9 +605,10 @@ function M.enable(buf, auto)
   create_global_autocmds()
   attached[buf] = { auto = auto == true, reveal = false }
   create_buffer_autocmds(buf)
+  local state = attached[buf]
+  watch_text(buf, state)
   require("rubric.keymaps").apply(buf)
   sync_windows(buf)
-  local state = attached[buf]
   render(buf)
   -- Once more after the other FileType autocommands: one of them may start tree-sitter
   -- highlighting (Neovim's Markdown filetype plugin does), which would otherwise keep its
@@ -586,6 +677,16 @@ function M.on_filetype(buf)
   end
 end
 
+---Handle a buffer that was loaded: render one the user enabled with :Rubric enable again.
+---Unloading it stopped that (BufUnload), and no FileType event follows the loading of a file
+---whose filetype is not detected.
+---@param buf integer
+function M.on_loaded(buf)
+  if user_enabled[buf] and not attached[buf] and vim.api.nvim_buf_is_loaded(buf) then
+    M.enable(buf)
+  end
+end
+
 ---Decide again for every loaded buffer, after setup() changed the options: a lazy-loaded plugin
 ---may have rendered buffers with the defaults before setup() ran. Buffers the user enabled or
 ---disabled keep that choice. Rendered buffers get the keys of |rubric-keymaps| again.
@@ -595,7 +696,7 @@ function M.refresh()
     if vim.api.nvim_buf_is_loaded(buf) then
       local was_attached = attached[buf] ~= nil
       M.on_filetype(buf)
-      -- enable() does not draw a buffer it renders already: draw it with the new options.
+      -- enable() leaves a buffer it renders already as drawn: draw it with the new options.
       if was_attached then
         sync_parser(buf)
         render(buf)

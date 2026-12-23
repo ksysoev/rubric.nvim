@@ -29,6 +29,18 @@ vim.keymap.set({ "n", "x" }, "<Plug>(rubric-checkbox)", function()
   return require("rubric.checkbox").operator()
 end, { expr = true, desc = "Rubric: toggle checkbox" })
 
+-- Not expression mappings: they change the buffer. Where they have nothing to do, the key does
+-- what it does without rubric (fallback() in lua/rubric/keymaps.lua).
+vim.keymap.set("i", "<Plug>(rubric-list-enter)", function()
+  require("rubric.continue").enter()
+end, { desc = "Rubric: continue list" })
+vim.keymap.set("n", "<Plug>(rubric-list-below)", function()
+  require("rubric.continue").below()
+end, { desc = "Rubric: new list item below" })
+vim.keymap.set("n", "<Plug>(rubric-list-above)", function()
+  require("rubric.continue").above()
+end, { desc = "Rubric: new list item above" })
+
 vim.api.nvim_create_autocmd("FileType", {
   group = vim.api.nvim_create_augroup("rubric.filetype", { clear = true }),
   desc = "rubric.nvim: render buffers of the configured filetypes",

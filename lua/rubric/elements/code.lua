@@ -5,7 +5,8 @@
 --- block's language (lua/rubric/languages.lua maps the names people write to parsers). Only a
 --- fenced block whose language has no parser is colored by rubric, with Vim's regex syntax for
 --- the language (lua/rubric/syntax.lua). The cursor line shows its original text, and keeps the
---- band and the colors.
+--- band and the colors. A `mermaid` block is offered to lua/rubric/elements/mermaid.lua first,
+--- which draws it as a diagram when it can.
 
 local M = {}
 
@@ -43,7 +44,7 @@ end
 ---@field indented? boolean an indented block: its rows start at `col`, before their indentation
 ---@field open? rubric.elements.code.Fence
 ---@field close? rubric.elements.code.Fence
----@field language? string the language after the opening fence, as written
+---@field language? string the language after the opening fence, as written; `python` for `{.python}`
 
 ---Note the prefix of each row of `node` that has one. The rows of a block nested in a list or a
 ---quote start with a block_continuation, which holds the indentation and the `>` marks.
@@ -93,7 +94,7 @@ local function read_fenced(ctx, node)
     elseif kind == "info_string" then
       for part in child:iter_children() do
         if part:type() == "language" then
-          block.language = vim.treesitter.get_node_text(part, ctx.buf)
+          block.language = require("rubric.languages").name(vim.treesitter.get_node_text(part, ctx.buf))
         end
       end
     elseif kind == "code_fence_content" then
@@ -170,11 +171,18 @@ local function syntax_of(ctx, block)
   return syntax
 end
 
----The label of a block: its language, after the language's icon when it has one.
+---The label of a block: its language, after the language's icon when it has one. Or the reason
+---a Mermaid block is not drawn as a diagram.
 ---@class rubric.elements.code.Label
 ---@field text string the language as written
 ---@field icon? string
 ---@field icon_hl? string highlight group of the icon
+---@field highlight? string highlight group of the text, over the band's; nil: `code.label_highlight`
+
+---How a block is shown.
+---@class rubric.elements.code.View
+---@field label? rubric.elements.code.Label shown in place of the opening fence
+---@field raw? boolean the fences are shown as they are written, on every row
 
 ---The filetype names the icon of a language may be listed under, the likeliest first: the
 ---language as written, in lower case (`zsh` has an icon of its own, though `bash` reads it), the
@@ -238,7 +246,7 @@ local function label_chunks(config, label)
   if label.icon then
     chunks[#chunks + 1] = { label.icon .. " ", { config.highlight, label.icon_hl } }
   end
-  chunks[#chunks + 1] = { label.text, { config.highlight, config.label_highlight } }
+  chunks[#chunks + 1] = { label.text, { config.highlight, label.highlight or config.label_highlight } }
   return chunks
 end
 
@@ -258,19 +266,19 @@ end
 ---row as it is drawn, a fence row being its prefix and the label.
 ---@param ctx rubric.render.Context
 ---@param block rubric.elements.code.Block
----@param label rubric.elements.code.Label|nil
+---@param view rubric.elements.code.View
 ---@return integer
-local function block_width(ctx, block, label)
+local function block_width(ctx, block, view)
   local width = 0
   local lines = vim.api.nvim_buf_get_lines(ctx.buf, block.first, block.last + 1, false)
   for index, line in ipairs(lines) do
     local row = block.first + index - 1
-    local fence = fence_on(block, row)
+    local fence = not view.raw and fence_on(block, row) or nil
     local columns
     if fence then
       columns = vim.fn.strdisplaywidth(line:sub(1, fence.col))
       if fence == block.open then
-        columns = columns + label_width(ctx.config.code, label)
+        columns = columns + label_width(ctx.config.code, view.label)
       end
     else
       columns = vim.fn.strdisplaywidth(line)
@@ -287,13 +295,13 @@ end
 ---@param row integer
 ---@param left integer screen column the band starts at
 ---@param right integer|nil screen column the band ends at; nil: the window's right edge
----@param label rubric.elements.code.Label|nil
-local function render_row(ctx, block, row, left, right, label)
+---@param view rubric.elements.code.View
+local function render_row(ctx, block, row, left, right, view)
   local config = ctx.config.code
   local line = ctx:line(row)
   local col = band_col(block, row, line)
-  local fence = row ~= ctx.reveal and fence_on(block, row) or nil
-  local shown_label = fence and fence == block.open and label or nil
+  local fence = not view.raw and row ~= ctx.reveal and fence_on(block, row) or nil
+  local shown_label = fence and fence == block.open and view.label or nil
 
   if right == nil then
     -- A highlight that runs over the end of the line is drawn to the window's edge, in every
@@ -409,6 +417,30 @@ local function color(ctx, block, syntax)
   end
 end
 
+---How `block` is shown as a code block, or nil when it is not: a Mermaid block drawn as a
+---diagram, or any block when code blocks are not rendered. A Mermaid block the cursor is in
+---shows all of its source; one that cannot be drawn has the reason as its label, whatever
+---`code.label` says.
+---@param ctx rubric.render.Context
+---@param block rubric.elements.code.Block
+---@param syntax string|nil the result of syntax_of()
+---@return rubric.elements.code.View|nil
+local function view_of(ctx, block, syntax)
+  ---@type rubric.elements.code.View
+  local view = { label = label_of(ctx, block, syntax) }
+  if ctx.config.mermaid.enabled and block.open and (block.language or ""):lower() == "mermaid" then
+    local shown, hint = require("rubric.elements.mermaid").draw(ctx, block)
+    if shown == "drawn" then
+      return nil
+    elseif shown == "revealed" then
+      view = { raw = true }
+    elseif hint then
+      view = { label = { text = hint, highlight = ctx.config.mermaid.hint_highlight } }
+    end
+  end
+  return ctx.config.code.enabled and view or nil
+end
+
 ---Draw the code blocks between `ctx.first` and `ctx.last`.
 ---@param ctx rubric.render.Context
 local function draw(ctx)
@@ -420,15 +452,18 @@ local function draw(ctx)
     else
       block = read_indented(ctx, node)
     end
-    local syntax = syntax_of(ctx, block)
-    local label = label_of(ctx, block, syntax)
-    local left = vim.fn.strdisplaywidth(ctx:line(block.first):sub(1, block.col))
-    local right = config.width == "block" and block_width(ctx, block, label) or nil
-    for row = math.max(block.first, ctx.first), math.min(block.last, ctx.last - 1) do
-      render_row(ctx, block, row, left, right, label)
-    end
-    if syntax then
-      color(ctx, block, syntax)
+    -- Not for a block that is not shown as code: a diagram, or with code blocks not rendered.
+    local syntax = config.enabled and syntax_of(ctx, block) or nil
+    local view = view_of(ctx, block, syntax)
+    if view then
+      local left = vim.fn.strdisplaywidth(ctx:line(block.first):sub(1, block.col))
+      local right = config.width == "block" and block_width(ctx, block, view) or nil
+      for row = math.max(block.first, ctx.first), math.min(block.last, ctx.last - 1) do
+        render_row(ctx, block, row, left, right, view)
+      end
+      if syntax then
+        color(ctx, block, syntax)
+      end
     end
   end
 end
@@ -436,7 +471,8 @@ end
 ---Draw the code blocks between `ctx.first` and `ctx.last`.
 ---@param ctx rubric.render.Context
 function M.render(ctx)
-  if not ctx.config.code.enabled then
+  -- A Mermaid block is a diagram also when code blocks are not rendered.
+  if not ctx.config.code.enabled and not ctx.config.mermaid.enabled then
     return
   end
   if vim.api.nvim_get_current_buf() == ctx.buf then
