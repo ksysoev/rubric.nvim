@@ -1,7 +1,9 @@
 ---@brief Which buffers are rendered, and when they are drawn again.
 --- plugin/rubric.lua calls `on_filetype()` for every FileType event; the :Rubric enable, disable
 --- and toggle subcommands call `enable()`, `disable()` and `toggle()`. A buffer the user enabled
---- is rendered again when it is loaded again (`on_loaded()`). A rendered buffer is drawn
+--- is rendered again when it is loaded again (`on_loaded()`). A FileType event on a rendered
+--- buffer sets the options of its windows again (lua/rubric/winopts.lua). A rendered buffer is
+--- drawn
 --- again when its text changes (after DEBOUNCE_MS; whoever changes it, also while another buffer
 --- is current, and when it is read again from its file), when the cursor moves to another line,
 --- when a window showing it scrolls or is resized, when 'wrap' or another option that changes
@@ -27,6 +29,7 @@ M.DEBOUNCE_MS = 100
 ---@field limit_pending? boolean a draw for another such width is scheduled
 ---@field watched? boolean the changes of its text are watched (watch_text())
 ---@field reveal_pending? boolean a look at the cursor line is scheduled (on_win_enter())
+---@field winopts_pending? boolean setting the window options again is scheduled (on_filetype())
 
 ---Rendered buffers.
 ---@type table<integer, rubric.attach.State>
@@ -567,8 +570,9 @@ local function warn_missing_parser(err, auto)
   end
 end
 
----Render `buf`. One that is rendered already is left as it is, unless the changes of its text
----are no longer watched (watch_text()): then it is watched and drawn again.
+---Render `buf`. One that is rendered already is left as it is, but for the options of its
+---windows, which are set again, unless the changes of its text are no longer watched
+---(watch_text()): then it is watched and drawn again.
 ---@param buf? integer default: the current buffer
 ---@param auto? boolean enabled because of its filetype
 ---@return boolean ok false when a parser is missing: the buffer stays raw, and a warning is shown
@@ -582,6 +586,9 @@ function M.enable(buf, auto)
     local state = attached[buf]
     local owned = owns_conceals(buf, state)
     state.auto = state.auto and auto == true
+    -- A FileType autocommand that ran before this one (a filetype plugin) may have set the
+    -- options of its windows.
+    sync_windows(buf)
     -- A special buffer the user now enabled loses Neovim's conceals (owns_conceals()), and gets
     -- what is not drawn while it keeps them (tables).
     strip_conceals(buf, state)
@@ -662,7 +669,12 @@ end
 
 ---Handle a FileType event: render a buffer of a listed filetype, stop rendering one that
 ---got another filetype or that `enabled = false` no longer renders (unless the user enabled it
----with :Rubric enable).
+---with :Rubric enable). The windows of a rendered buffer get rubric's options again: a filetype
+---plugin or another FileType autocommand may set them (`setlocal conceallevel=0`), before this
+---one or after it. So once now (enable()) and once when the event is over. Not the second time
+---for a special buffer that keeps Neovim's conceals (owns_conceals()): the plugin that fills a
+---floating window sets its filetype and then the options of the window, and those are not a
+---filetype plugin's.
 ---@param buf integer
 function M.on_filetype(buf)
   local config = require("rubric.config").get()
@@ -674,6 +686,16 @@ function M.on_filetype(buf)
     M.enable(buf, true)
   elseif state and state.auto and not wanted then
     M.detach(buf)
+  end
+  state = attached[buf]
+  if state and not state.winopts_pending then
+    state.winopts_pending = true
+    vim.schedule(function()
+      state.winopts_pending = nil
+      if attached[buf] == state and vim.api.nvim_buf_is_valid(buf) and owns_conceals(buf, state) then
+        sync_windows(buf)
+      end
+    end)
   end
 end
 
