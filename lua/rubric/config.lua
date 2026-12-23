@@ -403,6 +403,20 @@ local function validate_border_part(v)
   return type(v) == "string" and vim.fn.strcharlen(v) == 1
 end
 
+-- The longest name of a highlight group, in bytes (Neovim's MAX_SYN_NAME).
+local MAX_HIGHLIGHT_NAME = 200
+
+-- The name of a highlight group, as Neovim takes it: with any other one (E5248, E669, E1249)
+-- every draw would fail. The group need not exist, as it may be defined after setup(). An empty
+-- name is no highlight.
+local function validate_highlight(v)
+  return type(v) == "string" and #v <= MAX_HIGHLIGHT_NAME and not v:find("[^%w_.@-]")
+end
+
+local HIGHLIGHT_DESC = ("a highlight group name (letters, digits, _, ., @ and -, at most %d characters)"):format(
+  MAX_HIGHLIGHT_NAME
+)
+
 ---Schema keyed by dotted path. A `*` segment matches any key, e.g. "filetypes.*".
 ---@type table<string, rubric.config.SchemaEntry>
 M.schema = {
@@ -423,7 +437,7 @@ for level = 1, 6 do -- headings.h1 .. headings.h6
   local prefix = "headings.h" .. level
   M.schema[prefix] = { type = validate_options, desc = OPTIONS_DESC }
   M.schema[prefix .. ".glyph"] = { type = "string" }
-  M.schema[prefix .. ".highlight"] = { type = "string" }
+  M.schema[prefix .. ".highlight"] = { type = validate_highlight, desc = HIGHLIGHT_DESC }
 end
 
 M.schema.bullets = { type = validate_options, desc = OPTIONS_DESC }
@@ -432,7 +446,7 @@ M.schema["bullets.glyphs"] = {
   type = validate_string_list,
   desc = "a non-empty list of glyphs, one per nesting level (set enabled = false to show the marks)",
 }
-M.schema["bullets.highlight"] = { type = "string" }
+M.schema["bullets.highlight"] = { type = validate_highlight, desc = HIGHLIGHT_DESC }
 
 M.schema.checkboxes = { type = validate_options, desc = OPTIONS_DESC }
 M.schema["checkboxes.enabled"] = { type = "boolean" }
@@ -451,14 +465,14 @@ M.schema["checkboxes.cycle"] = {
 for _, prefix in ipairs({ "checkboxes.unchecked", "checkboxes.checked", "checkboxes.custom.*" }) do
   M.schema[prefix] = M.schema[prefix] or { type = validate_options, desc = OPTIONS_DESC }
   M.schema[prefix .. ".glyph"] = { type = "string" }
-  M.schema[prefix .. ".highlight"] = { type = "string" }
-  M.schema[prefix .. ".text_highlight"] = { type = "string", optional = true }
+  M.schema[prefix .. ".highlight"] = { type = validate_highlight, desc = HIGHLIGHT_DESC }
+  M.schema[prefix .. ".text_highlight"] = { type = validate_highlight, optional = true, desc = HIGHLIGHT_DESC }
 end
 
 M.schema.quotes = { type = validate_options, desc = OPTIONS_DESC }
 M.schema["quotes.enabled"] = { type = "boolean" }
 M.schema["quotes.glyph"] = { type = "string" }
-M.schema["quotes.highlight"] = { type = "string" }
+M.schema["quotes.highlight"] = { type = validate_highlight, desc = HIGHLIGHT_DESC }
 M.schema["quotes.repeat_linebreak"] = { type = "boolean" }
 
 M.schema.callouts = { type = validate_options, desc = OPTIONS_DESC }
@@ -468,22 +482,22 @@ for _, name in ipairs(M.CALLOUT_TYPES) do
   M.schema[prefix] = { type = validate_options, desc = OPTIONS_DESC }
   M.schema[prefix .. ".glyph"] = { type = "string" }
   M.schema[prefix .. ".title"] = { type = "string" }
-  M.schema[prefix .. ".highlight"] = { type = "string" }
+  M.schema[prefix .. ".highlight"] = { type = validate_highlight, desc = HIGHLIGHT_DESC }
 end
 
 M.schema.rules = { type = validate_options, desc = OPTIONS_DESC }
 M.schema["rules.enabled"] = { type = "boolean" }
 -- The glyph is repeated to the window's width: an empty one cannot fill it.
 M.schema["rules.glyph"] = { type = validate_nonempty_string, desc = "a non-empty string" }
-M.schema["rules.highlight"] = { type = "string" }
+M.schema["rules.highlight"] = { type = validate_highlight, desc = HIGHLIGHT_DESC }
 
 M.schema.code = { type = validate_options, desc = OPTIONS_DESC }
 M.schema["code.enabled"] = { type = "boolean" }
 M.schema["code.width"] = { type = validate_code_width, desc = '"full" or "block"' }
 M.schema["code.label"] = { type = "boolean" }
 M.schema["code.label_icon"] = { type = "boolean" }
-M.schema["code.highlight"] = { type = "string" }
-M.schema["code.label_highlight"] = { type = "string" }
+M.schema["code.highlight"] = { type = validate_highlight, desc = HIGHLIGHT_DESC }
+M.schema["code.label_highlight"] = { type = validate_highlight, desc = HIGHLIGHT_DESC }
 M.schema["code.syntax_fallback"] = { type = "boolean" }
 M.schema["code.aliases"] = {
   type = validate_aliases,
@@ -496,30 +510,30 @@ M.schema["code.aliases.*"] = {
 
 M.schema.mermaid = { type = validate_options, desc = OPTIONS_DESC }
 M.schema["mermaid.enabled"] = { type = "boolean" }
-M.schema["mermaid.node_highlight"] = { type = "string" }
-M.schema["mermaid.text_highlight"] = { type = "string" }
-M.schema["mermaid.edge_highlight"] = { type = "string" }
-M.schema["mermaid.hint_highlight"] = { type = "string" }
+M.schema["mermaid.node_highlight"] = { type = validate_highlight, desc = HIGHLIGHT_DESC }
+M.schema["mermaid.text_highlight"] = { type = validate_highlight, desc = HIGHLIGHT_DESC }
+M.schema["mermaid.edge_highlight"] = { type = validate_highlight, desc = HIGHLIGHT_DESC }
+M.schema["mermaid.hint_highlight"] = { type = validate_highlight, desc = HIGHLIGHT_DESC }
 
 M.schema.emphasis = { type = validate_options, desc = OPTIONS_DESC }
 M.schema["emphasis.enabled"] = { type = "boolean" }
-M.schema["emphasis.italic"] = { type = "string" }
-M.schema["emphasis.bold"] = { type = "string" }
-M.schema["emphasis.strikethrough"] = { type = "string" }
+M.schema["emphasis.italic"] = { type = validate_highlight, desc = HIGHLIGHT_DESC }
+M.schema["emphasis.bold"] = { type = validate_highlight, desc = HIGHLIGHT_DESC }
+M.schema["emphasis.strikethrough"] = { type = validate_highlight, desc = HIGHLIGHT_DESC }
 
 M.schema.inline_code = { type = validate_options, desc = OPTIONS_DESC }
 M.schema["inline_code.enabled"] = { type = "boolean" }
-M.schema["inline_code.highlight"] = { type = "string" }
+M.schema["inline_code.highlight"] = { type = validate_highlight, desc = HIGHLIGHT_DESC }
 
 M.schema.links = { type = validate_options, desc = OPTIONS_DESC }
 M.schema["links.enabled"] = { type = "boolean" }
 M.schema["links.glyph"] = { type = "string" }
-M.schema["links.highlight"] = { type = "string" }
+M.schema["links.highlight"] = { type = validate_highlight, desc = HIGHLIGHT_DESC }
 
 M.schema.images = { type = validate_options, desc = OPTIONS_DESC }
 M.schema["images.enabled"] = { type = "boolean" }
 M.schema["images.glyph"] = { type = "string" }
-M.schema["images.highlight"] = { type = "string" }
+M.schema["images.highlight"] = { type = validate_highlight, desc = HIGHLIGHT_DESC }
 
 M.schema.tables = { type = validate_options, desc = OPTIONS_DESC }
 M.schema["tables.enabled"] = { type = "boolean" }
@@ -531,8 +545,8 @@ for _, part in ipairs(M.TABLE_BORDER_PARTS) do
     desc = "one character",
   }
 end
-M.schema["tables.highlight"] = { type = "string" }
-M.schema["tables.header_highlight"] = { type = "string" }
+M.schema["tables.highlight"] = { type = validate_highlight, desc = HIGHLIGHT_DESC }
+M.schema["tables.header_highlight"] = { type = validate_highlight, desc = HIGHLIGHT_DESC }
 -- One key per editing helper (lua/rubric/keymaps.lua).
 M.schema.keymaps = { type = validate_options, desc = OPTIONS_DESC }
 M.schema["keymaps.checkbox"] = { type = validate_key, desc = KEY_DESC }

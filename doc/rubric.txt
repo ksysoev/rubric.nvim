@@ -1341,6 +1341,10 @@ keymaps ~
 Every color is a highlight group linked to a standard group by default, so
 colorschemes apply. Override one with |nvim_set_hl()| or `:highlight`.
 
+The options that take a highlight group (|rubric-config|) take the name of any
+group, defined or not: letters, digits, `_`, `.`, `@` and `-`, at most 200
+characters. Any other name is an invalid option. "" is no highlight.
+
   Group                Default link                  Used for ~
   RubricH1             @markup.heading.1.markdown    level 1 heading and glyph
   RubricH2             @markup.heading.2.markdown    level 2
