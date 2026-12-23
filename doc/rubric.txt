@@ -367,14 +367,14 @@ rubric reads the text of the lines, not what is rendered, so the keys work
 with `bullets.enabled = false` too.
 
 Other mappings of the same keys keep working:
-• A buffer-local mapping that is on the key when rubric starts rendering the
-  buffer, such as the Enter of an autopairs plugin: rubric sets its key over
-  it, and runs it where rubric has nothing to do. |:Rubric-disable| puts it
-  back.
-• A global mapping of the key runs the same way, also one set later.
-• A buffer-local mapping set after rubric's replaces it. To keep the list
-  continuation, have that mapping call `<Plug>(rubric-list-enter)`, which
-  ends with the built-in Enter where rubric has nothing to do: >lua
+• A global mapping of the key, such as the Enter of an autopairs plugin,
+  runs where rubric has nothing to do, also one set later. It must not call
+  the `<Plug>` mapping of the key itself: that would run it again and again.
+• A buffer-local mapping of the key is used instead of rubric's key. One
+  that is on the key when rubric starts rendering the buffer stays, and
+  rubric does not set its key. One set later replaces rubric's key. To keep
+  the list continuation, have that mapping call `<Plug>(rubric-list-enter)`,
+  which ends with the built-in Enter where rubric has nothing to do: >lua
     vim.keymap.set("i", "<CR>", function()
       if vim.fn.pumvisible() == 1 then
         return "<C-y>"
@@ -382,11 +382,6 @@ Other mappings of the same keys keep working:
       return "<Plug>(rubric-list-enter)"
     end, { buffer = true, expr = true, remap = true })
 <
-  With a mapping of your own that calls the `<Plug>`, set the key in
-  `keymaps` to `false`: rubric then leaves the key to your mapping, also
-  when yours is set first. Otherwise rubric runs a mapping set before its
-  own where it has nothing to do, and a mapping that changes the buffer and
-  then calls the `<Plug>` back would run again and again.
 
 To turn the list continuation off, set its keys to `false`: >lua
     require("rubric").setup({
@@ -401,11 +396,11 @@ To turn the list continuation off, set its keys to `false`: >lua
 Keys ~
 The keys are buffer-local. A buffer gets them when rubric starts rendering
 it, by its filetype or with |:Rubric-enable|. |:Rubric-disable| removes
-them. A buffer-local mapping of yours on the key of the checkbox toggle is
-left alone: rubric does not replace it and does not remove it. The keys of
-the list continuation are set over such a mapping and still run it
-(|rubric-list-continuation|). The `keymaps` option (|rubric-config-keymaps|)
-changes a key or turns it off: >lua
+them. A buffer-local mapping of yours on one of the keys is left alone:
+rubric does not replace it and does not remove it. While Neovim starts,
+rubric sets no key: the buffers rendered by then get their keys when startup
+is over, after the plugins that set their mappings at startup. The `keymaps`
+option (|rubric-config-keymaps|) changes a key or turns it off: >lua
     require("rubric").setup({
       keymaps = { checkbox = "<leader>x" }, -- or false, for no key
     })
@@ -420,16 +415,16 @@ changes a key or turns it off: >lua
                                                    *<Plug>(rubric-list-enter)*
 <Plug>(rubric-list-enter)
     Enter of the list continuation (|rubric-list-continuation|), in Insert
-    mode. Where rubric has nothing to do it runs the mapping that Enter had,
-    else the built-in Enter.
+    mode. Where rubric has nothing to do it runs a global mapping of the
+    key rubric set in the buffer, else the built-in Enter.
 
                                                    *<Plug>(rubric-list-below)*
                                                    *<Plug>(rubric-list-above)*
 <Plug>(rubric-list-below)
 <Plug>(rubric-list-above)
     `o` and `O` of the list continuation, in Normal mode. Where rubric has
-    nothing to do they run the mapping that `o` or `O` had, else the
-    built-in key.
+    nothing to do they run a global mapping of the key rubric set in the
+    buffer, else the built-in `o` or `O`.
 
     Like <Plug>(rubric-checkbox), the three are defined in every buffer,
     whatever the `keymaps` option is: >lua

@@ -157,20 +157,27 @@ end
 ---Whether row `row` of `buf` is in a fenced code block, its fence lines included. The fences
 ---are found by reading the lines above: a line of three or more backticks or tildes opens a
 ---block, and a line of at least as many of the same closes it. The opening fence may follow the
----markers of list items (`- ```lua`), the closing one may not.
+---markers of list items (`- ```lua`), the closing one may not. A block opened in a quote ends
+---with the quote, and its lines are read after the `>` of that quote only: a deeper `>` is code.
 ---@param buf integer
 ---@param row integer 0-based
 ---@return boolean
 local function in_fence(buf, row)
-  local char, len
+  local char, len, depth
   local inside = false
   for _, line in ipairs(vim.api.nvim_buf_get_lines(buf, 0, row + 1, false)) do
-    local text = line:sub(shape(line).pos)
+    local at = shape(line, depth)
+    if char and at.quote < depth then
+      -- The quote ended, and the block with it: the line is read as one outside a block.
+      char, depth = nil, nil
+      at = shape(line)
+    end
+    local text = line:sub(at.pos)
     if char then
       inside = true
       local run = text:match("^(" .. char .. "+)[ \t]*$")
       if run and #run >= len then
-        char = nil
+        char, depth = nil, nil
       end
     else
       -- The text of an item starts after its marker and the whitespace that follows it.
@@ -184,12 +191,31 @@ local function in_fence(buf, row)
       local run = text:match("^(```+)") or text:match("^(~~~+)")
       -- Backticks after the opening ones make the line inline code.
       if run and (run:sub(1, 1) == "~" or not text:find("`", #run + 1, true)) then
-        char, len = run:sub(1, 1), #run
+        char, len, depth = run:sub(1, 1), #run, at.quote
       end
       inside = char ~= nil
     end
   end
   return inside
+end
+
+---Whether the text before column `col` of `line` ends in an Insert mode abbreviation, which a
+---typed Enter would expand. Every end of the word is looked up: an abbreviation may start with
+---other characters than those of 'iskeyword' (`#d`), or end in one (`d#`).
+---@param line string
+---@param col integer 0-based, in bytes
+---@return boolean
+local function abbreviated(line, col)
+  local word = line:sub(1, col):match("%S+$")
+  if not word then
+    return false
+  end
+  for _, start in ipairs(vim.str_utf_pos(word)) do
+    if vim.fn.maparg(word:sub(start), "i", true) ~= "" then
+      return true
+    end
+  end
+  return false
 end
 
 ---The number `number` as the ordered item `item` writes its own: with zeros before it up to the
@@ -363,12 +389,13 @@ function M.enter(step)
   -- CTRL-] do that first, then run again: the line may have changed. The second run is told so
   -- by its argument: when the keys are dropped (an error in the abbreviation), nothing is left
   -- behind. During a completion CTRL-] is not fed: the word before the cursor was not typed.
+  -- Without an abbreviation nothing is fed: keys in the typeahead can be read by something else.
   -- With the menu open, CTRL-Y closes it first and keeps the text as it is: none of its entries
   -- is selected.
   local keys
   if menu then
     keys = "<C-y><Cmd>lua require('rubric.continue').enter('closed')<CR>"
-  elseif step ~= "expanded" and mode == "i" then
+  elseif step ~= "expanded" and mode == "i" and abbreviated(line, col) then
     keys = "<C-]><Cmd>lua require('rubric.continue').enter('expanded')<CR>"
   end
   if keys then

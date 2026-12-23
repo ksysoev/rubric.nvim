@@ -1,5 +1,5 @@
 -- List continuation: Enter, `o` and `O` on list items and block quotes, their <Plug> mappings,
--- the `keymaps` option and the mappings they are set over (lua/rubric/continue.lua,
+-- the `keymaps` option and other mappings of the same keys (lua/rubric/continue.lua,
 -- lua/rubric/keymaps.lua).
 
 local MiniTest = require("mini.test")
@@ -269,6 +269,33 @@ T["Enter"]["expands an abbreviation, in a list and outside"] = function()
   eq(lines(), { "- a the", "- the", "text" })
   child.type_keys("G", "A", " teh", "<CR>", "x", "<Esc>")
   eq(lines(), { "- a the", "- the", "text the", "x" })
+end
+
+T["Enter"]["feeds no keys without an abbreviation before the cursor"] = function()
+  child.cmd("iabbrev teh the")
+  child.cmd("iabbrev #d define")
+  -- The number of lines right after the call: 2 when the item was added in it.
+  local function count_after_enter(text)
+    open({ "- a" })
+    -- An abbreviation is expanded in text that was typed.
+    child.type_keys("A", text)
+    eq(mode(), "i")
+    local count = child.lua([[
+      require("rubric.continue").enter()
+      return vim.api.nvim_buf_line_count(0)
+    ]])
+    child.type_keys("<Esc>")
+    return count
+  end
+  eq(count_after_enter(""), 2)
+  eq(lines(), { "- a", "- " })
+  eq(count_after_enter(" the tehx"), 2)
+  -- An abbreviation is expanded first, by keys that are fed.
+  eq(count_after_enter(" teh"), 1)
+  eq(lines(), { "- a the", "- " })
+  eq(count_after_enter(" #d"), 1)
+  eq(lines(), { "- a define", "- " })
+  eq(helpers.notifications(child), {})
 end
 
 T["Enter"]["after an abbreviation that fails works the next time"] = function()
@@ -613,6 +640,24 @@ T["default"]["ends where the code block ends"] = function()
   eq(lines()[13], "2. ")
 end
 
+T["default"]["ends where the code block of a quote ends, and not at a fence in a quote"] = function()
+  -- A fence in a quote closes no block that was opened outside it.
+  open({ "```markdown", "> ```", "> code", "```", "", "- item" })
+  child.type_keys("G", "A", "<CR>", "<Esc>")
+  eq(lines()[7], "- ")
+  expect_default({ "```markdown", "> ```", "> - code" }, 3, { "A", "<CR>", "x" })
+  -- A block opened in a quote ends with the quote.
+  open({ "> ```", "> code", "", "- item" })
+  child.type_keys("G", "A", "<CR>", "<Esc>")
+  eq(lines()[5], "- ")
+  open({ "> > ```", "> > code", "> - item" })
+  child.type_keys("G", "o", "<Esc>")
+  eq(lines()[4], "> - ")
+  -- In the block a deeper quote is code, and so is a fence in it.
+  expect_default({ "> ```", "> > ```", "> - code" }, 3, { "A", "<CR>", "x" })
+  eq(helpers.notifications(child), {})
+end
+
 T["default"]["is kept with the cursor before the text of an item"] = function()
   local keys = {
     { "I", "<CR>", "x" },
@@ -678,9 +723,9 @@ T["other mappings"]["Enter accepts an entry of the popup menu"] = function()
   end
 end
 
-T["other mappings"]["a buffer-local mapping set before rubric's runs where rubric has nothing to do"] = function()
+T["other mappings"]["a buffer-local mapping set before rubric's stays and runs everywhere"] = function()
   open({ "text", "- item" }, "text")
-  -- Like the mapping of an autopairs plugin: an expression, in Lua.
+  -- Like the mapping of a completion plugin: an expression, in Lua.
   child.lua([[
     _G.calls = 0
     vim.keymap.set("i", "<CR>", function()
@@ -690,24 +735,24 @@ T["other mappings"]["a buffer-local mapping set before rubric's runs where rubri
   ]])
   child.cmd("nnoremap <buffer> o ox<Esc>")
   child.cmd("Rubric enable")
-  eq(buffer_map("<CR>", "i"), ENTER)
-  eq(buffer_map("o", "n"), BELOW)
+  -- rubric does not set its key on theirs. A key the buffer has no mapping on gets rubric's.
+  eq(child.lua_get([[vim.fn.maparg("<CR>", "i", false, true).desc]]), "theirs")
+  eq(buffer_map("o", "n"), "ox<Esc>")
+  eq(buffer_map("O", "n"), ABOVE)
 
   child.type_keys("A", "<CR>", "<Esc>")
   eq(lines(), { "text", "!", "- item" })
-  eq(child.lua_get("_G.calls"), 1)
-  child.type_keys("o")
-  eq(lines(), { "text", "!", "x", "- item" })
+  -- In a list too.
+  child.type_keys("G", "A", "<CR>", "<Esc>")
+  eq(lines(), { "text", "!", "- item", "!" })
+  eq(child.lua_get("_G.calls"), 2)
+  child.type_keys("3G", "o")
+  eq(lines(), { "text", "!", "- item", "x", "!" })
   eq(mode(), "n")
-  child.type_keys("2o")
-  eq(lines(), { "text", "!", "x", "x", "x", "- item" })
+  child.type_keys("3G", "O", "<Esc>")
+  eq(lines(), { "text", "!", "- ", "- item", "x", "!" })
 
-  -- In a list rubric's keys work.
-  child.type_keys("G", "A", "<CR>", "<Esc>", "o", "<Esc>")
-  eq(lines(), { "text", "!", "x", "x", "x", "- item", "- ", "- " })
-  eq(child.lua_get("_G.calls"), 1)
-
-  -- The mappings are back when rubric stops rendering, as they were.
+  -- They are there when rubric stops rendering, as they were.
   child.cmd("Rubric disable")
   local map = child.lua([[
     local map = vim.fn.maparg("<CR>", "i", false, true)
@@ -715,12 +760,7 @@ T["other mappings"]["a buffer-local mapping set before rubric's runs where rubri
   ]])
   eq(map, { buffer = 1, expr = 1, desc = "theirs", callback = "function" })
   eq(buffer_map("o", "n"), "ox<Esc>")
-  eq(child.fn.maparg("<Plug>(rubric-fallback-list_enter)", "i"), "")
-  eq(child.fn.maparg("<Plug>(rubric-fallback-list_below)", "n"), "")
-  child.type_keys("A", "<CR>", "<Esc>")
-  eq(lines()[8], "- ")
-  eq(lines()[9], "!")
-  eq(child.lua_get("_G.calls"), 2)
+  eq(buffer_map("O", "n"), nil)
   eq(helpers.notifications(child), {})
 end
 
@@ -728,7 +768,9 @@ T["other mappings"]["a buffer-local mapping is kept over setup() and a change of
   open({ "text" }, "text")
   child.cmd("inoremap <buffer> <CR> <CR>!")
   child.cmd("Rubric enable")
+  eq(buffer_map("<CR>", "i"), "<CR>!")
   setup({})
+  eq(buffer_map("<CR>", "i"), "<CR>!")
   child.type_keys("A", "<CR>", "<Esc>")
   eq(lines(), { "text", "!" })
   setup({ keymaps = { list_enter = "<C-j>" } })
@@ -740,16 +782,82 @@ T["other mappings"]["a buffer-local mapping is kept over setup() and a change of
   eq(helpers.notifications(child), {})
 end
 
-T["other mappings"]["a buffer-local mapping set over rubric's is left alone"] = function()
+T["other mappings"]["a buffer-local mapping set after rubric's replaces it"] = function()
   open({ "- item" })
   child.cmd("inoremap <buffer> <CR> <CR>!")
+  child.type_keys("A", "<CR>", "<Esc>")
+  eq(lines(), { "- item", "!" })
   child.cmd("Rubric disable")
   eq(buffer_map("<CR>", "i"), "<CR>!")
   eq(buffer_map("o", "n"), nil)
+  eq(helpers.notifications(child), {})
 end
 
-T["other mappings"]["a global mapping runs where rubric has nothing to do, also one set later"] = function()
+-- The mapping of |rubric-list-continuation|: its own Enter with the popup menu, else rubric's.
+local function map_plug()
+  child.lua([[
+    vim.keymap.set("i", "<CR>", function()
+      if vim.fn.pumvisible() == 1 then
+        return "<C-y>"
+      end
+      return "<Plug>(rubric-list-enter)"
+    end, { buffer = true, expr = true, remap = true })
+  ]])
+end
+
+T["other mappings"]["a mapping that calls the <Plug> continues lists, set before rubric's or after"] = function()
+  local after = { "texta", "b", "c", "- itemx", "- y", "- z" }
+  -- Before: rubric finds the mapping on the key when it starts rendering the buffer.
+  open({ "text", "- item" }, "text")
+  map_plug()
+  child.cmd("Rubric enable")
+  -- One call: the keys are in the typeahead together.
+  child.type_keys("Aa<CR>b<CR>c<Esc>")
+  child.type_keys("GAx<CR>y<CR>z<Esc>")
+  eq(lines(), after)
+
   open({ "text", "- item" })
+  eq(buffer_map("<CR>", "i"), ENTER)
+  map_plug()
+  child.type_keys("Aa<CR>b<CR>c<Esc>")
+  child.type_keys("GAx<CR>y<CR>z<Esc>")
+  eq(lines(), after)
+
+  -- A mapping that changes the buffer first, and one that does so in Lua.
+  open({ "text" }, "text")
+  child.cmd("imap <buffer> <CR> !" .. ENTER)
+  child.cmd("Rubric enable")
+  child.type_keys("Aa<CR>b<CR>c<Esc>")
+  eq(lines(), { "texta!", "b!", "c" })
+
+  open({ "- item" }, "text")
+  child.lua([[
+    _G.calls = 0
+    vim.keymap.set("i", "<CR>", function()
+      _G.calls = _G.calls + 1
+      vim.api.nvim_buf_set_lines(0, -1, -1, false, { "!" })
+      vim.api.nvim_feedkeys(vim.keycode("<Plug>(rubric-list-enter)"), "im", false)
+    end, { buffer = true })
+  ]])
+  child.cmd("Rubric enable")
+  child.type_keys("Aa<CR>b<CR>c<Esc>")
+  eq(lines(), { "- itema", "- b", "- c", "!", "!" })
+  eq(child.lua_get("_G.calls"), 2)
+
+  -- A global mapping to the <Plug> itself.
+  child.cmd("imap <CR> " .. ENTER)
+  open({ "text", "- item" })
+  eq(buffer_map("<CR>", "i"), ENTER)
+  child.type_keys("Aa<CR>b<Esc>")
+  child.type_keys("GAx<CR>y<Esc>")
+  eq(lines(), { "texta", "b", "- itemx", "- y" })
+  eq(helpers.notifications(child), {})
+end
+
+T["other mappings"]["a global mapping runs where rubric has nothing to do, set before or later"] = function()
+  child.cmd("nnoremap O Oy<Esc>")
+  open({ "text", "- item" })
+  eq(buffer_map("O", "n"), ABOVE)
   child.lua([[
     _G.calls = 0
     vim.keymap.set("i", "<CR>", function()
@@ -757,7 +865,6 @@ T["other mappings"]["a global mapping runs where rubric has nothing to do, also 
       return "<CR>?"
     end, { expr = true })
   ]])
-  child.cmd("nnoremap O Oy<Esc>")
   child.type_keys("A", "<CR>", "<Esc>")
   eq(lines(), { "text", "?", "- item" })
   eq(child.lua_get("_G.calls"), 1)
@@ -774,44 +881,9 @@ T["other mappings"]["a global mapping runs where rubric has nothing to do, also 
   eq(helpers.notifications(child), {})
 end
 
-T["other mappings"]["a mapping that calls the <Plug> back does not loop"] = function()
-  open({ "text", "- item" })
-  -- As a completion plugin does: its own Enter, then the mapping it found on the key.
-  child.lua([[
-    _G.calls = 0
-    vim.keymap.set("i", "<CR>", function()
-      _G.calls = _G.calls + 1
-      vim.api.nvim_feedkeys(vim.keycode("<Plug>(rubric-list-enter)"), "m", false)
-    end, { buffer = true })
-  ]])
-  child.type_keys("A", "<CR>", "a", "<Esc>")
-  eq(lines(), { "text", "a", "- item" })
-  eq(child.lua_get("_G.calls"), 1)
-
-  -- rubric sets its key over that mapping, and falls back to it.
-  setup({})
-  eq(buffer_map("<CR>", "i"), ENTER)
-  child.type_keys("A", "<CR>", "b", "<CR>", "c", "<Esc>")
-  eq(lines(), { "text", "a", "b", "c", "- item" })
-  eq(child.lua_get("_G.calls"), 3)
-  child.type_keys("G", "A", "<CR>", "<Esc>")
-  eq(lines(), { "text", "a", "b", "c", "- item", "- " })
-  eq(child.lua_get("_G.calls"), 3)
-
-  -- A global mapping to the <Plug> itself.
-  setup({ keymaps = { list_enter = false } })
-  child.cmd("iunmap <buffer> <CR>")
-  child.cmd("imap <CR> " .. ENTER)
-  setup({})
-  child.type_keys("gg", "A", "<CR>", "d", "<Esc>")
-  eq(lines(), { "text", "d", "a", "b", "c", "- item", "- " })
-  eq(helpers.notifications(child), {})
-end
-
-T["other mappings"]["run for each key typed ahead"] = function()
-  open({ "" }, "text")
-  child.cmd("inoremap <buffer> <CR> <X><CR>")
-  child.cmd("Rubric enable")
+T["other mappings"]["a global mapping runs for each key typed ahead"] = function()
+  child.cmd("inoremap <CR> <X><CR>")
+  open({ "" })
   eq(buffer_map("<CR>", "i"), ENTER)
   -- One call: the keys are in the typeahead together, as those of a macro.
   child.type_keys("ia<CR>b<CR>c<CR>d<CR>e<Esc>")
@@ -823,82 +895,38 @@ T["other mappings"]["run for each key typed ahead"] = function()
   eq(lines(), { "text", "x", "x", "x" })
   child.cmd("normal ooo")
   eq(lines(), { "text", "x", "x", "x", "x", "x", "x" })
-  eq(helpers.notifications(child), {})
-end
 
-T["other mappings"]["a mapping that feeds the <Plug> back after the typeahead does not loop"] = function()
-  open({ "" }, "text")
-  child.lua([[
-    _G.calls = 0
-    vim.keymap.set("i", "<CR>", function()
-      _G.calls = _G.calls + 1
-      vim.api.nvim_feedkeys(vim.keycode("<Plug>(rubric-list-enter)"), "m", false)
-    end, { buffer = true })
-  ]])
-  child.cmd("Rubric enable")
-  eq(buffer_map("<CR>", "i"), ENTER)
-  -- The mapping runs for each Enter. Its keys come after the ones typed ahead.
-  child.type_keys("ia<CR>b<CR>c")
-  child.type_keys("<Esc>")
-  eq(lines(), { "abc", "", "" })
-  -- The first <Plug> it fed comes after the `c`: it reads as a key typed ahead, and runs the
-  -- mapping once more.
-  eq(child.lua_get("_G.calls"), 3)
-
-  -- A mapping that feeds the <Plug> twice gets the built-in key twice.
-  open({ "" }, "text")
-  child.lua([[
-    _G.calls = 0
-    vim.keymap.set("i", "<CR>", function()
-      _G.calls = _G.calls + 1
-      vim.api.nvim_feedkeys(vim.keycode("<Plug>(rubric-list-enter)<Plug>(rubric-list-enter)"), "m", false)
-    end, { buffer = true })
-  ]])
-  child.cmd("Rubric enable")
-  child.type_keys("i", "<CR>", "<Esc>")
-  eq(lines(), { "", "", "" })
-  eq(child.lua_get("_G.calls"), 1)
-  eq(helpers.notifications(child), {})
-end
-
-T["other mappings"]["a mapping that calls the <Plug> back by another mapping ends"] = function()
-  open({ "" }, "text")
-  -- The <Plug> comes after the key typed ahead, which runs the mapping again. Nothing happens
-  -- before the <Plug> that this one feeds: that ends it.
-  child.lua([[
-    _G.calls = 0
-    vim.keymap.set("i", "<Plug>(later)", function()
-      vim.api.nvim_feedkeys(vim.keycode("<Plug>(rubric-list-enter)"), "m", false)
-    end)
-    vim.keymap.set("i", "<CR>", function()
-      _G.calls = _G.calls + 1
-      vim.api.nvim_feedkeys(vim.keycode("<Plug>(later)"), "m", false)
-    end, { buffer = true })
-  ]])
-  child.cmd("Rubric enable")
-  child.type_keys("ia<CR>b")
-  child.type_keys("<Esc>")
-  eq(lines(), { "ab", "" })
-  eq(child.lua_get("_G.calls"), 2)
-  -- The next key runs the mapping again, once.
-  child.type_keys("o", "<CR>", "<Esc>")
-  eq(lines(), { "ab", "", "", "" })
-  eq(child.lua_get("_G.calls"), 3)
-  eq(helpers.notifications(child), {})
-end
-
-T["other mappings"]["a mapping that edits the buffer before it calls the <Plug> does not loop"] = function()
-  open({ "text" }, "text")
-  child.cmd("imap <buffer> <CR> !" .. ENTER)
-  child.cmd("Rubric enable")
-  eq(buffer_map("<CR>", "i"), ENTER)
-  child.type_keys("Aa<CR>b<CR>c<Esc>")
-  eq(lines(), { "texta!", "b!", "c" })
-
+  -- Also a mapping that changes nothing in the buffer.
   open({ "text" })
-  child.cmd("imap <CR> ?" .. ENTER .. "?" .. ENTER)
-  child.type_keys("A", "<CR>", "<Esc>")
-  eq(lines(), { "text?", "?", "" })
+  child.g.n = 0
+  child.cmd("nnoremap o <Cmd>let g:n += 1<CR>")
+  child.type_keys("ooo")
+  eq(child.g.n, 3)
+  eq(lines(), { "text" })
+  eq(mode(), "n")
+  eq(helpers.notifications(child), {})
+end
+
+T["other mappings"]["a global mapping that starts with its own key gets the built-in key there"] = function()
+  -- Vim does not map the key again at the start of its own right side.
+  child.cmd("imap <CR> <CR>!")
+  open({ "text", "- item" })
+  child.type_keys("Aa<CR>b<CR>c<CR>d<Esc>")
+  eq(lines(), { "texta", "!b", "!c", "!d", "- item" })
+  child.type_keys("GA<CR>x<Esc>")
+  eq(lines(), { "texta", "!b", "!c", "!d", "- item", "- x" })
+  child.cmd("iunmap <CR>")
+
+  child.cmd("nmap O O!<Esc>")
+  local function macro(keymaps)
+    setup({ keymaps = keymaps })
+    open({ "text" })
+    child.fn.setreg("q", "O")
+    child.type_keys("3@q")
+    return lines()
+  end
+  eq(macro(), macro(OFF))
+  eq(lines(), { "!", "!", "!", "text" })
   eq(helpers.notifications(child), {})
 end
 
@@ -933,9 +961,8 @@ T["other mappings"]["leave the keys typed ahead to a command that waits for one"
 
   -- And a mapping that reads a key itself.
   setup({})
-  open({ "plain" }, "text")
-  child.cmd("nnoremap <buffer> o <Cmd>let g:c = getcharstr()<CR>")
-  child.cmd("Rubric enable")
+  child.cmd("nnoremap o <Cmd>let g:c = getcharstr()<CR>")
+  open({ "plain" })
   eq(buffer_map("o", "n"), BELOW)
   child.type_keys("oz")
   eq(child.g.c, "z")
@@ -1039,10 +1066,49 @@ T["keymaps"]["move the helpers to other keys"] = function()
   -- The built-in keys are the built-in ones.
   child.type_keys("A", "<CR>", "d", "<Esc>", "o", "e", "<Esc>", "O", "f", "<Esc>")
   eq(lines(), { "1. item", "2. a", "3. c", "d", "f", "e", "4. b", "text" })
-  -- Outside a list the new key does what it does when it is not mapped: CTRL-J starts a line.
+  -- Outside a list the new key does what Enter does.
   child.type_keys("G", "A", "<C-j>", "g", "<Esc>")
   eq(lines(), { "1. item", "2. a", "3. c", "d", "f", "e", "4. b", "text", "g" })
   eq(helpers.notifications(child), {})
+end
+
+T["keymaps"]["a helper on another key does the built-in key outside lists"] = function()
+  child.g.mapleader = " "
+  local function below(keymaps, key)
+    setup({ keymaps = keymaps })
+    open({ "one", "two" })
+    -- At the end of the line, where a space that is not part of the key moves to the next one.
+    child.type_keys("$", key, "x", "<Esc>")
+    return lines()
+  end
+  eq(below({ list_below = "<leader>o" }, " o"), below(OFF, "o"))
+  eq(lines(), { "one", "x", "two" })
+  -- A global mapping of the key the helper is on runs, not one of the built-in key.
+  child.cmd("nnoremap o oy<Esc>")
+  child.cmd("nnoremap <leader>o oz<Esc>")
+  child.type_keys("gg", " o")
+  eq(lines(), { "one", "z", "x", "two" })
+  eq(helpers.notifications(child), {})
+end
+
+T["keymaps"]["are set when Neovim has started"] = function()
+  -- A plugin set up at startup that looks for a mapping of Enter finds none of rubric's.
+  local at_enter = "autocmd VimEnter * let g:at_enter = maparg('<CR>', 'i')"
+  child.restart({ "-u", "tests/minit.lua", "--cmd", at_enter, "tests/fixtures/lists.md" })
+  helpers.wait(child, [[vim.fn.maparg("<CR>", "i") ~= ""]])
+  eq(child.g.at_enter, "")
+  eq(buffer_map("<CR>", "i"), ENTER)
+  eq(buffer_map("o", "n"), BELOW)
+  eq(buffer_map("O", "n"), ABOVE)
+
+  -- A buffer that is no longer rendered by then gets no keys.
+  local disable = "autocmd VimEnter * Rubric disable"
+  -- Set after the callback that rubric schedules at VimEnter.
+  local done = "autocmd VimEnter * lua vim.schedule(function() vim.schedule(function() vim.g.done = true end) end)"
+  child.restart({ "-u", "tests/minit.lua", "--cmd", disable, "--cmd", done, "tests/fixtures/lists.md" })
+  helpers.wait(child, "vim.g.done")
+  eq(buffer_map("<CR>", "i"), nil)
+  eq(buffer_map("o", "n"), nil)
 end
 
 T["keymaps"]["are removed by :Rubric disable and set again by :Rubric enable"] = function()
