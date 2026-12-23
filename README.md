@@ -24,9 +24,9 @@ text, in every mode. Rendering only adds extmarks: the text is never changed.
 - Horizontal rules (`---`, `***`, `___`) show a line across the window.
 - Code blocks show on a background band, with their fences hidden and their language as a label. The code keeps the
   colors of Neovim's tree-sitter highlighting when the language has a parser; names such as `sh`, `js` and `c++` are
-  mapped to their parsers by an alias table, and Pandoc's `{.python}` is read as `python`. A block whose language has no parser is colored with Vim's regex syntax
-  for the language (`syntax/python.vim`), so most languages are colored with no parser installed. Indented code
-  blocks get the band too.
+  mapped to their parsers by an alias table, and Pandoc's `{.python}` and `{#id .python}` are read as `python`. A block
+  whose language has no parser is colored with Vim's regex syntax for the language (`syntax/python.vim`), so most
+  languages are colored with no parser installed. Indented code blocks get the band too.
 - A `mermaid` code block that holds a simple flowchart is drawn as a text diagram in its place (see
   [Mermaid diagrams](#mermaid-diagrams)).
 - Tables show with borders and aligned columns, whatever the alignment of the source, with the delimiter row as the

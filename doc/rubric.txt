@@ -247,18 +247,19 @@ and what was is taken back.
 A name is made of letters, digits, `_`, `+` and `#`. It is matched in any
 case, with `-` as `_`: a block tagged `objective-c` is found under
 `objective_c`. A block tagged with a Pandoc class, `{.python}`, has the
-language `python`, whatever attributes follow the class; the label leaves the
-dot out, and `{.mermaid}` is a Mermaid block (|rubric-mermaid|). The class
-must come first and right after the brace: `{ .python }` and `{#id .python}`
-show as a block with no language, and so does a name with any other
-character.
+language `python`; the label leaves the dot out, and `{.mermaid}` is a
+Mermaid block (|rubric-mermaid|). Spaces, an id and `key=value` attributes
+may come before the class, and any attributes after it: `{ .python }` and
+`{#id .python .numberLines}` are `python` too. The first class counts. A
+name with any other character shows as a block with no language.
 
-Neovim's own injection rejects a name with `+`, `#` or `.`. rubric extends
-its query for Markdown (`queries/markdown/injections.scm`) to rewrite these
-names to ones Neovim takes: `+` as `_plus`, `#` as `_hash`, no leading dot.
-So `c++` is registered as `c_plus_plus`. Like the registration, the query
-holds for every Markdown buffer, rendered or not; `code.enabled = false`
-does not take it back, so `{.python}` keeps its tree-sitter colors.
+Neovim's own injection rejects a name with `+`, `#` or `.`. rubric extends its
+query for Markdown (`queries/markdown/injections.scm`) to rewrite these names
+to ones Neovim takes: `+` as `_plus`, `#` as `_hash`, no leading dot. It also
+finds the class among Pandoc attributes. So `c++` is registered as
+`c_plus_plus`. Like the registration, the query holds for every Markdown
+buffer, rendered or not; `code.enabled = false` does not take it back, so
+`{.python}` keeps its tree-sitter colors.
 
                                                               *rubric-mermaid*
 Mermaid diagrams ~

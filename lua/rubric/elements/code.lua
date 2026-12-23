@@ -44,7 +44,7 @@ end
 ---@field indented? boolean an indented block: its rows start at `col`, before their indentation
 ---@field open? rubric.elements.code.Fence
 ---@field close? rubric.elements.code.Fence
----@field language? string the language after the opening fence, as written; `python` for `{.python}`
+---@field language? string the language after the opening fence, as written; `python` for `{.python}` and `{#id .python}`
 
 ---Note the prefix of each row of `node` that has one. The rows of a block nested in a list or a
 ---quote start with a block_continuation, which holds the indentation and the `>` marks.
@@ -92,9 +92,13 @@ local function read_fenced(ctx, node)
         block.close = { row = row, col = start_col }
       end
     elseif kind == "info_string" then
-      for part in child:iter_children() do
-        if part:type() == "language" then
-          block.language = require("rubric.languages").name(vim.treesitter.get_node_text(part, ctx.buf))
+      local languages = require("rubric.languages")
+      block.language = languages.pandoc_class(vim.treesitter.get_node_text(child, ctx.buf))
+      if not block.language then
+        for part in child:iter_children() do
+          if part:type() == "language" then
+            block.language = languages.name(vim.treesitter.get_node_text(part, ctx.buf))
+          end
         end
       end
     elseif kind == "code_fence_content" then
