@@ -519,10 +519,23 @@ highlighting on a buffer that has none. A highlights query replaced with
 `vim.treesitter.query.set()` is not used in rendered buffers; query files
 on 'runtimepath' are.
 
-Not covered: the legacy syntax file, which highlights Markdown when
-tree-sitter highlighting is off (the default in Neovim 0.11), still hides
-emphasis markers; `let g:markdown_syntax_conceal = 0` turns that off. Other
-plugins' conceals show as they do with `:set conceallevel=2`.
+The same goes for Neovim's Markdown syntax file, which highlights Markdown
+when tree-sitter highlighting is off (the default in Neovim 0.11) and hides
+emphasis and strikethrough markers, and the fences of the languages in
+`g:markdown_fenced_languages`. rubric loads the syntax of a rendered buffer
+again with `g:markdown_syntax_conceal` at 0 for the moment, and then puts
+the variable back: its value, also an explicit 1, counts for other buffers
+only. The colors stay those of the syntax file. |:Rubric-disable| loads the
+syntax once more, with its conceals. Each time, items added to the buffer with
+`:syntax` by hand, by a `FileType` autocommand or by an ftplugin are lost: put
+them in `after/syntax/markdown.vim` or in a `Syntax` autocommand, which run
+again.
+
+Not covered: the conceals of other plugins, which show as they do with
+`:set conceallevel=2`. That includes a Markdown syntax file that comes before
+Neovim's on 'runtimepath' (a plugin's or your own), and the syntax file of a
+buffer that has tree-sitter highlighting as well (`:setlocal syntax=ON` after
+`vim.treesitter.start()`).
 
 ==============================================================================
 4. EDITING                                                    *rubric-editing*
