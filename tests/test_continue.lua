@@ -239,6 +239,15 @@ T["Enter"]["keeps nested lines in an item whose number gets longer"] = function(
     -- Indented code would become text.
     { { "", "       code" }, { "", "        code" } },
     { { "", "    text", "", "       code" }, { "", "     text", "", "        code" } },
+    { { "    > - q", "", "       code" }, { "     > - q", "", "        code" } },
+    { { "    10. n", "", "       code" }, { "     10. n", "", "        code" } },
+    { { "", "       \tcode" }, { "", "       \tcode" } },
+    -- The lines after the end of the item are not in it.
+    { { "", "  para", "", "   more" }, { "", "  para", "", "   more" } },
+    { { "  - x", "    - y" }, { "  - x", "    - y" } },
+    { { "   ```", "  text", "   more" }, { "    ```", "  text", "   more" } },
+    -- A list marker in a code block is code.
+    { { "   ~~~", "   - a", "  b" }, { "    ~~~", "    - a", "  b" } },
   }
   for _, case in ipairs(cases) do
     local before = vim.list_extend({ "8. a", "9. b" }, case[1])
@@ -257,6 +266,15 @@ T["Enter"]["keeps nested lines in an item whose number gets longer"] = function(
     { { "> 8. a", "> 9. b", ">    - n", ">    > q" }, { "> 8. a", "> 9. ", "> 10. b", ">     - n", ">     > q" } },
     { { "98. a", "99. b", "    - n" }, { "98. a", "99. ", "100. b", "     - n" } },
     { { "08. a", "09. b", "    - n" }, { "08. a", "09. ", "10. b", "    - n" } },
+    -- A list or a code block that starts on the line of the item moves with it.
+    { { "8. a", "9. - b", "     - c" }, { "8. a", "9. ", "10. - b", "      - c" } },
+    { { "8. a", "9. ```make", "   \tb", "   ```" }, { "8. a", "9. ", "10. ```make", "    \tb", "    ```" } },
+    -- The lines of a list indented with tabs keep their levels.
+    { { "98. a", "99. b", "\t10. n", "\t\t- m" }, { "98. a", "99. ", "100. b", "\t 10. n", "\t\t - m" } },
+    -- The content stays at the tab stop, which is counted from the start of the line.
+    { { "> 98. a", "> 99.\tb", ">       - n" }, { "> 98. a", "> 99. ", "> 100.\tb", ">       - n" } },
+    -- A blank line ends a quote.
+    { { "> 8. a", "> 9. b", "", ">    - n" }, { "> 8. a", "> 9. ", "> 10. b", "", ">    - n" } },
     -- A list numbered lazily, and a number that gets shorter.
     { { "9. a", "1. b", "   - n" }, { "9. a", "10. ", "11. b", "    - n" } },
     { { "1. a", "10. b", "    - n" }, { "1. a", "2. ", "3. b", "    - n" } },

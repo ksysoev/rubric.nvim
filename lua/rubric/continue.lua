@@ -155,6 +155,27 @@ local function parse(line)
   }
 end
 
+---The backticks or tildes that open a fenced code block in `text`, a line without its indentation
+---and quote markers. They may follow the markers of list items.
+---@param text string
+---@return string|nil run nil when the line opens no block
+local function fence_run(text)
+  -- The text of an item starts after its marker and the whitespace that follows it.
+  local after = marker_end(text, 1)
+  local rest = after and text:match("^[ \t]+()", after)
+  while rest do
+    text = text:sub(rest)
+    after = marker_end(text, 1)
+    rest = after and text:match("^[ \t]+()", after)
+  end
+  local run = text:match("^(```+)") or text:match("^(~~~+)")
+  -- Backticks after the opening ones make the line inline code.
+  if run and (run:sub(1, 1) == "~" or not text:find("`", #run + 1, true)) then
+    return run
+  end
+  return nil
+end
+
 ---Whether row `row` of `buf` is in a fenced code block, its fence lines included. The fences
 ---are found by reading the lines above: a line of three or more backticks or tildes opens a
 ---block, and a line of at least as many of the same closes it. The opening fence may follow the
@@ -181,17 +202,8 @@ local function in_fence(buf, row)
         char, depth = nil, nil
       end
     else
-      -- The text of an item starts after its marker and the whitespace that follows it.
-      local after = marker_end(text, 1)
-      local rest = after and text:match("^[ \t]+()", after)
-      while rest do
-        text = text:sub(rest)
-        after = marker_end(text, 1)
-        rest = after and text:match("^[ \t]+()", after)
-      end
-      local run = text:match("^(```+)") or text:match("^(~~~+)")
-      -- Backticks after the opening ones make the line inline code.
-      if run and (run:sub(1, 1) == "~" or not text:find("`", #run + 1, true)) then
+      local run = fence_run(text)
+      if run then
         char, len, depth = run:sub(1, 1), #run, at.quote
       end
       inside = char ~= nil
@@ -242,57 +254,111 @@ local function next_marker(item, offset, task)
   return marker .. item.pad .. (task and "[ ] " or "")
 end
 
----The column where the content of an ordered item starts, from the start of the line or of the
----quote around it. A line of the item is indented at least that much. As in CommonMark, it is one
----column after the marker when the item starts with an empty line or with indented code.
----@param item rubric.continue.Item an ordered item
----@param digits integer how many characters its number takes
+---The column where the content of an item starts, from the start of the line or of the quote
+---around it. A line of the item is indented at least that much. As in CommonMark, it is one column
+---after the marker when the item starts with an empty line or with indented code.
+---@param item rubric.continue.Item a list item
+---@param digits? integer how many characters its number takes; nil for a bullet item
 ---@param filled? boolean read an empty item as one with text
 ---@return integer
 local function content_col(item, digits, filled)
-  local marker = item.indent + digits + 1
-  local pad = width((" "):rep(marker) .. item.pad) - marker
+  local marker = (digits or 0) + 1
+  -- The tab stops are counted from the start of the line, in a quote too.
+  local before = width(item.prefix) + marker
+  local pad = width((" "):rep(before) .. item.pad) - before
   if pad > 4 or (item.empty and not item.task and not filled) then
     pad = 1
   end
-  return marker + pad
+  return item.indent + marker + pad
+end
+
+---The index in `line` where spaces that move it right go, for a line of an item.
+---@param line string
+---@param at rubric.continue.Shape its shape, read up to the `>` around the list
+---@param col integer the column where the content of the item starts
+---@param code boolean the line is code
+---@return integer index 0-based, in bytes
+local function shift_col(line, at, col, code)
+  if not code then
+    -- After all of the whitespace: a tab after the spaces would take them in.
+    return at.pos - 1
+  end
+  -- Where the content starts, so that a tab at the start of the code stays in it.
+  local space = line:sub(1, at.pos - 1):match("[ \t]*$") --[[@as string]]
+  -- The first space after a `>` belongs to it.
+  local target = col + (at.quote > 0 and 1 or 0)
+  local len = 0
+  while len < #space and width(space:sub(1, len)) < target do
+    len = len + 1
+  end
+  return at.pos - 1 - #space + len
 end
 
 ---Keep the lines of an item inside it when its content moves right, from column `old` to `new`:
 ---indent them by as much. They stay as they are when that changes nothing: with enough
 ---indentation, all are still in the item, and its indented code is still code.
 ---@param buf integer
----@param first integer the row of the first line after the item's own, 0-based
+---@param row integer the row of the item, 0-based
 ---@param last integer the row after its last line
 ---@param quote integer the number of `>` around the list
 ---@param old integer
 ---@param new integer
-local function keep_inside(buf, first, last, quote, old, new)
+local function keep_inside(buf, row, last, quote, old, new)
   if new <= old then
     return
   end
+  local lines = vim.api.nvim_buf_get_lines(buf, row, last, false)
+  local own = parse(lines[1])
+  local own_text = own and lines[1]:sub(#own.prefix + (own.digits or 0) + 1 + #own.pad + 1) or ""
+  local own_item = parse(own_text)
+  -- An item in the line of this one (`9. - b`) moves with it, and the lines in it have to follow.
+  local moves = own_item ~= nil and own_item.list
   local inside = {} ---@type { row: integer, col: integer }[]
-  local moves = false
-  local nested = false
-  for index, line in ipairs(vim.api.nvim_buf_get_lines(buf, first, last, false)) do
+  local fence = fence_run(own_text)
+  local inner ---@type integer|nil the column of the content of the nested item above
+  local blank = false
+  for index = 2, #lines do
+    local line = lines[index]
     local at = shape(line, quote)
-    -- A line with less indentation was not in the item.
-    if at.pos <= #line and at.indent >= old then
-      if at.indent - old < 4 then
-        local item = parse(line:sub(at.pos))
-        nested = item ~= nil and item.list
+    if at.pos > #line then
+      if at.quote < quote then
+        -- A blank line without the `>` ends the quote, and the item with it.
+        break
       end
-      local code = not nested and at.indent - old >= 4
-      moves = moves or at.indent < new or (code and at.indent - new < 4)
-      -- The spaces go where the content starts, so that a tab in a line of code stays in the code.
-      -- The first space after a `>` belongs to it.
-      local space = line:sub(1, at.pos - 1):match("[ \t]*$") --[[@as string]]
-      local target = old + (quote > 0 and 1 or 0)
-      local len = 0
-      while len < #space and width(space:sub(1, len)) < target do
-        len = len + 1
+      blank = true
+    else
+      local text = line:sub(at.pos)
+      local item = not fence and parse((" "):rep(at.indent) .. text) or nil
+      -- The list marker of a quote in the item is not one of the item.
+      item = item and item.list and item.quote == 0 and item or nil
+      if at.indent < old then
+        -- Only the next line of a paragraph may have less indentation. Any other ends the item.
+        if blank or fence or item then
+          break
+        end
+      else
+        local depth = at.indent - old
+        local code = false
+        if not fence then
+          if depth < 4 then
+            inner = item and content_col(item, item.digits)
+          elseif inner and blank and at.indent < inner then
+            inner = nil
+          end
+          code = depth >= 4 and not inner
+        end
+        moves = moves or at.indent < new or (code and at.indent - new < 4)
+        inside[#inside + 1] = { row = row + index - 1, col = shift_col(line, at, old, code or fence ~= nil) }
+        if fence then
+          local run = text:match("^(" .. fence:sub(1, 1) .. "+)[ \t]*$")
+          if run and #run >= #fence then
+            fence = nil
+          end
+        elseif not code then
+          fence = fence_run(text)
+        end
       end
-      inside[#inside + 1] = { row = first + index - 1, col = at.pos - 1 - #space + len }
+      blank = false
     end
   end
   if not moves then
@@ -318,8 +384,8 @@ local function renumber(buf, row, source)
     return
   end
   local expected = first.number + 1
-  -- The item whose lines are being passed: its first line after the marker's, and its columns.
-  local body = row + 1
+  -- The item whose lines are being passed: its row, and the columns of its content.
+  local open_row = row
   local old, new = content_col(source, source.digits), content_col(first, first.digits, true)
   local last = row + #lines
   for offset = 2, #lines do
@@ -334,7 +400,7 @@ local function renumber(buf, row, source)
         last = item_row
         break
       end
-      keep_inside(buf, body, item_row, first.quote, old, new)
+      keep_inside(buf, open_row, item_row, first.quote, old, new)
       local digits = item.digits --[[@as integer]]
       if item.number ~= expected then
         -- Only the digits change, so the marks on the rest of the line stay.
@@ -343,12 +409,12 @@ local function renumber(buf, row, source)
         vim.api.nvim_buf_set_text(buf, item_row, col, item_row, col + item.digits, { number })
         digits = #number
       end
-      body = item_row + 1
+      open_row = item_row
       old, new = content_col(item, item.digits), content_col(item, digits)
       expected = expected + 1
     end
   end
-  keep_inside(buf, body, last, first.quote, old, new)
+  keep_inside(buf, open_row, last, first.quote, old, new)
 end
 
 ---The item that the list of `item`, on row `row` of `buf`, is nested in: the nearest list item
