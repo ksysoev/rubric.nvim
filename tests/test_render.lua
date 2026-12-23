@@ -266,6 +266,23 @@ T["re-renders a buffer reloaded while not current"]["by :noautocmd edit!"] = fun
   eq(helpers.mark_rows(child, buf), { 0, 2, 6, 7 })
 end
 
+-- Unloaded without a BufUnload event, the buffer is still taken for rendered: a FileType event
+-- must not draw it (Neovim 0.11 has no parser for a buffer that is not loaded), and it is watched
+-- again once it is loaded.
+T["re-renders a buffer reloaded while not current"]["after :noautocmd bunload!"] = function()
+  local buf = open_file_aside()
+  child.cmd("noautocmd bunload! " .. buf)
+  eq(child.api.nvim_buf_is_loaded(buf), false)
+  child.lua("vim.bo[...].filetype = 'markdown'", { buf })
+  eq(child.cmd_capture("messages"):find("Error"), nil)
+  child.cmd("sbuffer " .. buf)
+  child.cmd("wincmd p")
+  helpers.wait(child, has_marks_on(buf, 4))
+  local last = child.api.nvim_buf_line_count(buf)
+  child.api.nvim_buf_set_lines(buf, last, last, false, { "### Three" })
+  helpers.wait(child, has_marks_on(buf, last))
+end
+
 T["does not draw a disabled buffer that is changed"] = function()
   local buf = open_headings_aside()
   child.lua(

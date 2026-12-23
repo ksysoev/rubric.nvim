@@ -432,7 +432,8 @@ local function warn_missing_parser(err, auto)
   end
 end
 
----Render `buf`. Does nothing when it is rendered already.
+---Render `buf`. One that is rendered already is left as it is, unless the changes of its text
+---are no longer watched (watch_text()): then it is watched and drawn again.
 ---@param buf? integer default: the current buffer
 ---@param auto? boolean enabled because of its filetype
 ---@return boolean ok false when a parser is missing: the buffer stays raw, and a warning is shown
@@ -449,7 +450,7 @@ function M.enable(buf, auto)
     -- A special buffer the user now enabled loses Neovim's conceals (owns_conceals()), and gets
     -- what is not drawn while it keeps them (tables).
     strip_conceals(buf, state)
-    if not state.watched then
+    if not state.watched and vim.api.nvim_buf_is_loaded(buf) then
       -- The text may have changed unseen meanwhile.
       watch_text(buf, state)
       render(buf)
@@ -550,7 +551,7 @@ function M.refresh()
     if vim.api.nvim_buf_is_loaded(buf) then
       local was_attached = attached[buf] ~= nil
       M.on_filetype(buf)
-      -- enable() does not draw a buffer it renders already: draw it with the new options.
+      -- enable() leaves a buffer it renders already as drawn: draw it with the new options.
       if was_attached then
         sync_parser(buf)
         render(buf)
