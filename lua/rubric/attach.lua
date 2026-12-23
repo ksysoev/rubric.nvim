@@ -333,6 +333,14 @@ end
 ---Whether the insert being made started from Visual block mode (`<C-v>` and `I`, `A` or `c`).
 local block_insert = false
 
+---Whether an insert that started from Visual block mode is being made. Neovim repeats it on the other
+---lines of the block when it ends, by how much its first line grew: nothing else may change that
+---line until then.
+---@return boolean
+function M.in_block_insert()
+  return block_insert
+end
+
 ---Whether Normal mode was reached from the mode of a `<C-o>` command, and it is not known yet
 ---whether the insert is over (see on_ctrl_o_normal()).
 local ctrl_o_normal = false
@@ -469,6 +477,11 @@ local function create_global_autocmds()
       parsed_generation[args.buf] = nil
     end,
   })
+  -- An insert left with CTRL-C has no InsertLeave. This comes before the ModeChanged of an insert,
+  -- and not when one goes on after a `:normal`.
+  add("InsertEnter", function()
+    block_insert = false
+  end)
   vim.api.nvim_create_autocmd("ModeChanged", {
     group = global_group,
     pattern = { "*:i*", "*:R*" },

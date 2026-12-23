@@ -1,5 +1,5 @@
----@brief Small helpers shared by rubric's modules: notifications, error lines and the width lines
---- wrap at.
+---@brief Small helpers shared by rubric's modules: notifications, error lines, the width of text
+--- and the width lines wrap at.
 
 local M = {}
 
@@ -53,6 +53,16 @@ function M.error_line(context, err)
     require("rubric.log").warn("%s: %s", context, full)
   end
   return ("%s: %s"):format(context, line)
+end
+
+---The number of screen columns `text`, a part of a buffer line, takes: vim.fn.strdisplaywidth(),
+---which goes by the current buffer's 'tabstop', for text that may hold a NUL byte. Neovim turns a
+---Lua string with one into a Blob, which strdisplaywidth() rejects (E976). In a buffer line it
+---keeps the NUL as a line break, and shows either as `^@`.
+---@param text string
+---@return integer
+function M.display_width(text)
+  return vim.fn.strdisplaywidth((text:gsub("%z", "\n")))
 end
 
 ---The windows of the current tab page that show `buf` and wrap its lines. Not those of other

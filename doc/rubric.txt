@@ -247,18 +247,19 @@ and what was is taken back.
 A name is made of letters, digits, `_`, `+` and `#`. It is matched in any
 case, with `-` as `_`: a block tagged `objective-c` is found under
 `objective_c`. A block tagged with a Pandoc class, `{.python}`, has the
-language `python`, whatever attributes follow the class; the label leaves the
-dot out, and `{.mermaid}` is a Mermaid block (|rubric-mermaid|). The class
-must come first and right after the brace: `{ .python }` and `{#id .python}`
-show as a block with no language, and so does a name with any other
-character.
+language `python`; the label leaves the dot out, and `{.mermaid}` is a
+Mermaid block (|rubric-mermaid|). Spaces, an id and `key=value` attributes
+may come before the class, and any attributes after it: `{ .python }` and
+`{#id .python .numberLines}` are `python` too. The first class counts. A
+name with any other character shows as a block with no language.
 
-Neovim's own injection rejects a name with `+`, `#` or `.`. rubric extends
-its query for Markdown (`queries/markdown/injections.scm`) to rewrite these
-names to ones Neovim takes: `+` as `_plus`, `#` as `_hash`, no leading dot.
-So `c++` is registered as `c_plus_plus`. Like the registration, the query
-holds for every Markdown buffer, rendered or not; `code.enabled = false`
-does not take it back, so `{.python}` keeps its tree-sitter colors.
+Neovim's own injection rejects a name with `+`, `#` or `.`. rubric extends its
+query for Markdown (`queries/markdown/injections.scm`) to rewrite these names
+to ones Neovim takes: `+` as `_plus`, `#` as `_hash`, no leading dot. It also
+finds the class among Pandoc attributes. So `c++` is registered as
+`c_plus_plus`. Like the registration, the query holds for every Markdown
+buffer, rendered or not; `code.enabled = false` does not take it back, so
+`{.python}` keeps its tree-sitter colors.
 
                                                               *rubric-mermaid*
 Mermaid diagrams ~
@@ -542,8 +543,8 @@ buffer that has tree-sitter highlighting as well (`:setlocal syntax=ON` after
 
 rubric has helpers that edit Markdown. They work in the buffers rubric
 renders, and only there; their commands work in any buffer. The checkbox
-toggle and the list continuation have keys; table auto-align
-(|rubric-table-align|) runs when insert mode is left.
+toggle, the list continuation and the table cell navigation have keys; table
+auto-align (|rubric-table-align|) runs when insert mode is left.
 
                                                       *rubric-checkbox-toggle*
 Checkbox toggle ~
@@ -728,6 +729,75 @@ align; leaving insert mode reports nothing. A table that could not be read
 whole once it is aligned is left alone too, with no report: some rows of
 empty cells are read as they are written, and no longer when padded.
 
+                                                     *rubric-table-navigation*
+Table cell navigation ~
+In a pipe table, <Tab> moves to the next cell and <S-Tab> to the previous
+one, in Insert and Normal mode. The cursor goes to the start of the cell's
+text. |:Rubric-table-next| and |:Rubric-table-prev| do the same, in any
+buffer.
+
+The rules:
+• The cells follow each other row by row, from the header to the last row.
+  The delimiter row is skipped. On the pipe a row starts with, <Tab> goes to
+  the first cell.
+• <Tab> in the last cell of the last row adds a row of empty cells and moves
+  into its first cell.
+• <S-Tab> in the first cell of the header does nothing.
+• A move aligns the table (|rubric-table-align|), also with
+  `tables.auto_align = false`.
+• A move that changes the text is one undo step. In Insert mode the text
+  typed before it and the text typed after it are steps of their own.
+• A count before the key is ignored.
+
+A new row has only empty cells, which tree-sitter cannot read as a row of the
+table. The moves work in it, but until text is typed in the row the table is
+not drawn, and leaving insert mode does not align it. A table with a body row
+of dashes only (`| - | - |`) is not drawn or aligned that way either.
+
+Everywhere else the keys do what they do without rubric: outside tables, in
+fenced code blocks, in Replace mode, after CTRL-X, in an insert from Visual
+block mode, in a prompt buffer and in a buffer that is not modifiable. A
+global mapping of the key runs there. So do they in a table tree-sitter cannot
+read whole: one with no space in an empty cell next to a cell with text
+(`| a ||`), for instance.
+
+In Normal mode <Tab> is the same key as CTRL-I in many terminals. CTRL-I then
+moves to the next cell in a table too, and goes on in the jump list
+(|CTRL-I|) everywhere else.
+
+                                                     *rubric-table-completion*
+Completion and snippet plugins often map <Tab> in Insert mode. Their mapping
+wins over the navigation, in a table too:
+• A global mapping of the key runs while a completion menu is open or a
+  snippet is active that can jump in the direction of the key. rubric knows
+  Neovim's popup menu, nvim-cmp and blink.cmp, and the snippets of Neovim
+  (|vim.snippet|) and LuaSnip. Neovim's own mapping of <Tab>, which jumps in
+  snippets, gets the key for a snippet only.
+• A buffer-local mapping of the key is used instead of rubric's, whether it
+  was there before or is set later. nvim-cmp and blink.cmp set such mappings
+  and pass the key on to rubric's when they have nothing to do with it.
+• With the popup menu open and no such mapping, <Tab> closes the menu, keeps
+  the text and moves.
+
+To have the navigation win instead, give it keys of its own: >lua
+    require("rubric").setup({
+      keymaps = { table_next = "<C-l>", table_prev = "<C-h>" },
+    })
+<
+Outside tables a key moved like this does what that key does without rubric.
+A key that starts with a character you can type, as `<leader>` mostly does,
+is set in Normal mode only.
+For another completion plugin, or an order of your own, map <Tab> in the
+buffer and end with the `<Plug>` mapping: >lua
+    vim.keymap.set("i", "<Tab>", function()
+      if my_menu_is_open() then
+        return "<C-n>"
+      end
+      return "<Plug>(rubric-table-next)"
+    end, { buffer = true, expr = true, remap = true })
+<
+Set the keys to `false` to turn them off.
+
                                                               *rubric-keymaps*
 Keys ~
 The keys are buffer-local. A buffer gets them when rubric starts rendering
@@ -766,6 +836,16 @@ option (|rubric-config-keymaps|) changes a key or turns it off: >lua
     whatever the `keymaps` option is: >lua
         vim.keymap.set("i", "<S-CR>", "<Plug>(rubric-list-enter)")
 <
+                                                   *<Plug>(rubric-table-next)*
+                                                   *<Plug>(rubric-table-prev)*
+<Plug>(rubric-table-next)
+<Plug>(rubric-table-prev)
+    <Tab> and <S-Tab> of the table cell navigation
+    (|rubric-table-navigation|), in Normal and Insert mode. Where rubric has
+    nothing to do they run a global mapping of the key rubric set in the
+    buffer, else that key itself; <Tab> or <S-Tab> when rubric set none.
+    They are defined in every buffer, whatever the `keymaps` option is.
+
 |:Rubric-checkbox| toggles from the command line.
 
 ==============================================================================
@@ -886,6 +966,8 @@ Defaults: >lua
         list_enter = "<CR>",
         list_below = "o",
         list_above = "O",
+        table_next = "<Tab>",
+        table_prev = "<S-Tab>",
       },
     }
 <
@@ -1201,6 +1283,11 @@ keymaps ~
       in Normal mode. Default "o".
     • `list_above`: start a new item or quote line above the cursor line,
       in Normal mode. Default "O".
+    • `table_next`: in a table, move to the next cell, in Normal and Insert
+      mode; after the last cell, add a row (|rubric-table-navigation|).
+      Default "<Tab>".
+    • `table_prev`: in a table, move to the previous cell, in the same
+      modes. Default "<S-Tab>".
 
 ==============================================================================
 6. COMMANDS                                                  *rubric-commands*
@@ -1221,6 +1308,13 @@ keymaps ~
     `:%Rubric table align` aligns every table of the buffer. It works in any
     buffer, rendered or not, and with `tables.auto_align = false`. It
     reports an error when there is no table to align.
+
+:Rubric table next                                 *:Rubric-table-next*
+:Rubric table prev                                 *:Rubric-table-prev*
+    Move to the next or the previous cell of the table under the cursor and
+    align the table, as <Tab> and <S-Tab> do (|rubric-table-navigation|).
+    They work in any buffer, rendered or not, and report an error when there
+    is no table under the cursor.
 
 :Rubric enable                                         *:Rubric-enable*
     Render the current buffer, whatever its filetype and |rubric-config|.

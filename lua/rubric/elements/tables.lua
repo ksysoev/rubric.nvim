@@ -64,7 +64,7 @@ end
 ---@return integer
 local function displayed_width(line, cell, shown)
   if not shown or cell.col == cell.end_col then
-    return vim.fn.strdisplaywidth(cell.text)
+    return require("rubric.util").display_width(cell.text)
   end
   local width = 0
   ---@type table<integer, boolean> by byte column
@@ -88,7 +88,7 @@ local function displayed_width(line, cell, shown)
       from = col + 1
     end
   end
-  width = width + vim.fn.strdisplaywidth(table.concat(visible))
+  width = width + require("rubric.util").display_width(table.concat(visible))
   for _, glyph in ipairs(shown.glyphs) do
     if glyph.col >= cell.col and glyph.col < cell.end_col then
       width = width + glyph.width
@@ -372,7 +372,7 @@ local function measure(ctx, tbl, recorder)
     local layout = row.kind == "delimiter" and layout_delimiter(config, row, line, widths)
       or layout_row(config, tbl, row, line, widths, cell_width)
     local on_row = shown[row.row]
-    flow = math.max(flow, vim.fn.strdisplaywidth(line) + layout.added + (on_row and on_row.added or 0))
+    flow = math.max(flow, require("rubric.util").display_width(line) + layout.added + (on_row and on_row.added or 0))
   end
 
   measured.drawable = true

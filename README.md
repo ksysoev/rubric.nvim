@@ -24,9 +24,9 @@ text, in every mode. Rendering only adds extmarks: the text is never changed.
 - Horizontal rules (`---`, `***`, `___`) show a line across the window.
 - Code blocks show on a background band, with their fences hidden and their language as a label. The code keeps the
   colors of Neovim's tree-sitter highlighting when the language has a parser; names such as `sh`, `js` and `c++` are
-  mapped to their parsers by an alias table, and Pandoc's `{.python}` is read as `python`. A block whose language has no parser is colored with Vim's regex syntax
-  for the language (`syntax/python.vim`), so most languages are colored with no parser installed. Indented code
-  blocks get the band too.
+  mapped to their parsers by an alias table, and Pandoc's `{.python}` and `{#id .python}` are read as `python`. A block
+  whose language has no parser is colored with Vim's regex syntax for the language (`syntax/python.vim`), so most
+  languages are colored with no parser installed. Indented code blocks get the band too.
 - A `mermaid` code block that holds a simple flowchart is drawn as a text diagram in its place (see
   [Mermaid diagrams](#mermaid-diagrams)).
 - Tables show with borders and aligned columns, whatever the alignment of the source, with the delimiter row as the
@@ -72,6 +72,14 @@ Editing:
   `u` takes it back and keeps what was typed. `tables.auto_align = false` turns it off.
 - `:Rubric table align` aligns the table under the cursor, and with a range every table in it:
   `:%Rubric table align`. It works in any buffer.
+- Tab and Shift-Tab in a table, in Insert and Normal mode, move to the next and the previous cell and align the table.
+  Tab in the last cell adds a row. A move that changes the text is one undo step. `:Rubric table next` and
+  `:Rubric table prev` do the same.
+- Outside tables, and in fenced code blocks, Tab and Shift-Tab do what they do without rubric. While a completion menu
+  is open or a snippet is active, another plugin's mapping of Tab is used, in a table too. See
+  `:h rubric-table-completion` for how to change that. Move or turn the keys off with
+  `keymaps = { table_next = "<C-l>", table_prev = false }`, or map `<Plug>(rubric-table-next)` and
+  `<Plug>(rubric-table-prev)` yourself.
 
 Commands and window options:
 
@@ -224,6 +232,8 @@ require("rubric").setup({
     list_enter = "<CR>", -- Insert mode: continue the list item or quote
     list_below = "o", -- new list item or quote line below
     list_above = "O", -- new list item or quote line above
+    table_next = "<Tab>", -- in a table: next cell, or a new row after the last one
+    table_prev = "<S-Tab>", -- in a table: previous cell
   },
 })
 ```
