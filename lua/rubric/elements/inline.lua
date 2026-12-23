@@ -129,7 +129,9 @@ end
 
 ---The label a node gives, as CommonMark compares them: in lower case (non-ASCII letters too),
 ---with each run of whitespace as one space. A `link_label` node has its brackets, which are
----dropped; a link's text has none, so a `]` it ends with (`[foo\]]`) is its own.
+---dropped; a link's text has none, so a `]` it ends with (`[foo\]]`) is its own. A NUL byte is
+---given as a line break, which no label has once its whitespace is collapsed: Neovim turns a Lua
+---string with a NUL into a Blob, which tolower() rejects (E976).
 ---@param ctx rubric.render.Context
 ---@param node TSNode a `link_label`, `link_text` or `image_description` node
 ---@return string
@@ -138,7 +140,8 @@ local function label_of(ctx, node)
   if node:type() == "link_label" then
     label = label:sub(2, -2)
   end
-  return vim.fn.tolower((vim.trim(label):gsub("%s+", " ")))
+  label = vim.trim(label):gsub("%s+", " "):gsub("%z", "\n")
+  return vim.fn.tolower(label)
 end
 
 ---The labels of the last buffer asked for, at its `changedtick`.
