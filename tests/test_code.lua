@@ -1,7 +1,8 @@
 -- Code blocks: the band, the hidden fences, the language label, the alias table, nesting, the
--- two widths, the cursor line and the options (lua/rubric/elements/code.lua,
--- lua/rubric/languages.lua). The child has the parsers Neovim ships only (c, lua, markdown,
--- query, vim, vimdoc): a case that needs an installed parser uses one of those.
+-- two widths, the cursor line, the options and the regex syntax fallback
+-- (lua/rubric/elements/code.lua, lua/rubric/languages.lua, lua/rubric/syntax.lua). The child has the parsers Neovim ships only (c, lua, markdown,
+-- query, vim, vimdoc): a case that needs an installed parser uses one of those, and `python` is
+-- a language with a Vim syntax file and no parser.
 
 local MiniTest = require("mini.test")
 local helpers = require("tests.helpers")
@@ -15,6 +16,10 @@ local CODE = "tests/fixtures/code.md"
 local PLAIN = "tests/fixtures/code_plain.md"
 local NESTED = "tests/fixtures/code_nested.md"
 local INDENTED = "tests/fixtures/code_indent.md"
+local SYNTAX = "tests/fixtures/code_syntax.md"
+
+-- The priority of the marks of the regex syntax fallback (SYNTAX_PRIORITY in code.lua).
+local SYNTAX_PRIORITY = 101
 
 -- Open a fixture with the cursor on a blank line outside the blocks, which has nothing to
 -- reveal. `lines` makes the screen tall enough for a longer fixture.
@@ -44,11 +49,12 @@ local function buffer(lines)
 end
 
 -- The parts of the code block drawn on `row`: the band (where it starts, whether it runs to the
--- window's edge, its highlight and priority), what is hidden, the label and the padding.
+-- window's edge, its highlight and priority), what is hidden, the label and the padding. Not
+-- the colors of the regex syntax fallback: colors() reads those.
 local function parts(row)
   return child.lua(
     [[
-      local row = ...
+      local row, syntax_priority = ...
       local ns = vim.api.nvim_get_namespaces().rubric
       local out = {}
       for _, mark in ipairs(vim.api.nvim_buf_get_extmarks(0, ns, { row, 0 }, { row, -1 }, { details = true })) do
@@ -59,7 +65,7 @@ local function parts(row)
           out.label = { col = mark[3], text = d.virt_text[1][1], hl = d.virt_text[1][2] }
         elseif d.virt_text then
           out.padding = { col = mark[3], chunks = d.virt_text }
-        elseif d.hl_group then
+        elseif d.hl_group and d.priority ~= syntax_priority then
           out.band = {
             col = mark[3],
             hl = d.hl_group,
@@ -71,8 +77,51 @@ local function parts(row)
       end
       return out
     ]],
-    { row }
+    { row, SYNTAX_PRIORITY }
   )
+end
+
+-- The colors the regex syntax fallback placed on `row`, in column order: { col, end_col, group }.
+local function colors(row)
+  return child.lua(
+    [[
+      local row, syntax_priority = ...
+      local ns = vim.api.nvim_get_namespaces().rubric
+      local out = {}
+      for _, mark in ipairs(vim.api.nvim_buf_get_extmarks(0, ns, { row, 0 }, { row, -1 }, { details = true })) do
+        local d = mark[4]
+        if d.hl_group and d.priority == syntax_priority then
+          out[#out + 1] = { mark[3], d.end_col, d.hl_group }
+        end
+      end
+      table.sort(out, function(a, b)
+        return a[1] < b[1]
+      end)
+      return out
+    ]],
+    { row, SYNTAX_PRIORITY }
+  )
+end
+
+-- Wait until the regex syntax fallback has placed (or, with `present` false, has no) color on
+-- `row`.
+local function wait_colors(row, present)
+  helpers.wait(
+    child,
+    ([[(function()
+      local ns = vim.api.nvim_get_namespaces().rubric
+      for _, mark in ipairs(vim.api.nvim_buf_get_extmarks(0, ns, { %d, 0 }, { %d, -1 }, { details = true })) do
+        if mark[4].hl_group and mark[4].priority == %d then
+          return true
+        end
+      end
+      return false
+    end)() == %s]]):format(row, row, SYNTAX_PRIORITY, tostring(present ~= false))
+  )
+end
+
+local function wait_marks()
+  helpers.wait(child, "#vim.api.nvim_buf_get_extmarks(0, vim.api.nvim_get_namespaces().rubric, 0, -1, {}) > 0")
 end
 
 local function full_band(col, hl)
@@ -619,6 +668,279 @@ T["aliases"]["show no label for a name Neovim cannot look up"] = function()
   eq(parts(2), { band = full_band(0), hidden = { 0, 6 } })
   eq(parts(6), { band = full_band(0), hidden = { 0, 9 } })
   expect_no_errors()
+end
+
+T["syntax fallback"] = MiniTest.new_set()
+
+local PYTHON = { "text", "", "```python", "def f():", '    return "s"', "```" }
+
+T["syntax fallback"]["colors and labels a block of a language with a syntax file and no parser"] = function()
+  open(SYNTAX, 2)
+  eq(child.lua_get([[require("rubric.languages").resolve("python")]]), vim.NIL)
+  eq(colors(3), { { 0, 3, "pythonStatement" }, { 4, 5, "pythonFunction" } })
+  local second = colors(4)
+  eq(second[1], { 4, 10, "pythonStatement" })
+  eq(second[#second], { 19, 25, "pythonComment" })
+  -- The fences have no colors; the band and the label are those of a block with a parser.
+  eq(colors(2), {})
+  eq(colors(5), {})
+  eq(parts(2), {
+    band = full_band(0),
+    hidden = { 0, 9 },
+    label = { col = 0, text = "python", hl = LABEL_HL },
+  })
+  eq(parts(3), { band = full_band(0) })
+  eq(parts(5), { band = full_band(0), hidden = { 0, 3 } })
+  expect_no_errors()
+  helpers.expect_screenshot(child)
+end
+
+T["syntax fallback"]["places nothing for a language with a parser"] = function()
+  open(CODE, 2)
+  eq(child.lua_get([[require("rubric.languages").resolve("lua")]]), "lua")
+  for row = 2, 9 do
+    eq({ row, colors(row) }, { row, {} })
+  end
+  eq(child.lua_get([[require("rubric.syntax").stats().evaluated]]), 0)
+end
+
+T["syntax fallback"]["stops when a parser appears"] = function()
+  open(CODE, 2)
+  eq(colors(3), {})
+  -- As if Neovim had no lua parser: setup() looks the languages up again.
+  child.lua([[
+    _G.language_add = vim.treesitter.language.add
+    vim.treesitter.language.add = function(lang, ...)
+      if lang == "lua" then
+        return nil, "no parser for lua"
+      end
+      return _G.language_add(lang, ...)
+    end
+  ]])
+  setup({})
+  wait_colors(3)
+  eq(colors(3)[1], { 0, 5, "luaStatement" })
+  eq(parts(2).label, { col = 0, text = "lua", hl = LABEL_HL })
+  -- The parser is installed.
+  child.lua([[vim.treesitter.language.add = _G.language_add]])
+  setup({})
+  wait_colors(3, false)
+  for row = 2, 9 do
+    eq({ row, colors(row) }, { row, {} })
+  end
+  eq(parts(2).label, { col = 0, text = "lua", hl = LABEL_HL })
+  expect_no_errors()
+end
+
+T["syntax fallback"]["leaves a language with neither a parser nor a syntax file uncolored"] = function()
+  open(SYNTAX, 2)
+  eq(child.lua_get([[require("rubric.languages").syntax("nolang")]]), vim.NIL)
+  eq(parts(7), { band = full_band(0), hidden = { 0, 9 } })
+  eq(parts(8), { band = full_band(0) })
+  for row = 7, 9 do
+    eq({ row, colors(row) }, { row, {} })
+  end
+  expect_no_errors()
+end
+
+T["syntax fallback"]["finds no syntax for a name that is no language"] = function()
+  local names = { "nolang", "c++", "{.python}", "syntax", "nosyntax", "hitest", "2html", "manual", "synload", "" }
+  for _, name in ipairs(names) do
+    eq({ name, child.lua_get([[require("rubric.languages").syntax(...)]], { name }) }, { name, vim.NIL })
+  end
+  eq(child.lua_get([[require("rubric.languages").syntax("Python")]]), "python")
+  -- Sourcing syntax/nosyntax.vim would turn syntax highlighting off.
+  buffer({ "text", "", "```nosyntax", "x", "```", "", "```python", "def f():", "```" })
+  wait_colors(7)
+  eq(child.g.syntax_on, 1)
+  eq(parts(2).label, nil)
+  expect_no_errors()
+end
+
+T["syntax fallback"]["keeps the buffer's own 'syntax' and 'filetype'"] = function()
+  child.lua(
+    [[
+    vim.api.nvim_buf_set_lines(0, 0, -1, false, ...)
+    vim.bo.filetype = "markdown"
+  ]],
+    { PYTHON }
+  )
+  local syntax = child.bo.syntax
+  wait_colors(3)
+  eq(child.bo.syntax, syntax)
+  eq(child.bo.filetype, "markdown")
+  eq(child.b.current_syntax, vim.NIL)
+  -- The syntax is evaluated in a buffer of its own, which is not listed.
+  eq(#child.lua_get("vim.fn.getbufinfo({ buflisted = 1 })"), 1)
+  -- And with the buffer's syntax set by hand.
+  child.cmd("setlocal syntax=OFF")
+  child.cmd("normal! 2G")
+  wait_colors(3)
+  eq(child.bo.syntax, "OFF")
+  expect_no_errors()
+end
+
+T["syntax fallback"]["colors a block tagged with an alias"] = function()
+  buffer({ "text", "", "```py", "def f():", "```", "", "```rs", "fn main() {}", "```", "", "```yml", "a: 1", "```" })
+  wait_colors(3)
+  eq(get_lang("py"), "python")
+  eq(colors(3)[1], { 0, 3, "pythonStatement" })
+  -- The label is the name as written.
+  eq(parts(2).label, { col = 0, text = "py", hl = LABEL_HL })
+  -- Names with no syntax file of their own: the syntax is the one of the alias's parser.
+  eq(child.lua_get([[require("rubric.languages").syntax("rs")]]), "rust")
+  eq(colors(7)[1], { 0, 2, "rustKeyword" })
+  eq(parts(6).label, { col = 0, text = "rs", hl = LABEL_HL })
+  eq(child.lua_get([[require("rubric.languages").syntax("yml")]]), "yaml")
+  eq(colors(11)[1][3]:match("^yaml") ~= nil, true)
+  expect_no_errors()
+end
+
+T["syntax fallback"]["can be turned off with syntax_fallback = false"] = function()
+  setup({ code = { syntax_fallback = false } })
+  open(SYNTAX, 2)
+  eq(parts(2), { band = full_band(0), hidden = { 0, 9 } })
+  for row = 2, 5 do
+    eq({ row, colors(row) }, { row, {} })
+  end
+  eq(child.lua_get([[require("rubric.syntax").stats().evaluated]]), 0)
+  -- And on again.
+  setup({})
+  wait_colors(3)
+  eq(parts(2).label, { col = 0, text = "python", hl = LABEL_HL })
+  expect_no_errors()
+end
+
+T["syntax fallback"]["evaluates nothing with :syntax off"] = function()
+  eq(child.lua_get([[require("rubric.syntax").available()]]), true)
+  -- Before a Markdown buffer is opened: Neovim's tree-sitter highlighting, which 0.12 starts for
+  -- Markdown, loads the syntax machinery again.
+  child.cmd("syntax off")
+  eq(child.lua_get([[require("rubric.syntax").available()]]), false)
+  eq(child.lua_get([[require("rubric.syntax").spans("python", { "def f():" }, 1, 1)]]), vim.NIL)
+  eq(child.lua_get([[require("rubric.syntax").stats().evaluated]]), 0)
+  child.cmd("syntax on")
+  eq(child.lua_get([[require("rubric.syntax").spans("python", { "def f():" }, 1, 1)[1][1].hl]]), "pythonStatement")
+  expect_no_errors()
+end
+
+T["syntax fallback"]["recolors a block after an edit inside it"] = function()
+  buffer({ "text", "", "```python", "x = 1", "y = 2", "```" })
+  wait_marks()
+  eq(colors(4), { { 4, 5, "pythonNumber" } })
+  child.api.nvim_buf_set_lines(0, 4, 5, false, { "def f(): pass" })
+  wait_colors(4)
+  helpers.wait(child, "require('rubric.syntax').stats().evaluated >= 3")
+  eq(colors(4), { { 0, 3, "pythonStatement" }, { 4, 5, "pythonFunction" }, { 9, 13, "pythonStatement" } })
+  -- A string opened on one line colors the lines after it.
+  child.api.nvim_buf_set_lines(0, 3, 4, false, { 'x = """' })
+  helpers.wait(child, "require('rubric.syntax').stats().evaluated >= 5")
+  eq(colors(4), { { 0, 13, "pythonString" } })
+  expect_no_errors()
+end
+
+T["syntax fallback"]["evaluates only the edited block of a buffer with 100 blocks"] = function()
+  local lines = { "text", "" }
+  for index = 1, 100 do
+    vim.list_extend(lines, { "```python", ("x%d = %d"):format(index, index), "def f():", "    return x", "```", "" })
+  end
+  child.o.lines = 40
+  buffer(lines)
+  wait_colors(3)
+  local function evaluated()
+    return child.lua_get([[require("rubric.syntax").stats().evaluated]])
+  end
+  local first_draw = evaluated()
+  -- Only the blocks near the window are drawn.
+  eq(first_draw >= 3 and first_draw <= 300, true)
+  -- A redraw evaluates nothing.
+  child.cmd("normal! 10G")
+  child.cmd("normal! 2G")
+  child.lua("vim.wait(200)")
+  eq(evaluated(), first_draw)
+  -- An edit in one block evaluates the rows of that block only.
+  child.api.nvim_buf_set_lines(0, 9, 10, false, { "y = 'edited'" })
+  helpers.wait(child, ("require('rubric.syntax').stats().evaluated > %d"):format(first_draw))
+  child.lua("vim.wait(200)")
+  eq(evaluated(), first_draw + 3)
+  eq(colors(9), { { 4, 5, "pythonQuotes" }, { 5, 11, "pythonString" }, { 11, 12, "pythonQuotes" } })
+  expect_no_errors()
+end
+
+T["syntax fallback"]["colors a block in a list or a quote at its columns"] = function()
+  buffer({
+    "text",
+    "",
+    "- item",
+    "",
+    "  ```python",
+    "  def f():",
+    "",
+    "      return 1",
+    "  ```",
+    "",
+    "> ```python",
+    "> def g():",
+    ">",
+    "> ```",
+    "",
+    "  ```python",
+    "  def h():",
+    "def i():",
+    "  ```",
+  })
+  wait_colors(5)
+  eq(colors(5), { { 2, 5, "pythonStatement" }, { 6, 7, "pythonFunction" } })
+  eq(colors(6), {})
+  eq(colors(7), { { 6, 12, "pythonStatement" }, { 13, 14, "pythonNumber" } })
+  eq(colors(11), { { 2, 5, "pythonStatement" }, { 6, 7, "pythonFunction" } })
+  eq(colors(12), {})
+  -- A fence indented at the top level: its lines lose that indentation, when they have it.
+  eq(colors(16), { { 2, 5, "pythonStatement" }, { 6, 7, "pythonFunction" } })
+  eq(colors(17), { { 0, 3, "pythonStatement" }, { 4, 5, "pythonFunction" } })
+  expect_no_errors()
+end
+
+T["syntax fallback"]["colors an unclosed block to its last line"] = function()
+  buffer({ "text", "", "```python", "def f():", "    return 1" })
+  wait_colors(4)
+  eq(colors(3), { { 0, 3, "pythonStatement" }, { 4, 5, "pythonFunction" } })
+  eq(colors(4), { { 4, 10, "pythonStatement" }, { 11, 12, "pythonNumber" } })
+  expect_no_errors()
+end
+
+T["syntax fallback"]["keeps the colors of the cursor line"] = function()
+  open(SYNTAX, 2)
+  local code_row = colors(3)
+  eq(#code_row, 2)
+  child.cmd("normal! 4G")
+  eq(colors(3), code_row)
+  eq(parts(3), { band = full_band(0) })
+  -- The opening fence shows as text, without colors.
+  child.cmd("normal! 3G")
+  eq(colors(2), {})
+  eq(parts(2), { band = full_band(0) })
+  eq(colors(3), code_row)
+end
+
+T["syntax fallback"]["draws the band when a syntax cannot be evaluated"] = function()
+  child.lua([[
+    vim.fn.synID = function()
+      error("no synID")
+    end
+  ]])
+  open(SYNTAX, 2)
+  eq(parts(2).label, { col = 0, text = "python", hl = LABEL_HL })
+  eq(parts(3), { band = full_band(0) })
+  eq(colors(3), {})
+  expect_no_errors()
+  eq(child.lua_get([[require("rubric.syntax").spans("python", { "def f():" }, 1, 1)]]), vim.NIL)
+  -- reset() makes it be tried again.
+  child.lua([[
+    vim.fn.synID = nil
+    require("rubric.syntax").reset()
+  ]])
+  eq(child.lua_get([[require("rubric.syntax").spans("python", { "def f():" }, 1, 1)[1][1].hl]]), "pythonStatement")
 end
 
 return T

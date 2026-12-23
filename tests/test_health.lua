@@ -34,6 +34,23 @@ T["reports Neovim, the parsers and the default config"] = function()
   expect_line(report, "OK", "setup() not called, using the default config")
 end
 
+T["reports that the regex syntax fallback for code blocks is available"] = function()
+  expect_line(checkhealth(), "OK", "regex syntax fallback for code blocks is available")
+end
+
+T["reports a regex syntax fallback that is turned off"] = function()
+  child.lua([[require("rubric").setup({ code = { syntax_fallback = false } })]])
+  -- An info line has no status word on every Neovim version.
+  expect_line(checkhealth(), "", "regex syntax fallback for code blocks is turned off (code.syntax_fallback)")
+end
+
+T["warns that the regex syntax fallback needs syntax highlighting"] = function()
+  child.cmd("syntax off")
+  local report = checkhealth()
+  expect_line(report, "WARNING", "regex syntax fallback for code blocks is not available")
+  expect_line(report, "", ":syntax on")
+end
+
 T["reports a valid config"] = function()
   child.lua([[require("rubric").setup({ log_level = "info" })]])
   expect_line(checkhealth(), "OK", "config is valid")
