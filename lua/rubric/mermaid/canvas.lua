@@ -45,6 +45,21 @@ local LINE_GLYPHS = {
 ---@type table<string, string>
 local ARROW_GLYPHS = { up = "▲", down = "▼", left = "◄", right = "►" }
 
+---Whether every glyph a canvas draws lines, corners and arrowheads with takes one screen cell.
+---They take two with 'ambiwidth' set to "double", and may with |setcellwidths()|: a drawing made
+---of them would be torn apart.
+---@return boolean
+function M.single_width()
+  for _, glyphs in ipairs({ LINE_GLYPHS, ARROW_GLYPHS }) do
+    for _, glyph in pairs(glyphs) do
+      if vim.api.nvim_strwidth(glyph) ~= 1 then
+        return false
+      end
+    end
+  end
+  return true
+end
+
 ---@class rubric.mermaid.canvas.Cell
 ---@field kind rubric.mermaid.canvas.Kind
 ---@field mask integer the sides a line cell connects to, a sum of UP, DOWN, LEFT and RIGHT

@@ -1,4 +1,5 @@
----@brief rubric's highlight groups, each linked to a standard group by default.
+---@brief rubric's highlight groups, each linked to a standard group by default (but for the
+--- few that have no attributes).
 --- Defined with `default = true`, so a colorscheme or the user can override them; defined again
 --- on ColorScheme, as `:highlight clear` removes them. See |rubric-highlights|.
 
@@ -24,9 +25,8 @@ M.LINKS = {
   -- A group that sets a background only in most colorschemes: the band keeps the code's colors.
   RubricCode = "ColorColumn",
   RubricCodeLabel = "@label",
-  -- The boxes and lines of a diagram are quiet, its text is the buffer's own.
-  RubricMermaidNode = "FloatBorder",
-  RubricMermaidText = "Normal",
+  -- Groups that set a foreground only: a diagram stands on the buffer's own background.
+  RubricMermaidNode = "Delimiter",
   RubricMermaidEdge = "@punctuation.special",
   RubricMermaidHint = "DiagnosticHint",
   RubricItalic = "@markup.italic",
@@ -38,6 +38,11 @@ M.LINKS = {
   RubricImage = "@markup.link.label",
 }
 
+---The groups that have no attributes by default. The text in a diagram's boxes is the buffer's
+---own: a link to Normal would put Normal's background on it, also where the window has another.
+---@type string[]
+M.PLAIN = { "RubricMermaidText" }
+
 ---Define the default links of rubric's groups.
 function M.setup()
   for level = 1, M.HEADING_LEVELS do
@@ -47,6 +52,9 @@ function M.setup()
   end
   for group, link in pairs(M.LINKS) do
     vim.api.nvim_set_hl(0, group, { link = link, default = true })
+  end
+  for _, group in ipairs(M.PLAIN) do
+    vim.api.nvim_set_hl(0, group, { default = true })
   end
 end
 

@@ -93,13 +93,17 @@ shows as
   nodes (`A`, `A[Text]`, `A["Text"]`, with `<br>` for a new line); `-->` links, chained (`A --> B --> C`) or one per
   statement, cycles included; `;` between statements and `%%` comment lines.
 - With the cursor anywhere in the block, the whole block shows its source, as a code block. The diagram is virtual
-  text: the buffer is not changed, and the diagram is not searched, yanked or numbered.
+  text on the lines of the block (and below its last line, when the diagram is taller than the block): the buffer is
+  not changed, and the diagram is not searched or yanked.
 - Anything else stays a code block, with a short reason in place of the language label, such as
   `mermaid: line 3: edge labels are not supported yet`: other diagram types, other node shapes, edge labels, other
   kinds of link, subgraphs, styles, `&`, self-loops, and a block that does not parse. The reason is written to the
   log too. Nothing is ever drawn from a part of a diagram.
 - A diagram wider than the window stays a code block while the window wraps its lines; with `nowrap` it is drawn,
-  and scrolls sideways with the text.
+  and scrolls sideways with the text. Neovim wraps a line by its hidden text too, so with `wrap` each row of the
+  diagram must fit the window together with the source line it stands on.
+- Diagrams need box-drawing characters that are one cell wide: with `ambiwidth=double` (or a `setcellwidths()` that
+  widens them) the blocks stay code blocks, with the reason `mermaid: needs single-width box characters`.
 - Where two lines cross, one passes over the other (`─│─`); a `┼` is a junction of one line.
 - `:checkhealth rubric` lists the supported diagram types. `mermaid = { enabled = false }` leaves the blocks as code
   blocks.
@@ -184,8 +188,9 @@ Highlight groups, each linked to a standard group by default, so colorschemes ap
 - `RubricCalloutNote`, `RubricCalloutTip`, `RubricCalloutImportant`, `RubricCalloutWarning`, `RubricCalloutCaution`:
   the `Diagnostic*` groups.
 - `RubricCode`: `ColorColumn`, for the band of a code block. `RubricCodeLabel`: `@label`.
-- `RubricMermaidNode`: `FloatBorder`, `RubricMermaidText`: `Normal`, `RubricMermaidEdge`: `@punctuation.special`,
-  `RubricMermaidHint`: `DiagnosticHint`, for the boxes, text and lines of a diagram and the reason one is not drawn.
+- `RubricMermaidNode`: `Delimiter`, `RubricMermaidEdge`: `@punctuation.special`, `RubricMermaidHint`:
+  `DiagnosticHint`, for the boxes and lines of a diagram and the reason one is not drawn. `RubricMermaidText`, the
+  text in the boxes, has no attributes by default: it looks like the buffer's text.
 - `RubricItalic`, `RubricBold`, `RubricStrikethrough`: `@markup.italic`, `@markup.strong`, `@markup.strikethrough`.
 - `RubricInlineCode`: `ColorColumn`, for its background.
 - `RubricLink`, `RubricImage`: `@markup.link.label`.

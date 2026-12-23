@@ -245,9 +245,13 @@ at the box it points at.
 With the cursor anywhere in the block, the whole block shows its source, as
 a code block with a band on every line and its fences. Moving out draws the
 diagram again. The diagram is virtual text: the text of the buffer is not
-changed, and the diagram takes no part in search, yank or line numbers. Its
-first row stands on the line of the opening fence, in a list or a block
-quote after the indentation and the quote bars.
+changed, and the diagram takes no part in search or yank. Its rows stand on
+the lines of the block, whose text is hidden, in a list or a block quote
+after the indentation and the quote bars; with 'number' those rows show the
+numbers of the lines they stand on. The rows of a diagram taller than its
+block follow as virtual lines below the block's last line. A diagram shorter
+than its block stands on the block's shortest lines, and the others take no
+room on the screen.
 
 Anything rubric cannot draw stays a code block (|rubric-code|), with a short
 reason in place of the label on its opening line, whatever `code.label`
@@ -260,9 +264,19 @@ whole or not at all. The reason is written to the log (|rubric-log|) once
 for each text. With `code.enabled = false` such a block is left as text.
 
 A diagram wider than a window that wraps its lines would be torn apart, so
-it stays a code block there, without a reason. In a window with 'nowrap' it
-is drawn, and scrolls sideways with the text. This is decided again when
-'wrap' is set and when a window is resized.
+it stays a code block there, without a reason. Neovim wraps a line by all of
+its text, hidden text included: so each row of the diagram must fit the
+window together with the source line it stands on, and a diagram narrower
+than the window may stay a code block too when the lines of its source are
+long. In a window with 'nowrap' it is drawn whatever its width, and scrolls
+sideways with the text. This is decided again when 'wrap' is set and when a
+window is resized.
+
+A diagram needs box-drawing characters and arrowheads that are one screen
+cell wide. Where they are two ('ambiwidth' set to "double", or a
+|setcellwidths()| that widens them), no diagram is drawn: every block stays
+a code block with the reason `mermaid: needs single-width box characters`,
+which is logged once.
 
 Drawing is immediate, and a drawn diagram is kept until the text of its
 block changes. See |rubric-config-mermaid|; `:checkhealth rubric` lists the
@@ -751,15 +765,18 @@ another group, or give it a `bg`, to change how inline code stands out.
   RubricCalloutCaution      DiagnosticError          `[!CAUTION]`
   RubricCode                ColorColumn              code block band
   RubricCodeLabel           @label                   code block language
-  RubricMermaidNode         FloatBorder              diagram boxes
-  RubricMermaidText         Normal                   text in the boxes
+  RubricMermaidNode         Delimiter                diagram boxes
+  RubricMermaidText         (no attributes)          text in the boxes
   RubricMermaidEdge         @punctuation.special     lines and arrowheads
   RubricMermaidHint         DiagnosticHint           why one is not drawn
 
 A callout group colors the callout's glyph, its title and the bars of its
 quote. `RubricCode` gives the band its background; a foreground in it would
 show only where the code has no color of its own. The label is drawn in
-`RubricCodeLabel` over the band, and so is `RubricMermaidHint`.
+`RubricCodeLabel` over the band, and so is `RubricMermaidHint`. The groups
+of a diagram should set no background: a diagram stands on the window's own.
+`RubricMermaidText` is not a link: it is defined without attributes, so the
+text in a box looks like the text of the buffer.
 
 ==============================================================================
 8. HEALTH                                                      *rubric-health*

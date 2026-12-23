@@ -53,6 +53,11 @@ local cache = {}
 local cached = 0
 local stats = { hits = 0, misses = 0 }
 
+---Why nothing is drawn while a box-drawing character takes two screen cells.
+local WIDTH_REASON = "needs single-width box characters"
+---Whether that reason is in the log already: it is logged once per session.
+local width_logged = false
+
 ---The first word of a diagram, which names its type: of the first line that is not blank and
 ---not a `%%` comment.
 ---@param lines string[]
@@ -100,12 +105,31 @@ local function build(text)
   }
 end
 
+---Why no diagram can be drawn at all now, or nil when one can: the glyphs of a drawing must take
+---one screen cell each. Asked on every call, as the answer changes with an option; logged once.
+---@return string|nil
+local function unfit()
+  if require("rubric.mermaid.canvas").single_width() then
+    return nil
+  end
+  if not width_logged then
+    width_logged = true
+    require("rubric.log").warn("mermaid: %s (see 'ambiwidth' and setcellwidths())", WIDTH_REASON)
+  end
+  return WIDTH_REASON
+end
+
 ---Draw a Mermaid diagram as text. The result is cached by `text`; the reason a text cannot be
----drawn is logged when it enters the cache, so once per text.
+---drawn is logged when it enters the cache, so once per text. No diagram is drawn while the
+---box-drawing characters are not one screen cell wide: that reason is logged once per session.
 ---@param text string the diagram's source, its lines joined by "\n"
 ---@return rubric.mermaid.Diagram|nil diagram the same table for the same text, while it is cached
 ---@return string|nil err a short reason when there is no diagram
 function M.render(text)
+  local reason = unfit()
+  if reason then
+    return nil, reason
+  end
   local entry = cache[text]
   if entry then
     stats.hits = stats.hits + 1

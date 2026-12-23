@@ -43,7 +43,7 @@ local function buffer(lines)
 end
 
 -- What rubric drew on `row`: `hidden` (the columns of concealed text), `hidden_line` (the whole
--- line is concealed), `inline` (the virtual text in place of the fence: the first row of a
+-- line is concealed), `inline` (the virtual text in place of the line's text: a row of a
 -- diagram, or a label), `below` (the virtual lines under the row), `band` (a code block's
 -- background) and `padding`.
 local function parts(row)
@@ -84,17 +84,25 @@ local function text_of(chunks)
   return table.concat(text)
 end
 
--- The diagram drawn at `row`, as lines of text; nil when there is none.
+-- The diagram drawn in place of the block that starts at `row`, as lines of text: the rows that
+-- stand on lines of the block, then the virtual lines below them. nil when there is none.
 local function diagram_at(row)
-  local drawn = parts(row)
-  if not drawn.below then
-    return nil
+  local lines = {}
+  local last = child.api.nvim_buf_line_count(0) - 1
+  while row <= last do
+    local drawn = parts(row)
+    if drawn.band or not (drawn.inline or drawn.hidden_line) then
+      break
+    end
+    if drawn.inline then
+      lines[#lines + 1] = text_of(drawn.inline.chunks)
+    end
+    for _, chunks in ipairs(drawn.below or {}) do
+      lines[#lines + 1] = text_of(chunks)
+    end
+    row = row + 1
   end
-  local lines = { text_of(drawn.inline.chunks) }
-  for _, chunks in ipairs(drawn.below) do
-    lines[#lines + 1] = text_of(chunks)
-  end
-  return lines
+  return #lines > 0 and lines or nil
 end
 
 local BAND = { col = 0, hl = "RubricCode" }
@@ -148,18 +156,18 @@ T["diagram"] = MiniTest.new_set()
 
 T["diagram"]["takes the place of the block as virtual text"] = function()
   open(TD, 1)
-  local fence = parts(2)
-  -- The first row of the diagram stands on the line of the opening fence, whose text is hidden.
-  eq(fence.hidden, { 0, 10 })
-  eq(fence.inline, {
-    col = 0,
-    pos = "inline",
-    chunks = { { "     " }, { "┌───────┐", "RubricMermaidNode" } },
+  -- The first rows of the diagram stand on the lines of the block, whose text is hidden.
+  eq(parts(2), {
+    hidden = { 0, 10 },
+    inline = {
+      col = 0,
+      pos = "inline",
+      chunks = { { "     " }, { "┌───────┐", "RubricMermaidNode" } },
+    },
   })
-  -- The other rows are virtual lines below it, which scroll sideways with the window.
-  eq(#fence.below, 12)
-  eq(fence.overflow, "scroll")
-  eq(fence.below[1], {
+  local start = parts(3)
+  eq(start.hidden, { 0, 12 })
+  eq(start.inline.chunks, {
     { "     " },
     { "│", "RubricMermaidNode" },
     { " " },
@@ -167,13 +175,24 @@ T["diagram"]["takes the place of the block as virtual text"] = function()
     { " " },
     { "│", "RubricMermaidNode" },
   })
-  eq(fence.below[3], { { "   " }, { "┌─────┴─────┐", "RubricMermaidEdge" } })
-  eq(fence.below[4], { { "   " }, { "▼", "RubricMermaidEdge" }, { "           " }, { "▼", "RubricMermaidEdge" } })
-  eq(fence.band, nil)
-  -- The other lines of the block take no room on the screen.
-  for row = 3, 8 do
-    eq(parts(row), { hidden_line = true })
+  eq(parts(5).inline.chunks, { { "   " }, { "┌─────┴─────┐", "RubricMermaidEdge" } })
+  eq(
+    parts(6).inline.chunks,
+    { { "   " }, { "▼", "RubricMermaidEdge" }, { "           " }, { "▼", "RubricMermaidEdge" } }
+  )
+  for row = 2, 7 do
+    eq(parts(row).below, nil)
+    eq(parts(row).hidden_line, nil)
+    eq(parts(row).band, nil)
   end
+  -- The rows the block has no line for are virtual lines below its last line, which scroll
+  -- sideways with the window.
+  local last = parts(8)
+  eq(last.hidden, { 0, 3 })
+  eq(text_of(last.inline.chunks), "│ Left │   │ Right │")
+  eq(#last.below, 6)
+  eq(last.overflow, "scroll")
+  eq(last.below[6], { { "      " }, { "└─────┘", "RubricMermaidNode" } })
   eq(parts(1), {})
   eq(parts(9), {})
   eq(diagram_at(2), TD_LINES)
@@ -182,6 +201,8 @@ T["diagram"]["takes the place of the block as virtual text"] = function()
 end
 
 T["diagram"]["is drawn left to right when the source says so"] = function()
+  -- Wide enough for every row of the diagram next to the hidden text of the line it stands on.
+  child.o.columns = 60
   open(LR, 1)
   eq(diagram_at(2), {
     "                         ┌──────┐",
@@ -220,9 +241,11 @@ T["diagram"]["has no line numbers of its own"] = function()
   open(TD, 1)
   local rows = vim.split(helpers.screen_text(child), "\n")
   eq(rows[1], "  1 Top-down" .. (" "):rep(38))
-  -- The line of the opening fence has its number, the rows below it have none.
+  -- The lines of the block keep their numbers, the rows below them have none.
   eq(vim.trim(rows[3]), "3      ┌───────┐")
-  eq(vim.trim(rows[4]), "│ Start │")
+  eq(vim.trim(rows[4]), "4      │ Start │")
+  eq(vim.trim(rows[9]), "9 │ Left │   │ Right │")
+  eq(vim.trim(rows[10]), "└──┬───┘   └───┬───┘")
   eq(vim.trim(rows[15]), "└─────┘")
   eq(vim.trim(rows[16]), "10")
   eq(vim.trim(rows[17]), "11 After")
@@ -241,7 +264,7 @@ T["diagram"]["scrolls sideways with the window when lines do not wrap"] = functi
   child.cmd("normal! 30zl")
   eq(child.fn.winsaveview().leftcol, 30)
   local rows = vim.split(helpers.screen_text(child), "\n")
-  -- The line of the fence and the virtual lines below it move together.
+  -- The rows of the diagram move together, whatever the length of the lines they stand on.
   eq(
     vim.trim(rows[3]),
     "┌────────────────────┐   ┌──────────────┐"
@@ -267,30 +290,38 @@ T["diagram"]["is drawn for a block without a closing fence"] = function()
     diagram_at(2),
     { "┌───┐   ┌───┐", "│ A ├──►│ B │", "└───┘   └───┘" }
   )
-  eq(parts(3), { hidden_line = true })
-  eq(parts(4), { hidden_line = true })
+  eq(parts(4).inline ~= nil, true)
 end
 
 T["diagram"]["is indented with its block in a list and in a quote"] = function()
   open(NESTED, 1)
-  -- In a list item: the diagram starts at the block's column, on every row.
-  local item = parts(2)
-  eq(item.hidden, { 2, 12 })
+  -- In a list item: the diagram starts at the block's column, on every row. Its three rows
+  -- stand on the three shortest of the block's four lines; the longest, the fence, is hidden.
+  eq(parts(2), { hidden_line = true })
+  local item = parts(3)
+  eq(item.hidden, { 2, 10 })
   eq(item.inline, {
     col = 2,
     pos = "inline",
     chunks = { { "┌───┐", "RubricMermaidNode" }, { "   " }, { "┌───┐", "RubricMermaidNode" } },
   })
-  eq(text_of(item.below[1]), "  │ A ├──►│ B │")
-  eq(text_of(item.below[2]), "  └───┘   └───┘")
-  -- In a quote: the marks before each line are not part of the source.
-  local quote = parts(7)
-  eq(quote.hidden, { 2, 12 })
+  eq(parts(4).hidden, { 2, 11 })
+  eq(parts(4).inline.col, 2)
+  eq(text_of(parts(4).inline.chunks), "│ A ├──►│ B │")
+  eq(parts(5).hidden, { 2, 5 })
+  eq(text_of(parts(5).inline.chunks), "└───┘   └───┘")
+  -- In a quote: the marks before each line are not part of the source, and stay.
+  eq(parts(7).hidden_line, true)
+  local quote = parts(8)
+  eq(quote.hidden, { 2, 10 })
   eq(quote.inline.col, 2)
-  eq(text_of(quote.below[1]), "  │ C ├──►│ D │")
-  for _, row in ipairs({ 3, 4, 5, 8, 9, 10 }) do
-    eq(parts(row).hidden_line, true)
-  end
+  eq(text_of(parts(9).inline.chunks), "│ C ├──►│ D │")
+  eq(text_of(parts(10).inline.chunks), "└───┘   └───┘")
+  local rows = vim.split(helpers.screen_text(child), "\n")
+  eq(vim.trim(rows[3]), "┌───┐   ┌───┐")
+  eq(vim.trim(rows[4]), "│ A ├──►│ B │")
+  eq(vim.trim(rows[5]), "└───┘   └───┘")
+  eq(rows[4]:find("│ A", 1, true), 3)
   expect_no_errors()
 end
 
@@ -328,7 +359,73 @@ T["diagram"]["is drawn once when two windows show parts of its block"] = functio
     end
     return counts
   ]])
-  eq(counts, { inline = 1, below = 1, hidden_lines = 32 })
+  -- 61 rows of diagram on the 33 lines of the block.
+  eq(counts, { inline = 33, below = 1, hidden_lines = 0 })
+end
+
+-- A buffer of 28 lines with a Mermaid block of 7 lines at lines 9 to 15, in a window of 22
+-- rows. Returns what the window shows from top to bottom when it shows everything: the lines
+-- around the block, with the diagram in its place.
+local function scrolled(source)
+  child.o.lines = 24
+  local lines, shown = {}, {}
+  for index = 1, 28 do
+    lines[index] = "Line " .. index
+  end
+  local block = { "```mermaid" }
+  vim.list_extend(block, source)
+  block[#block + 1] = "```"
+  eq(#block, 7)
+  for index, line in ipairs(block) do
+    lines[8 + index] = line
+  end
+  buffer(lines)
+  eq(child.api.nvim_win_get_height(0), 22)
+  local diagram = assert(require("rubric.mermaid").render(table.concat(source, "\n")))
+  vim.list_extend(shown, lines, 1, 8)
+  vim.list_extend(shown, diagram.lines)
+  vim.list_extend(shown, lines, 16, 28)
+  return shown
+end
+
+-- The rows of the window, without the blanks after their text.
+local function window_rows()
+  local rows = vim.split(helpers.screen_text(child), "\n")
+  for index, row in ipairs(rows) do
+    rows[index] = row:gsub("%s+$", "")
+  end
+  return vim.list_slice(rows, 1, child.api.nvim_win_get_height(0))
+end
+
+T["diagram"]["leaves a full window after a jump to the end of the buffer"] = function()
+  -- 13 rows of diagram: more than the block has lines.
+  local shown = scrolled({ "graph TD", "A --> B", "B --> C", "%% One.", "%% Two." })
+  eq(#shown, 34)
+  child.type_keys("G")
+  eq(child.fn.line("."), 28)
+  eq(window_rows(), vim.list_slice(shown, 13, 34))
+  -- And back up, a line at a time: no row is left out.
+  child.type_keys("12<C-y>")
+  eq(window_rows(), vim.list_slice(shown, 1, 22))
+end
+
+T["diagram"]["leaves no line out when the window scrolls by pages"] = function()
+  -- 8 rows of diagram on the 7 lines of the block.
+  local shown = scrolled({ "graph TD", "A --> B", "%% One.", "%% Two.", "%% Three." })
+  eq(#shown, 29)
+  eq(window_rows(), vim.list_slice(shown, 1, 22))
+  -- A page forward keeps the last two rows of the page before.
+  child.type_keys("<C-f>")
+  local rows = window_rows()
+  eq(vim.list_slice(rows, 1, 9), vim.list_slice(shown, 21, 29))
+  eq(rows[10], "~")
+  child.type_keys("<C-b>")
+  eq(window_rows(), vim.list_slice(shown, 1, 22))
+  -- Half a page, and back.
+  child.type_keys("<C-d>")
+  eq(window_rows(), vim.list_slice(shown, 8, 29))
+  child.type_keys("<C-u>")
+  eq(window_rows(), vim.list_slice(shown, 1, 22))
 end
 
 T["reveal"] = MiniTest.new_set()
@@ -357,7 +454,7 @@ T["reveal"]["draws the diagram again when the cursor leaves the block"] = functi
   eq(parts(5), { band = BAND })
   child.cmd("normal! 11G")
   eq(diagram_at(2), TD_LINES)
-  eq(parts(5), { hidden_line = true })
+  eq(parts(5).band, nil)
   child.cmd("normal! 3G")
   eq(diagram_at(2), nil)
   child.cmd("normal! 1G")
@@ -383,9 +480,9 @@ T["reveal"]["draws the changed diagram after an edit"] = function()
     child,
     [[(function()
       local ns = vim.api.nvim_get_namespaces().rubric
-      for _, mark in ipairs(vim.api.nvim_buf_get_extmarks(0, ns, { 2, 0 }, { 2, -1 }, { details = true })) do
+      for _, mark in ipairs(vim.api.nvim_buf_get_extmarks(0, ns, { 5, 0 }, { 5, -1 }, { details = true })) do
         if mark[4].virt_lines then
-          return #mark[4].virt_lines == 7
+          return #mark[4].virt_lines == 4
         end
       end
       return false
@@ -401,9 +498,6 @@ T["reveal"]["draws the changed diagram after an edit"] = function()
     " │ End │",
     " └─────┘",
   })
-  eq(parts(3), { hidden_line = true })
-  eq(parts(4), { hidden_line = true })
-  eq(parts(5), { hidden_line = true })
   eq(parts(6), {})
 end
 
@@ -461,6 +555,38 @@ T["fallback"]["gives way to the source on the cursor line"] = function()
   eq(parts(9).inline ~= nil, true)
 end
 
+T["fallback"]["draws no diagram where box-drawing characters are two cells wide"] = function()
+  local reasons = fresh_log()
+  child.o.ambiwidth = "double"
+  open(TD, 1)
+  local hint = { { "mermaid: needs single-width box characters", HINT_HL } }
+  eq(parts(2).inline.chunks, hint)
+  eq(parts(2).band, BAND)
+  eq(parts(3), { band = BAND })
+  -- Logged once, however many blocks there are and however often they are drawn.
+  open(LR, 1)
+  eq(parts(2).inline.chunks, hint)
+  for _, line in ipairs({ 5, 12, 1 }) do
+    child.cmd("normal! " .. line .. "G")
+  end
+  eq(reasons(), { "mermaid: needs single-width box characters (see 'ambiwidth' and setcellwidths())" })
+  -- Checked again when the option is set.
+  child.o.columns = 60
+  child.cmd("set ambiwidth=single")
+  eq(#diagram_at(2), 8)
+  child.cmd("set ambiwidth=double")
+  eq(parts(2).inline.chunks, hint)
+  expect_no_errors()
+end
+
+T["fallback"]["draws no diagram where setcellwidths() widens a glyph it needs"] = function()
+  -- The arrowheads only.
+  child.fn.setcellwidths({ { 0x25ba, 0x25ba, 2 } })
+  open(TD, 1)
+  eq(parts(2).inline.chunks, { { "mermaid: needs single-width box characters", HINT_HL } })
+  eq(parts(3), { band = BAND })
+end
+
 T["fallback"]["logs the reason once for each text"] = function()
   local reasons = fresh_log()
   open(FALLBACK, 1)
@@ -491,7 +617,8 @@ T["width"]["draws it when lines do not wrap"] = function()
   child.o.wrap = false
   open(WIDE, 1)
   eq(#diagram_at(2), 3)
-  eq(parts(3), { hidden_line = true })
+  -- The longest line of the block shows no row of the diagram.
+  eq(parts(4), { hidden_line = true })
 end
 
 T["width"]["checks again when 'wrap' is set"] = function()
@@ -509,22 +636,52 @@ end
 T["width"]["checks again when the window is resized"] = function()
   open(WIDE, 1)
   eq(diagram_at(2), nil)
-  -- The diagram is 72 columns wide.
-  child.o.columns = 72
-  helpers.wait(child, "vim.api.nvim_win_get_width(0) == 72")
+  -- The diagram is 72 columns wide, and the fence its first row stands on 10.
+  child.o.columns = 82
+  helpers.wait(child, "vim.api.nvim_win_get_width(0) == 82")
   child.cmd("redraw")
   eq(#diagram_at(2), 3)
-  child.o.columns = 71
+  child.o.columns = 81
   child.cmd("redraw")
   eq(diagram_at(2), nil)
 end
 
+T["width"]["counts the hidden text of the lines the diagram stands on"] = function()
+  -- Neovim wraps a line by all of its text, the hidden part too: a row of the diagram that is
+  -- too long with it would be followed by an empty screen line.
+  buffer({ "Text", "", "```mermaid", "flowchart LR", "A[aaaaaaa] --> B[bbbbbbb] --> C[ccccccc]", "```", "", "After" })
+  eq(child.wo.wrap, true)
+  local diagram = {
+    "┌─────────┐   ┌─────────┐   ┌─────────┐",
+    "│ aaaaaaa ├──►│ bbbbbbb ├──►│ ccccccc │",
+    "└─────────┘   └─────────┘   └─────────┘",
+  }
+  -- The diagram is 39 columns wide; its rows stand on the three shortest lines of the block, the
+  -- longest of which (`flowchart LR`) is 12 wide.
+  for columns = 39, 53 do
+    child.o.columns = columns
+    child.cmd("redraw")
+    local rows = vim.split(helpers.screen_text(child), "\n")
+    for index, row in ipairs(rows) do
+      rows[index] = row:gsub("%s+$", "")
+    end
+    if columns >= 51 then
+      eq(diagram_at(2), diagram)
+      eq(vim.list_slice(rows, 1, 7), { "Text", "", diagram[1], diagram[2], diagram[3], "", "After" })
+    else
+      -- A code block, as when the diagram itself is too wide.
+      eq(diagram_at(2), nil)
+      eq(parts(3), { band = BAND })
+    end
+  end
+end
+
 T["width"]["counts the indentation of a block in a list"] = function()
-  -- 13 columns of diagram after 2 of indentation.
-  child.o.columns = 15
+  -- 13 columns of diagram after the 2 of indentation and the 9 of `  A --> B`.
+  child.o.columns = 24
   open(NESTED, 1)
   eq(#diagram_at(2), 3)
-  child.o.columns = 14
+  child.o.columns = 23
   child.cmd("redraw")
   eq(diagram_at(2), nil)
 end
@@ -572,24 +729,47 @@ T["options"]["set the highlight groups of the diagram and of the hint"] = functi
   open(TD, 1)
   local fence = parts(2)
   eq(fence.inline.chunks, { { "     " }, { "┌───────┐", "Special" } })
-  eq(fence.below[1][4], { "Start", "String" })
-  eq(fence.below[3][2], { "┌─────┴─────┐", "Comment" })
+  eq(parts(3).inline.chunks[4], { "Start", "String" })
+  eq(parts(5).inline.chunks[2], { "┌─────┴─────┐", "Comment" })
   open(FALLBACK, 1)
   eq(parts(2).inline.chunks[1][2], { "RubricCode", "ErrorMsg" })
 end
 
+local GROUPS = { "RubricMermaidNode", "RubricMermaidText", "RubricMermaidEdge", "RubricMermaidHint" }
+
 T["options"]["link the Rubric groups to standard ones by default"] = function()
   open(TD, 1)
   local links = {}
-  for _, group in ipairs({ "RubricMermaidNode", "RubricMermaidText", "RubricMermaidEdge", "RubricMermaidHint" }) do
+  for _, group in ipairs(GROUPS) do
     links[group] = child.api.nvim_get_hl(0, { name = group }).link
   end
+  -- The text in a box has no attributes of its own: it is the buffer's text.
   eq(links, {
-    RubricMermaidNode = "FloatBorder",
-    RubricMermaidText = "Normal",
+    RubricMermaidNode = "Delimiter",
     RubricMermaidEdge = "@punctuation.special",
     RubricMermaidHint = "DiagnosticHint",
   })
+  local text = child.api.nvim_get_hl(0, { name = "RubricMermaidText" })
+  eq({ text.link, text.fg, text.bg }, {})
+end
+
+T["options"]["give a diagram no background of its own by default"] = function()
+  open(TD, 1)
+  -- The default colorscheme gives Normal a background: a group that links to it, or to a group
+  -- of floating windows, would draw strips of that color where the window has another.
+  eq(child.api.nvim_get_hl(0, { name = "Normal" }).bg ~= nil, true)
+  for _, group in ipairs(GROUPS) do
+    eq(child.api.nvim_get_hl(0, { name = group, link = false }).bg, nil)
+  end
+  -- The groups are defined again after a colorscheme cleared them.
+  child.cmd("highlight clear")
+  child.cmd("doautocmd ColorScheme")
+  eq(child.api.nvim_get_hl(0, { name = "RubricMermaidNode" }).link, "Delimiter")
+  eq(child.fn.hlexists("RubricMermaidText"), 1)
+  -- They give way to a user's or a colorscheme's definition.
+  child.cmd("highlight RubricMermaidText guifg=#ff0000")
+  child.lua([[require("rubric.highlights").setup()]])
+  eq(child.api.nvim_get_hl(0, { name = "RubricMermaidText" }).fg, 0xff0000)
 end
 
 return T

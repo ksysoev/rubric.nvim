@@ -242,10 +242,10 @@ local function create_global_autocmds()
     require("rubric.highlights").setup()
   end)
   -- What fits a window depends on 'wrap': a Mermaid diagram wider than the window is drawn only
-  -- when lines do not wrap.
+  -- when lines do not wrap. And none is drawn while 'ambiwidth' makes its glyphs two cells wide.
   vim.api.nvim_create_autocmd("OptionSet", {
     group = global_group,
-    pattern = "wrap",
+    pattern = { "wrap", "ambiwidth" },
     callback = render_visible,
   })
 end
