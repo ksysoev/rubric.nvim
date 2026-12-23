@@ -342,6 +342,69 @@ T["window options"]["set by the next buffer's ftplugin are kept"] = function()
   eq(winopts(), { 1, "c" })
 end
 
+T["window options"]["are set again after a FileType autocommand that runs after rubric's"] = function()
+  child.cmd("setlocal conceallevel=1 concealcursor=n")
+  open_headings()
+  child.cmd("split")
+  -- As a filetype plugin of the user's (after/ftplugin/markdown.vim) does.
+  child.cmd("autocmd FileType markdown setlocal conceallevel=0 concealcursor=nc")
+  child.cmd("set filetype=markdown")
+  -- The event is over once the child answers: what rubric scheduled has run.
+  eq(winopts(), { 2, "v" })
+  child.cmd("wincmd w")
+  eq(winopts(), { 2, "v" })
+  child.cmd("filetype detect")
+  eq(winopts(), { 2, "v" })
+  -- The values to restore are still the ones from before rubric.
+  child.cmd("Rubric disable")
+  eq(winopts(), { 1, "n" })
+end
+
+T["window options"]["are set again after a FileType autocommand that runs before rubric's"] = function()
+  child.cmd("setlocal conceallevel=1 concealcursor=n")
+  open_headings()
+  child.cmd("autocmd FileType markdown setlocal conceallevel=0 concealcursor=nc")
+  -- Load the plugin file again: its FileType autocommand now comes after the one above.
+  child.lua([[
+    vim.g.loaded_rubric = nil
+    vim.cmd.runtime("plugin/rubric.lua")
+    _G.seen = {}
+    vim.api.nvim_create_autocmd("FileType", {
+      pattern = "markdown",
+      callback = function()
+        _G.seen = { vim.wo.conceallevel, vim.wo.concealcursor }
+      end,
+    })
+  ]])
+  child.cmd("set filetype=markdown")
+  -- Already within the event, not only once it is over.
+  eq(child.lua_get("_G.seen"), { 2, "v" })
+  eq(winopts(), { 2, "v" })
+end
+
+T["window options"]["are set again by :Rubric enable on a rendered buffer"] = function()
+  open_headings()
+  child.cmd("setlocal conceallevel=0 concealcursor=nc")
+  child.cmd("Rubric enable")
+  eq(winopts(), { 2, "v" })
+end
+
+T["window options"]["are left alone by a FileType event on a buffer that is not rendered"] = function()
+  open_headings()
+  child.cmd("Rubric disable")
+  child.cmd("autocmd FileType markdown setlocal conceallevel=1 concealcursor=c")
+  child.cmd("set filetype=markdown")
+  eq(winopts(), { 1, "c" })
+end
+
+T["window options"]["are left alone by a FileType event that stops the rendering"] = function()
+  open_headings()
+  child.cmd("autocmd FileType text setlocal conceallevel=1 concealcursor=c")
+  child.cmd("set filetype=text")
+  eq(has_marks(), false)
+  eq(winopts(), { 1, "c" })
+end
+
 T["window options"]["of a split are the user's after disable"] = function()
   child.cmd("setlocal conceallevel=1 concealcursor=n")
   open_headings()
