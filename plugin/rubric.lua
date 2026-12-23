@@ -1,5 +1,5 @@
--- rubric.nvim entry point. Defines the :Rubric command and the FileType autocommand that renders
--- Markdown buffers; every module is loaded on first use.
+-- rubric.nvim entry point. Defines the :Rubric command, the <Plug> mappings of the editing helpers
+-- and the FileType autocommand that renders Markdown buffers; every module is loaded on first use.
 
 if vim.g.loaded_rubric then
   return
@@ -15,11 +15,19 @@ vim.api.nvim_create_user_command("Rubric", function(opts)
   require("rubric.commands").run(opts)
 end, {
   nargs = "*",
+  -- For the subcommands that take one (:Rubric checkbox); the others ignore it.
+  range = true,
   desc = "rubric.nvim: render Markdown in place",
   complete = function(arglead, cmdline, cursorpos)
     return require("rubric.commands").complete(arglead, cmdline, cursorpos)
   end,
 })
+
+-- Global, so it exists in every buffer and whatever `keymaps.checkbox` is: the key of a rendered
+-- buffer maps to it (lua/rubric/keymaps.lua), and so can a mapping of the user's.
+vim.keymap.set({ "n", "x" }, "<Plug>(rubric-checkbox)", function()
+  return require("rubric.checkbox").operator()
+end, { expr = true, desc = "Rubric: toggle checkbox" })
 
 vim.api.nvim_create_autocmd("FileType", {
   group = vim.api.nvim_create_augroup("rubric.filetype", { clear = true }),

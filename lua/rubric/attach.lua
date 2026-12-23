@@ -303,6 +303,7 @@ function M.detach(buf, unloading)
   stop_timer(state)
   pcall(vim.api.nvim_del_augroup_by_name, buffer_group(buf))
   require("rubric.render").clear(buf)
+  require("rubric.keymaps").remove(buf)
   if unloading then
     require("rubric.conceals").forget(buf)
   else
@@ -350,6 +351,7 @@ function M.enable(buf, auto)
   create_global_autocmds()
   attached[buf] = { auto = auto == true, reveal = false }
   create_buffer_autocmds(buf)
+  require("rubric.keymaps").apply(buf)
   sync_windows(buf)
   local state = attached[buf]
   render(buf)
@@ -422,7 +424,7 @@ end
 
 ---Decide again for every loaded buffer, after setup() changed the options: a lazy-loaded plugin
 ---may have rendered buffers with the defaults before setup() ran. Buffers the user enabled or
----disabled keep that choice.
+---disabled keep that choice. Rendered buffers get the keys of |rubric-keymaps| again.
 function M.refresh()
   sync_languages()
   for _, buf in ipairs(vim.api.nvim_list_bufs()) do
@@ -433,6 +435,10 @@ function M.refresh()
       if was_attached then
         sync_parser(buf)
         render(buf)
+      end
+      -- The keys of the editing helpers may have changed too.
+      if attached[buf] then
+        require("rubric.keymaps").apply(buf)
       end
     end
   end

@@ -6,12 +6,14 @@ CONTENTS                                                     *rubric-contents*
   1. Introduction .......................................... |rubric-introduction|
   2. Setup ................................................. |rubric-setup|
   3. Rendering ............................................. |rubric-rendering|
-  4. Configuration ......................................... |rubric-config|
-  5. Commands .............................................. |rubric-commands|
-  6. Highlight groups ...................................... |rubric-highlights|
-  7. Health ................................................ |rubric-health|
-  8. Log file .............................................. |rubric-log|
-  9. Lua API ............................................... |rubric-api|
+  4. Editing ............................................... |rubric-editing|
+  5. Configuration ......................................... |rubric-config|
+     Presets ............................................... |rubric-presets|
+  6. Commands .............................................. |rubric-commands|
+  7. Highlight groups ...................................... |rubric-highlights|
+  8. Health ................................................ |rubric-health|
+  9. Log file .............................................. |rubric-log|
+  10. Lua API .............................................. |rubric-api|
 
 ==============================================================================
 1. INTRODUCTION                                 *rubric* *rubric-introduction*
@@ -26,7 +28,9 @@ links and images so far. See the roadmap:
 https://github.com/ksysoev/rubric.nvim/issues/1
 
 Requires Neovim >= 0.11, with its bundled tree-sitter parsers `markdown` and
-`markdown_inline`. rubric has no plugin dependencies.
+`markdown_inline`. rubric has no plugin dependencies. The default glyphs
+are plain Unicode, which any font shows; the "nerd" preset takes icons of a
+Nerd Font instead (|rubric-presets|).
 
 ==============================================================================
 2. SETUP                                                        *rubric-setup*
@@ -145,6 +149,10 @@ label shows the language as written, and only when the block can be colored:
 a block with no language, or with one that has neither a parser nor a syntax
 file, is a band with no label and no colors. Names that are not the name of
 a parser (`sh`, `js`, `yml`) are mapped to one by |rubric-code-aliases|.
+
+With `code.label_icon`, which the "nerd" preset sets, the label starts with
+the icon of the language, in its color, when mini.icons or nvim-web-devicons
+is available (|rubric-language-icons|).
 
 With `width = "block"` the band is made of spaces after each line. They are
 never wider than a window that wraps its lines, so a block with a line
@@ -310,11 +318,72 @@ emphasis markers; `let g:markdown_syntax_conceal = 0` turns that off. Other
 plugins' conceals show as they do with `:set conceallevel=2`.
 
 ==============================================================================
-4. CONFIGURATION                                               *rubric-config*
+4. EDITING                                                    *rubric-editing*
+
+rubric has keys that edit Markdown. They are set in the buffers rubric
+renders, and only there. So far there is one: the checkbox toggle.
+
+                                                      *rubric-checkbox-toggle*
+Checkbox toggle ~
+<C-Space> toggles the checkbox of the list item on the cursor line, in
+Normal mode. In Visual mode it toggles the selected lines. A count before
+the key is ignored.
+
+  Line                           After <C-Space> ~
+  `- [ ] task`                     `- [x] task`
+  `- [x] task`  `- [X] task`         `- [ ] task`
+  `- item`  `1. item`              `- [ ] item`  `1. [ ] item`
+  any other line                 the same line
+
+The rules:
+• A task item goes to the next state of `checkboxes.cycle`
+  (|rubric-config-checkboxes|): unchecked, then checked, by default. After
+  the last state the first comes again. A state that is not in the cycle,
+  such as `[-]` by default, goes to the first one.
+• A list item with no checkbox gets the first state of `checkboxes.cycle`,
+  `[ ]` by default. The cursor stays on its character.
+• A line that is not the first line of a list item does not change.
+• In Visual mode all task items of the selection get the same state:
+  checked when one of them is unchecked, else unchecked. With a longer
+  cycle, they get the state after the earliest one among them. The other
+  lines of the selection stay as they are. When no task item is selected,
+  the list items of the selection get the first state.
+• A toggle is one undo step, and `.` repeats it.
+
+The toggle reads the text of the lines, not what is rendered. So it works
+with `checkboxes.enabled = false` and `bullets.enabled = false` too. It
+also takes a line that looks like a list item inside a code block.
+
+Some terminals and tmux setups do not pass Ctrl-Space through to Neovim.
+When the key does nothing, map another one (|rubric-keymaps|).
+
+                                                              *rubric-keymaps*
+Keys ~
+The keys are buffer-local. A buffer gets them when rubric starts rendering
+it, by its filetype or with |:Rubric-enable|. |:Rubric-disable| removes
+them. A buffer-local mapping of yours on the same key is left alone: rubric
+does not replace it and does not remove it. The `keymaps` option
+(|rubric-config-keymaps|) changes a key or turns it off: >lua
+    require("rubric").setup({
+      keymaps = { checkbox = "<leader>x" }, -- or false, for no key
+    })
+<
+                                                     *<Plug>(rubric-checkbox)*
+<Plug>(rubric-checkbox)
+    The checkbox toggle, in Normal and Visual mode. It is defined in every
+    buffer, whatever `keymaps.checkbox` is. Use it for a mapping of your
+    own: >lua
+        vim.keymap.set({ "n", "x" }, "<leader>x", "<Plug>(rubric-checkbox)")
+<
+|:Rubric-checkbox| toggles from the command line.
+
+==============================================================================
+5. CONFIGURATION                                               *rubric-config*
 
 Pass a table to |rubric.setup()|. Each call starts from the defaults again.
 `enabled` and `filetypes` apply to the buffers already open too, except one
 switched with |:Rubric-enable| or |:Rubric-disable|, which keeps that choice.
+`keymaps` applies to the buffers already rendered too.
 An invalid option keeps the previous config and shows an error; an unknown
 one shows a warning.
 
@@ -323,6 +392,7 @@ Defaults: >lua
       log_level = "warn",
       enabled = true,
       filetypes = { "markdown" },
+      preset = "unicode",
       headings = {
         h1 = { glyph = "◉ ", highlight = "RubricH1" },
         h2 = { glyph = "◎ ", highlight = "RubricH2" },
@@ -343,6 +413,7 @@ Defaults: >lua
         custom = {
           ["-"] = { glyph = "⊟", highlight = "RubricCheckboxCustom" },
         },
+        cycle = { " ", "x" },
       },
       quotes = {
         enabled = true,
@@ -376,6 +447,7 @@ Defaults: >lua
         enabled = true,
         width = "full",
         label = true,
+        label_icon = false,
         highlight = "RubricCode",
         label_highlight = "RubricCodeLabel",
         syntax_fallback = true,
@@ -398,13 +470,104 @@ Defaults: >lua
       inline_code = { enabled = true, highlight = "RubricInlineCode" },
       links = { enabled = true, glyph = "↗ ", highlight = "RubricLink" },
       images = { enabled = true, glyph = "▨ ", highlight = "RubricImage" },
+      keymaps = { checkbox = "<C-Space>" },
     }
 <
 Tables merge: `headings = { h1 = { glyph = "# " } }` changes the level 1
-glyph only. Lists, like `filetypes` and `bullets.glyphs`, replace the
-default. Each of `bullets`, `checkboxes`, `quotes`, `callouts`, `rules`,
-`code`, `emphasis`, `inline_code`, `links` and `images` has `enabled`
-(boolean, default `true`): with `false` the element is left as text.
+glyph only. Lists, like `filetypes`, `bullets.glyphs` and
+`checkboxes.cycle`, replace the default. Each of `bullets`, `checkboxes`,
+`quotes`, `callouts`, `rules`, `code`, `emphasis`, `inline_code`, `links`
+and `images` has `enabled` (boolean, default `true`): with `false` the
+element is left as text.
+
+                                                              *rubric-presets*
+Presets ~
+The `preset` option (|rubric-config-preset|) picks the glyphs of every
+element at once:
+• "unicode" (the default): plain Unicode characters, which any font shows.
+  These are the glyphs of the defaults above.
+• "nerd": icons of the Nerd Fonts (https://www.nerdfonts.com), version 3.
+  They show only in a terminal or a GUI whose font is a Nerd Font; with
+  another font they show as boxes or as blanks.
+
+The glyphs of each preset. Those of headings, callouts, links and images
+have a space after them, which the table leaves out. The "nerd" preset also
+sets `code.label_icon` to `true` (|rubric-language-icons|).
+
+  Element             unicode  nerd  Nerd Font icon ~
+  heading, level 1    ◉        󰲡     U+F0CA1 nf-md-numeric_1_circle_outline
+  heading, level 2    ◎        󰲣     U+F0CA3 nf-md-numeric_2_circle_outline
+  heading, level 3    ○        󰲥     U+F0CA5 nf-md-numeric_3_circle_outline
+  heading, level 4    ◆        󰲧     U+F0CA7 nf-md-numeric_4_circle_outline
+  heading, level 5    ◇        󰲩     U+F0CA9 nf-md-numeric_5_circle_outline
+  heading, level 6    •        󰲫     U+F0CAB nf-md-numeric_6_circle_outline
+  bullet, level 1     •             U+F111 nf-fa-circle
+  bullet, level 2     ◦             U+F10C nf-fa-circle_o
+  bullet, level 3     ▪             U+F0C8 nf-fa-square
+  bullet, level 4     ▫             U+F096 nf-fa-square_o
+  checkbox `[ ]`        ☐        󰄱     U+F0131 nf-md-checkbox_blank_outline
+  checkbox `[x]`        ☑        󰄵     U+F0135 nf-md-checkbox_marked_outline
+  checkbox `[-]`        ⊟        󰛲     U+F06F2 nf-md-minus_box_outline
+  callout, note       ℹ        󰋽     U+F02FD nf-md-information_outline
+  callout, tip        ✦        󰌶     U+F0336 nf-md-lightbulb_outline
+  callout, important  ❖        󰅾     U+F017E nf-md-comment_alert_outline
+  callout, warning    ⚠        󰀪     U+F002A nf-md-alert_outline
+  callout, caution    ✖        󰳦     U+F0CE6 nf-md-alert_octagon_outline
+  link                ↗        󰌹     U+F0339 nf-md-link_variant
+  image               ▨        󰥶     U+F0976 nf-md-image_outline
+  quote bar           ┃        ┃     the same in both
+  rule                ─        ─     the same in both
+
+A preset changes glyphs only: the highlight groups, the callout titles and
+every other option are the same in both. The quote bar and the rule are
+box-drawing characters, which every font has.
+
+A glyph set in the config wins over the preset, so a preset can be the base
+of your own set. The order is: the defaults, then the preset, then your
+options. For example, the nerd glyphs with another level 1 heading, plain
+bullets and no language icon: >lua
+    require("rubric").setup({
+      preset = "nerd",
+      headings = { h1 = { glyph = "# " } },
+      bullets = { glyphs = { "•", "◦" } },
+      code = { label_icon = false },
+    })
+<
+A list replaces the preset's list, as it replaces the default one, and
+`checkboxes = { custom = { ["-"] = false } }` removes that state in every
+preset.
+
+                                                       *rubric-language-icons*
+Language icons ~
+With `code.label_icon` (|rubric-config-code|), which the "nerd" preset sets
+to `true`, the label of a code block shows the icon of its language before
+the language's name, in the highlight group the icon plugin gives for it.
+The icons come from one of two plugins, and rubric requires neither:
+• mini.icons (https://github.com/nvim-mini/mini.icons), used when it is
+  set up: its `setup()` defines the highlight groups of its icons. Installed
+  without `setup()` called (as a part of mini.nvim, say), it is not used.
+• nvim-web-devicons (https://github.com/nvim-tree/nvim-web-devicons), used
+  when mini.icons is not set up.
+With neither available the label shows the language's name only, and
+nothing fails. The same goes for a language the plugin has no icon of its
+own for: its default icon is not shown.
+
+The plugin is looked for with `require()` the first time a code block with a
+label is drawn with `code.label_icon` set; a plugin manager that loads
+plugins on `require()` loads it then. While no plugin is found, it is looked
+for again at each drawing among the modules already loaded, and with
+`require()` only when 'runtimepath' changed, so a plugin that is added or
+set up later in the session is found. mini.icons, once found, is kept for
+the session. When nvim-web-devicons was found first, setting up mini.icons
+later switches to it at the next drawing.
+
+The icon is looked up by filetype: the language as written, in lower case
+(`zsh` gets its own icon, not the one of `bash`), then the name of the
+language's parser, then the other filetypes registered to that parser
+(`cs` for `c_sharp`). For a block colored by the regex syntax fallback
+(|rubric-code-syntax|), which has no parser: the language as written, then
+the name of its syntax. `:checkhealth rubric` shows which plugin is used
+(|rubric-health|).
 
                                                     *rubric-config-log_level*
 log_level ~
@@ -424,6 +587,13 @@ filetypes ~
     such as "markdown.pandoc" is rendered when it is listed, or one of its
     parts is. A buffer whose filetype changes to one not listed stops being
     rendered, unless it was enabled with |:Rubric-enable|.
+
+                                                       *rubric-config-preset*
+preset ~
+    The glyph set (|rubric-presets|): "unicode" (the default), plain
+    Unicode glyphs that any font shows, or "nerd", icons that need a Nerd
+    Font. Any other value is an invalid option. A glyph set in the config
+    wins over the preset's.
 
                                                      *rubric-config-headings*
 headings ~
@@ -450,6 +620,12 @@ checkboxes ~
     • `unchecked`, `checked`: the states of `[ ]` and `[x]`.
     • `custom`: more states, each under the text between its brackets.
       `false` removes a default one: `custom = { ["-"] = false }`.
+    • `cycle`: the states the checkbox toggle goes through
+      (|rubric-checkbox-toggle|), in order: a non-empty list of the texts
+      between the brackets, default `{ " ", "x" }`. A text cannot have
+      `[`, `]` or a line break in it. List a custom state to make it part
+      of the cycle: `cycle = { " ", "x", "-" }`. It applies with
+      `enabled = false` too.
     A state is a table of:
     • `glyph`: shown in place of the brackets. A custom state with no
       glyph is not drawn.
@@ -504,6 +680,10 @@ code ~
       edge of the window. "block": the end of the block's longest line.
     • `label`: show the language on the opening line (boolean, default
       `true`). With `false` that line is an empty row of the band.
+    • `label_icon`: show the icon of the language before the label, when
+      mini.icons or nvim-web-devicons is available (boolean, default
+      `false`; the "nerd" preset sets it to `true`). Without `label` there
+      is no icon either. See |rubric-language-icons|.
     • `highlight`: the highlight group of the band. Its background is what
       shows: the code keeps its own colors.
     • `label_highlight`: the highlight group of the label, over the band.
@@ -557,12 +737,26 @@ images ~
     • `highlight`: the highlight group of the glyph and the alt text,
       default `RubricImage`.
 
+                                                      *rubric-config-keymaps*
+keymaps ~
+    The keys of the editing helpers (|rubric-editing|), set in rendered
+    buffers. Each is a key as in a mapping's left side, or `false` for no
+    key:
+    • `checkbox`: toggle the checkbox of a list item, in Normal and Visual
+      mode (|rubric-checkbox-toggle|). Default "<C-Space>".
+
 ==============================================================================
-5. COMMANDS                                                  *rubric-commands*
+6. COMMANDS                                                  *rubric-commands*
 
                                                                      *:Rubric*
 :Rubric {subcommand} [args]
     Run a subcommand. Without one, list the subcommands.
+
+:[range]Rubric checkbox                              *:Rubric-checkbox*
+    Toggle the checkboxes of the lines in [range], default the cursor line,
+    as <C-Space> does (|rubric-checkbox-toggle|). `:'<,'>Rubric checkbox`
+    toggles the last Visual selection. It works in any buffer, rendered or
+    not.
 
 :Rubric enable                                         *:Rubric-enable*
     Render the current buffer, whatever its filetype and |rubric-config|.
@@ -584,7 +778,7 @@ images ~
     Show rubric's version (|rubric.version()|).
 
 ==============================================================================
-6. HIGHLIGHT GROUPS                                        *rubric-highlights*
+7. HIGHLIGHT GROUPS                                        *rubric-highlights*
 
 Every color is a highlight group linked to a standard group by default, so
 colorschemes apply. Override one with |nvim_set_hl()| or `:highlight`.
@@ -626,23 +820,28 @@ another group, or give it a `bg`, to change how inline code stands out.
 A callout group colors the callout's glyph, its title and the bars of its
 quote. `RubricCode` gives the band its background; a foreground in it would
 show only where the code has no color of its own. The label is drawn in
-`RubricCodeLabel` over the band.
+`RubricCodeLabel` over the band. A language icon (|rubric-language-icons|)
+is drawn in the highlight group of its icon plugin, over the band too.
 
 ==============================================================================
-7. HEALTH                                                      *rubric-health*
+8. HEALTH                                                      *rubric-health*
 
 `:checkhealth rubric` checks the Neovim version, the tree-sitter parsers and
 the config, reports whether the regex syntax fallback for code blocks
 (|rubric-code-syntax|) is available, and shows the log file and the version.
+It also shows the preset in use (|rubric-presets|) and where the language
+icons of code blocks come from: mini.icons, nvim-web-devicons, no plugin
+(neither is available), or off when `code.label_icon` is `false`
+(|rubric-language-icons|).
 
 ==============================================================================
-8. LOG FILE                                                       *rubric-log*
+9. LOG FILE                                                       *rubric-log*
 
 rubric logs to `stdpath("log")/rubric.log`, at the level of
 |rubric-config-log_level|, or of `$RUBRIC_LOG_LEVEL` when it is set.
 
 ==============================================================================
-9. LUA API                                                        *rubric-api*
+10. LUA API                                                       *rubric-api*
 
 rubric.setup({opts})                                          *rubric.setup()*
     Configure rubric (|rubric-config|). Returns true, or nil and the error.

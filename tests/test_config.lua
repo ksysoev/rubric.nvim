@@ -108,6 +108,7 @@ T["setup()"]["defaults of the list, quote, callout and rule options"] = function
     unchecked = { glyph = "☐", highlight = "RubricCheckboxUnchecked" },
     checked = { glyph = "☑", highlight = "RubricCheckboxChecked" },
     custom = { ["-"] = { glyph = "⊟", highlight = "RubricCheckboxCustom" } },
+    cycle = { " ", "x" },
   })
   eq(config.quotes, { enabled = true, glyph = "┃", highlight = "RubricQuote", repeat_linebreak = false })
   eq(config.callouts.enabled, true)
@@ -169,6 +170,7 @@ T["setup()"]["defaults of the code block options"] = function()
     enabled = true,
     width = "full",
     label = true,
+    label_icon = false,
     highlight = "RubricCode",
     label_highlight = "RubricCodeLabel",
     syntax_fallback = true,
@@ -301,7 +303,87 @@ T["setup()"]["merges the inline options"] = function()
   eq(helpers.notifications(child), {})
 end
 
+T["setup()"]["defaults of the editing options"] = function()
+  local config = child.lua_get('require("rubric.config").get()')
+  eq(config.keymaps, { checkbox = "<C-Space>" })
+  eq(config.checkboxes.cycle, { " ", "x" })
+end
+
+T["setup()"]["merges the editing options"] = function()
+  local config = child.lua([[
+      require("rubric").setup({ keymaps = { checkbox = false }, checkboxes = { cycle = { " ", "x", "-" } } })
+      return require("rubric.config").get()
+    ]])
+  eq(config.keymaps, { checkbox = false })
+  -- A list replaces the default.
+  eq(config.checkboxes.cycle, { " ", "x", "-" })
+  eq(config.checkboxes.enabled, true)
+  eq(helpers.notifications(child), {})
+end
+
+T["setup()"]["rejects a key that is not a string or false and keeps the previous config"] = function()
+  setup({ log_level = "debug" })
+  local res = setup({ keymaps = { checkbox = true } })
+  eq(res.ok, nil)
+  expect_contains(res.err, "keymaps.checkbox")
+  expect_contains(res.err, "a key (as in a mapping's left side), or false for no key")
+  eq(res.log_level, "debug")
+  eq(child.lua_get('require("rubric.config").get().keymaps'), { checkbox = "<C-Space>" })
+  local notes = helpers.notifications(child)
+  eq(#notes, 1)
+  eq(notes[1].level, vim.log.levels.ERROR)
+  expect_contains(notes[1].msg, "[rubric] invalid config: keymaps.checkbox")
+end
+
 T["validate()"] = MiniTest.new_set()
+
+T["validate()"]["checks the editing options"] = function()
+  local function validate(opts)
+    return child.lua(
+      [[
+        local ok, err, unknown = require("rubric.config").validate(...)
+        return { ok = ok, err = err, unknown = unknown }
+      ]],
+      { opts }
+    )
+  end
+
+  local invalid = {
+    { keymaps = true },
+    { keymaps = { "<C-Space>" } },
+    { keymaps = { checkbox = true } },
+    { keymaps = { checkbox = "" } },
+    { keymaps = { checkbox = 1 } },
+    { keymaps = { checkbox = { "<C-Space>" } } },
+    { checkboxes = { cycle = {} } },
+    { checkboxes = { cycle = "x" } },
+    { checkboxes = { cycle = { " ", 1 } } },
+    { checkboxes = { cycle = { " ", "" } } },
+    { checkboxes = { cycle = { a = "x" } } },
+    -- A state is the text between the brackets: no bracket, no line break.
+    { checkboxes = { cycle = { " ", "[x]" } } },
+    { checkboxes = { cycle = { " ", "x]" } } },
+    { checkboxes = { cycle = { " ", "[" } } },
+    { checkboxes = { cycle = { " ", "a\nb" } } },
+    { checkboxes = { cycle = { " ", "a\rb" } } },
+  }
+  for _, opts in ipairs(invalid) do
+    eq({ opts, validate(opts).ok }, { opts, false })
+  end
+
+  local valid = {
+    { keymaps = {} },
+    { keymaps = { checkbox = false } },
+    { keymaps = { checkbox = "<leader>x" } },
+    { checkboxes = { cycle = { "x" } } },
+    { checkboxes = { cycle = { " ", "x", "-", "wip" } } },
+  }
+  for _, opts in ipairs(valid) do
+    eq({ opts, validate(opts) }, { opts, { ok = true, unknown = {} } })
+  end
+
+  eq(validate({ keymaps = { foo = "x", checkbox = false } }), { ok = true, unknown = { "keymaps.foo" } })
+end
 
 T["validate()"]["checks the list, quote, callout and rule options"] = function()
   local function validate(opts)
@@ -395,6 +477,8 @@ T["validate()"]["checks the code block options"] = function()
     { code = { width = "wide" } },
     { code = { width = 80 } },
     { code = { label = "lua" } },
+    { code = { label_icon = "lua" } },
+    { code = { label_icon = 1 } },
     { code = { highlight = 1 } },
     { code = { label_highlight = false } },
     { code = { syntax_fallback = "yes" } },
@@ -418,6 +502,8 @@ T["validate()"]["checks the code block options"] = function()
   local valid = {
     { code = { enabled = false, width = "block", label = false, highlight = "X", label_highlight = "Y" } },
     { code = { width = "full" } },
+    { code = { label_icon = true } },
+    { code = { label_icon = false } },
     { code = { syntax_fallback = false } },
     { code = { aliases = { sh = false, objective_c = "objc", F90 = "fortran" } } },
     { code = {} },
@@ -481,6 +567,208 @@ T["validate()"]["returns ok, the first error and the unknown paths"] = function(
   eq(res.ok, false)
   expect_contains(res.err, "log_level")
   eq(res.unknown, { "x" })
+end
+
+T["preset"] = MiniTest.new_set()
+
+-- Call setup() in the child and return the config after it.
+local function config_after(opts)
+  return child.lua(
+    [[
+      require("rubric").setup(...)
+      return require("rubric.config").get()
+    ]],
+    { opts }
+  )
+end
+
+-- The glyphs of a config, by option: every glyph a preset may change, and the two it may not.
+local function glyphs_of(config)
+  local out = {}
+  for level = 1, 6 do
+    out["headings.h" .. level] = config.headings["h" .. level].glyph
+  end
+  for index, glyph in ipairs(config.bullets.glyphs) do
+    out["bullets." .. index] = glyph
+  end
+  out["checkboxes.unchecked"] = config.checkboxes.unchecked.glyph
+  out["checkboxes.checked"] = config.checkboxes.checked.glyph
+  out["checkboxes.custom.-"] = config.checkboxes.custom["-"].glyph
+  for _, name in ipairs({ "note", "tip", "important", "warning", "caution" }) do
+    out["callouts." .. name] = config.callouts[name].glyph
+  end
+  out.links = config.links.glyph
+  out.images = config.images.glyph
+  out.quotes = config.quotes.glyph
+  out.rules = config.rules.glyph
+  return out
+end
+
+-- The strings of `value`, at any depth, that have a character of a Private Use Area: the
+-- codepoints a Nerd Font draws its icons at.
+local function private_use_strings(value, found)
+  found = found or {}
+  if type(value) == "table" then
+    for _, item in pairs(value) do
+      private_use_strings(item, found)
+    end
+  elseif type(value) == "string" then
+    for _, codepoint in ipairs(vim.fn.str2list(value)) do
+      if (codepoint >= 0xE000 and codepoint <= 0xF8FF) or codepoint >= 0xF0000 then
+        found[#found + 1] = value
+        break
+      end
+    end
+  end
+  return found
+end
+
+T["preset"]["is unicode by default, with no glyph that needs a Nerd Font"] = function()
+  local config = child.lua_get('require("rubric.config").get()')
+  eq(config.preset, "unicode")
+  eq(config.code.label_icon, false)
+  eq(private_use_strings(config), {})
+  eq(private_use_strings(child.lua_get('require("rubric.config").defaults')), {})
+  -- The same after a setup() with no preset, and with the default one named.
+  eq(config_after({}), config)
+  eq(config_after({ preset = "unicode" }), config)
+  eq(helpers.notifications(child), {})
+end
+
+T["preset"]["nerd changes the glyphs and nothing else"] = function()
+  local unicode = child.lua_get('require("rubric.config").get()')
+  local nerd = config_after({ preset = "nerd" })
+  eq(nerd.preset, "nerd")
+  eq(nerd.code.label_icon, true)
+
+  local char = vim.fn.nr2char
+  local before, after = glyphs_of(unicode), glyphs_of(nerd)
+  eq(after, {
+    ["headings.h1"] = char(0xF0CA1) .. " ",
+    ["headings.h2"] = char(0xF0CA3) .. " ",
+    ["headings.h3"] = char(0xF0CA5) .. " ",
+    ["headings.h4"] = char(0xF0CA7) .. " ",
+    ["headings.h5"] = char(0xF0CA9) .. " ",
+    ["headings.h6"] = char(0xF0CAB) .. " ",
+    ["bullets.1"] = char(0xF111),
+    ["bullets.2"] = char(0xF10C),
+    ["bullets.3"] = char(0xF0C8),
+    ["bullets.4"] = char(0xF096),
+    ["checkboxes.unchecked"] = char(0xF0131),
+    ["checkboxes.checked"] = char(0xF0135),
+    ["checkboxes.custom.-"] = char(0xF06F2),
+    ["callouts.note"] = char(0xF02FD) .. " ",
+    ["callouts.tip"] = char(0xF0336) .. " ",
+    ["callouts.important"] = char(0xF017E) .. " ",
+    ["callouts.warning"] = char(0xF002A) .. " ",
+    ["callouts.caution"] = char(0xF0CE6) .. " ",
+    links = char(0xF0339) .. " ",
+    images = char(0xF0976) .. " ",
+    -- Box-drawing characters in both presets.
+    quotes = "┃",
+    rules = "─",
+  })
+  for option, glyph in pairs(after) do
+    if option ~= "quotes" and option ~= "rules" then
+      MiniTest.expect.no_equality({ option, glyph }, { option, before[option] })
+      -- An icon takes one cell, like the glyph it stands for.
+      eq({ option, vim.fn.strdisplaywidth(glyph) }, { option, vim.fn.strdisplaywidth(before[option]) })
+    end
+  end
+
+  -- Without the glyphs, the preset's name and the icon option, the two configs are the same:
+  -- highlights, titles and every other option.
+  local function without_glyphs(config)
+    config = vim.deepcopy(config)
+    config.preset, config.code.label_icon = nil, nil
+    for level = 1, 6 do
+      config.headings["h" .. level].glyph = nil
+    end
+    config.bullets.glyphs = nil
+    config.checkboxes.unchecked.glyph, config.checkboxes.checked.glyph = nil, nil
+    config.checkboxes.custom["-"].glyph = nil
+    for _, name in ipairs({ "note", "tip", "important", "warning", "caution" }) do
+      config.callouts[name].glyph = nil
+    end
+    config.links.glyph, config.images.glyph = nil, nil
+    return config
+  end
+  eq(without_glyphs(nerd), without_glyphs(unicode))
+  eq(helpers.notifications(child), {})
+end
+
+T["preset"]["gives way to a glyph set in the config"] = function()
+  local char = vim.fn.nr2char
+  local config = config_after({
+    preset = "nerd",
+    headings = { h2 = { glyph = "## " } },
+    bullets = { glyphs = { "*", "+" } },
+    checkboxes = { checked = { glyph = "X" }, custom = { ["-"] = false, ["!"] = { glyph = "!" } } },
+    callouts = { tip = { glyph = "T " } },
+    code = { label_icon = false },
+    links = { glyph = "> " },
+  })
+  eq(config.preset, "nerd")
+  eq(config.headings.h2, { glyph = "## ", highlight = "RubricH2" })
+  eq(config.bullets.glyphs, { "*", "+" })
+  eq(config.checkboxes.checked.glyph, "X")
+  -- false removes the state of the preset too.
+  eq(config.checkboxes.custom, { ["-"] = false, ["!"] = { glyph = "!" } })
+  eq(config.callouts.tip, { glyph = "T ", title = "Tip", highlight = "RubricCalloutTip" })
+  eq(config.code.label_icon, false)
+  eq(config.links.glyph, "> ")
+  -- What the config leaves alone is the preset's.
+  eq(config.headings.h1.glyph, char(0xF0CA1) .. " ")
+  eq(config.checkboxes.unchecked.glyph, char(0xF0131))
+  eq(config.callouts.note.glyph, char(0xF02FD) .. " ")
+  eq(config.images.glyph, char(0xF0976) .. " ")
+  eq(helpers.notifications(child), {})
+end
+
+T["preset"]["takes the language icon with code.label_icon alone"] = function()
+  local config = config_after({ code = { label_icon = true } })
+  eq(config.preset, "unicode")
+  eq(config.code.label_icon, true)
+  eq(private_use_strings(config), {})
+end
+
+T["preset"]["does not stay after a setup() without it"] = function()
+  local defaults = child.lua_get('require("rubric.config").get()')
+  MiniTest.expect.no_equality(private_use_strings(config_after({ preset = "nerd" })), {})
+  eq(config_after({}), defaults)
+  -- Nor does a preset change the defaults or the preset table.
+  config_after({ preset = "nerd", headings = { h1 = { glyph = "1 " } } })
+  eq(config_after({ preset = "nerd" }).headings.h1.glyph, vim.fn.nr2char(0xF0CA1) .. " ")
+  eq(child.lua_get('require("rubric.config").defaults.headings.h1.glyph'), "◉ ")
+end
+
+T["preset"]["rejects an unknown name and keeps the previous config"] = function()
+  local previous = config_after({ preset = "nerd", log_level = "debug" })
+  local invalid = { "fancy", "Nerd", "", 1, true, { "nerd" } }
+  for _, preset in ipairs(invalid) do
+    local res = child.lua(
+      [[
+        local ok, err = require("rubric").setup({ preset = ... })
+        return { ok = ok, err = err, config = require("rubric.config").get() }
+      ]],
+      { preset }
+    )
+    eq({ preset, res.ok }, { preset, nil })
+    expect_contains(res.err, 'preset: expected one of "unicode", "nerd", got ')
+    eq({ preset, res.config }, { preset, previous })
+  end
+  local notes = helpers.notifications(child)
+  eq(#notes, #invalid)
+  eq(notes[1].level, vim.log.levels.ERROR)
+  expect_contains(notes[1].msg, '[rubric] invalid config: preset: expected one of "unicode", "nerd", got fancy')
+end
+
+T["preset"]["rejects a code.label_icon that is not a boolean"] = function()
+  local previous = config_after({ preset = "nerd" })
+  local res = setup({ code = { label_icon = "always" } })
+  eq(res.ok, nil)
+  expect_contains(res.err, "code.label_icon: expected boolean, got string")
+  eq(child.lua_get('require("rubric.config").get()'), previous)
 end
 
 return T
