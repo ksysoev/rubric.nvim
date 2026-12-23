@@ -23,8 +23,8 @@ support, with extensions such as Mermaid diagrams and syntax-highlighted code
 blocks.
 
 This plugin is in early development: it renders headings, lists, checkboxes,
-block quotes, callouts, horizontal rules, code blocks, emphasis, inline code,
-links and images so far. See the roadmap:
+block quotes, callouts, horizontal rules, code blocks, tables, emphasis,
+inline code, links and images so far. See the roadmap:
 https://github.com/ksysoev/rubric.nvim/issues/1
 
 Requires Neovim >= 0.11, with its bundled tree-sitter parsers `markdown` and
@@ -278,6 +278,87 @@ Each kind has an `enabled` option, and its glyph and highlights are options:
 |rubric-config-emphasis|, |rubric-config-inline_code|, |rubric-config-links|
 and |rubric-config-images|.
 
+                                                               *rubric-tables*
+Tables ~
+A pipe table shows as a drawn table: a border around it and between its
+columns, a line under the header in place of the delimiter row, and every
+cell padded so that the columns line up, however the source is aligned. >
+
+    | Name | Qty |             ┌────────────┬─────┐
+    |:--|--:|                  │ Name       │ Qty │
+    | apple | 1 |              ├────────────┼─────┤
+    | watermelon | 120 |       │ apple      │   1 │
+                               │ watermelon │ 120 │
+                               └────────────┴─────┘
+<
+A column takes the alignment of its delimiter cell: `:--` left, `:-:`
+centered, `--:` right; `---` is shown left. The header's text takes the
+`RubricTableHeader` highlight.
+
+A column is as wide as its widest cell as the cell is shown: the markers and
+URLs the inline elements hide are not counted, the glyph of a link or an
+image is, and a wide character (CJK, most emoji) counts as two columns. An
+escaped pipe (`\|`) is part of its cell, and is shown as written. The width
+does not depend on the cursor: the columns stay when the cursor line shows
+its original text. Only the lines near a window are parsed (about 100 above
+and below it), so in a longer table the cells of the rows further away are
+measured as written, markup included, until a window comes near them: a
+column may get narrower then.
+
+The cursor line shows its original text, as everywhere; the other rows stay
+drawn. The top and bottom borders are lines of their own, above the header
+and below the last row, so they stay when the cursor is on those rows.
+Neovim cannot show a line above the first line of a buffer until the window
+is scrolled up (CTRL-Y): a table on line 1 seems to lack its top border.
+
+                                                          *rubric-tables-wrap*
+A table is left as text when it would not fit a window that has 'wrap' on:
+its rows would wrap, and the borders with them. Neovim wraps a line by all
+of its text, hidden parts included, and by what is added to it; so a table
+is drawn only when its drawn width, and every row's text with the padding
+and glyphs added to it (a row with a long hidden URL; the bar of a quote and
+the bullet of a list item before the row count too), fit the text width of
+the narrowest window that shows the buffer and wraps. A window that shows
+the ends of its lines ('list' with an `eol` in 'listchars') has one column
+less for it. The spaces written around a cell are its padding as far as
+they go, so a table that is aligned in the source needs nothing added. The
+choice is made again when a window is resized, when 'wrap' is set, and when
+the text of a window gets narrower or wider otherwise ('number',
+'signcolumn', 'foldcolumn', 'list'). With 'nowrap' a table is always drawn,
+however wide, and scrolls sideways with the text; Neovim scrolls a line by
+its text, so a row with hidden text left of the window's edge is then shown
+that much further right than the others.
+
+A row with fewer cells than the table has columns gets empty cells; the
+table has as many columns as its longest row, so the cells of a longer row
+are all shown. Rows may leave out the pipes at their ends: the borders are
+drawn there too. Without a delimiter row there is no table, and the text
+stays as written. So does a table tree-sitter cannot read (an empty cell
+written `||`), one whose rows do not all start at the same column, and one
+with a tab inside the text of a cell: a tab is as wide as its place on the
+screen makes it. (Tabs around the text of a cell are padding, and hidden.)
+A table tree-sitter reads only a part of stays as written too, all of it:
+one with a row of nothing but empty cells after its first body row (the rest
+is a parse error), and one with a body row of dashes such as `| - | - |`
+(read as the delimiter row of a second table).
+
+Tables are not drawn in a special buffer ('buftype' set) that is rendered
+because of its filetype, such as the floating windows of LSP hover and of
+diagnostics: those keep Neovim's own conceals (|rubric-window-options|),
+which the cells are not measured with, and are as high as their lines, with
+no room for the border lines. |:Rubric-enable| in such a buffer draws its
+tables.
+
+Tables in block quotes and list items are drawn after the quote's bars and
+the item's indentation; the border lines above and below are indented as
+far as those are shown, and carry no bar. A bullet or checkbox glyph that is
+wider or narrower than the text it stands for moves the first row of a
+table in a list item out of line with the rows under it: such a table is
+left as text. Cell text is never wrapped: a long cell makes a wide column.
+
+The border characters and the highlights are options, and `enabled = false`
+leaves tables as text: |rubric-config-tables|.
+
 Parsers ~
 rubric reads Markdown with the `markdown` and `markdown_inline` tree-sitter
 parsers Neovim ships. When one is missing, buffers stay as they are and one
@@ -472,15 +553,26 @@ Defaults: >lua
       inline_code = { enabled = true, highlight = "RubricInlineCode" },
       links = { enabled = true, glyph = "↗ ", highlight = "RubricLink" },
       images = { enabled = true, glyph = "▨ ", highlight = "RubricImage" },
+      tables = {
+        enabled = true,
+        border = {
+          top_left = "┌", top = "─", top_mid = "┬", top_right = "┐",
+          left = "├", horizontal = "─", mid = "┼", right = "┤",
+          bottom_left = "└", bottom = "─", bottom_mid = "┴",
+          bottom_right = "┘", vertical = "│",
+        },
+        highlight = "RubricTableBorder",
+        header_highlight = "RubricTableHeader",
+      },
       keymaps = { checkbox = "<C-Space>" },
     }
 <
 Tables merge: `headings = { h1 = { glyph = "# " } }` changes the level 1
 glyph only. Lists, like `filetypes`, `bullets.glyphs` and
 `checkboxes.cycle`, replace the default. Each of `bullets`, `checkboxes`,
-`quotes`, `callouts`, `rules`, `code`, `emphasis`, `inline_code`, `links`
-and `images` has `enabled` (boolean, default `true`): with `false` the
-element is left as text.
+`quotes`, `callouts`, `rules`, `code`, `emphasis`, `inline_code`, `links`,
+`images` and `tables` has `enabled` (boolean, default `true`): with `false`
+the element is left as text.
 
                                                               *rubric-presets*
 Presets ~
@@ -739,6 +831,26 @@ images ~
     • `highlight`: the highlight group of the glyph and the alt text,
       default `RubricImage`.
 
+                                                        *rubric-config-tables*
+tables ~
+    Pipe tables (|rubric-tables|):
+    • `enabled`: render them (boolean, default `true`).
+    • `border`: the characters of the border, a table that merges with the
+      defaults. Each is one character, and must take one screen column:
+      tables are left as text while one of them does not (a box-drawing
+      character with 'ambiwidth' set to "double", or after
+      |setcellwidths()|; set characters of one column then, e.g. ASCII):
+      `top_left`, `top`, `top_mid`, `top_right` (the top border: "┌─┬┐"),
+      `left`, `horizontal`, `mid`, `right` (the line under the header:
+      "├─┼┤"), `bottom_left`, `bottom`, `bottom_mid`, `bottom_right` (the
+      bottom border: "└─┴┘") and `vertical` (the left and right borders and
+      the ones between columns: "│"). A heavier line under the header:
+      `border = { left = "┝", horizontal = "━", mid = "┿", right = "┥" }`.
+    • `highlight`: the highlight group of the border, default
+      `RubricTableBorder`.
+    • `header_highlight`: the highlight group of the header cells' text,
+      default `RubricTableHeader`.
+
                                                       *rubric-config-keymaps*
 keymaps ~
     The keys of the editing helpers (|rubric-editing|), set in rendered
@@ -818,6 +930,8 @@ another group, or give it a `bg`, to change how inline code stands out.
   RubricCalloutCaution      DiagnosticError          `[!CAUTION]`
   RubricCode                ColorColumn              code block band
   RubricCodeLabel           @label                   code block language
+  RubricTableBorder         @punctuation.special     table border
+  RubricTableHeader         @markup.heading          table header text
 
 A callout group colors the callout's glyph, its title and the bars of its
 quote. `RubricCode` gives the band its background; a foreground in it would
