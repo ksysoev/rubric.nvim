@@ -605,7 +605,12 @@ The rules:
 • The ordered items after a new one are numbered on from it, to the end of
   that list. Nested lists and other lists keep their numbers.
 • A continuation and the text typed after it are one undo step.
-• `.` repeats only the text typed after a continuation, not the new line.
+• `.` after `o` or `O` starts a new item again, with the text typed in the
+  last one. The marker and the number are those of the line it is used on; on
+  a line that is no list item and no quote it adds a plain line. A count of
+  `.` is ignored.
+• `.` does not repeat the new line made by Enter: it repeats only the text
+  typed, on the cursor line.
 • A number has up to 9 digits. A line with a longer one is no list item.
 • Zeros before a number are kept: after `01.` comes `02.`.
 • Whitespace follows the marker of an item. A marker that ends the line is
