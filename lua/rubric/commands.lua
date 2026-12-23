@@ -183,10 +183,14 @@ M.register("checkbox", {
 })
 
 M.register("table", {
-  desc = "Align the table under the cursor, or every table in the range",
+  desc = "Align the table under the cursor, or every table in the range; move to its next or previous cell",
   impl = function(args, opts)
-    if args[1] ~= "align" or #args > 1 then
-      return nil, "usage: :Rubric table align"
+    local action = args[1]
+    if #args > 1 or not vim.list_contains({ "align", "next", "prev" }, action) then
+      return nil, "usage: :Rubric table align|next|prev"
+    end
+    if action ~= "align" then
+      return require("rubric.navigate").move(action == "next" and 1 or -1)
     end
     local first, last = vim.fn.line("."), vim.fn.line(".")
     if opts.range > 0 then
@@ -199,13 +203,13 @@ M.register("table", {
     return true
   end,
   complete = function(arglead, args)
-    -- `align` is the only action, and takes no argument.
+    -- The actions take no argument.
     if #args > 0 then
       return {}
     end
     return vim.tbl_filter(function(action)
       return vim.startswith(action, arglead)
-    end, { "align" })
+    end, { "align", "next", "prev" })
   end,
 })
 

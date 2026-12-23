@@ -132,6 +132,65 @@ local function read_cell(line, from, to)
   return { from = from, to = to, col = col, end_col = col + #text, text = text }
 end
 
+---Whether `line` has nothing but separators and whitespace from the byte column `col` on: a row
+---of empty cells.
+---@param line string
+---@param col integer
+---@return boolean
+local function has_empty_cells(line, col)
+  return line:find("^[|%s]*|[|%s]*$", col + 1) ~= nil
+end
+
+---The lines of a buffer with other text in the body rows tree-sitter cannot read: a row of empty
+---cells after the first body row is a parse error, and a row of dashes (`| - | - |`) is read as the
+---delimiter row of another table. A tree of the lines returned has all rows of the table, each on
+---its row and starting at its column. Read the table from the buffer with find(): it takes the
+---cells from the buffer's lines.
+---@param lines string[]
+---@return string[]|nil filled nil when there is no such row
+function M.fill_rows(lines)
+  local filled
+  -- The lines with a pipe right above, in the same quote and list item: how many, and whether a
+  -- delimiter row is among them. `indent` is where the text of the list item starts, if any.
+  local above, delimiter, depth, indent = 0, false, 0, 0
+  for index, line in ipairs(lines) do
+    local prefix, text = line:match("^([%s>]*)(.*)$")
+    local _, quotes = prefix:gsub(">", "")
+    if not text:find("|", 1, true) or text:find("^#+%s") then
+      -- A line with no pipe, or a heading: what follows is no row of a table above it.
+      above, delimiter, indent = 0, false, 0
+    else
+      local marker = text:match("^[-*+]%s+") or text:match("^%d+[.)]%s+")
+      if marker or quotes ~= depth or #prefix < indent then
+        above, delimiter = 0, false
+        indent = marker and #prefix + #marker or 0
+      elseif above == 0 and quotes == 0 and #prefix > 1 then
+        -- The table may be in a list item that starts above it: its text is indented by 2 at least.
+        indent = 2
+      end
+      local new
+      if text:find("^|[|%s]*$") then
+        local _, pipes = text:gsub("|", "")
+        new = "|" .. ("x|"):rep(math.max(pipes - 1, 1))
+      elseif above > 0 and text:find("-", 1, true) and text:find("^[|:%-%s]*$") then
+        -- The first one below a line is the delimiter row, any other one a body row.
+        if delimiter then
+          -- As long as the row, so that its pipes stay in place.
+          new = text:gsub("[:%-]", "x")
+        end
+        delimiter = true
+      end
+      if new then
+        filled = filled or vim.list_slice(lines)
+        filled[index] = prefix .. new
+      end
+      above = above + 1
+    end
+    depth = quotes
+  end
+  return filled
+end
+
 ---Read a row node. The cells are the text between the separators tree-sitter found, taken from
 ---the line: the range of a cell node holds some of the whitespace around the content.
 ---@param buf integer
@@ -149,6 +208,13 @@ local function read_row(buf, node, kind)
     if not child:named() and child:type() == "|" then
       local _, pipe_col = child:range()
       pipes[#pipes + 1] = pipe_col
+    end
+  end
+  -- The tree may be one of other text for such a row (fill_rows()).
+  if has_empty_cells(line, col) then
+    pipes = {}
+    for pipe in line:gmatch("()|") do
+      pipes[#pipes + 1] = pipe - 1
     end
   end
 

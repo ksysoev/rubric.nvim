@@ -377,19 +377,33 @@ end
 
 T["setup()"]["defaults of the editing options"] = function()
   local config = child.lua_get('require("rubric.config").get()')
-  eq(config.keymaps, { checkbox = "<C-Space>", list_enter = "<CR>", list_below = "o", list_above = "O" })
+  eq(config.keymaps, {
+    checkbox = "<C-Space>",
+    list_enter = "<CR>",
+    list_below = "o",
+    list_above = "O",
+    table_next = "<Tab>",
+    table_prev = "<S-Tab>",
+  })
   eq(config.checkboxes.cycle, { " ", "x" })
 end
 
 T["setup()"]["merges the editing options"] = function()
   local config = child.lua([[
       require("rubric").setup({
-        keymaps = { checkbox = false, list_enter = "<S-CR>", list_above = false },
+        keymaps = { checkbox = false, list_enter = "<S-CR>", list_above = false, table_prev = false },
         checkboxes = { cycle = { " ", "x", "-" } },
       })
       return require("rubric.config").get()
     ]])
-  eq(config.keymaps, { checkbox = false, list_enter = "<S-CR>", list_below = "o", list_above = false })
+  eq(config.keymaps, {
+    checkbox = false,
+    list_enter = "<S-CR>",
+    list_below = "o",
+    list_above = false,
+    table_next = "<Tab>",
+    table_prev = false,
+  })
   -- A list replaces the default.
   eq(config.checkboxes.cycle, { " ", "x", "-" })
   eq(config.checkboxes.enabled, true)
@@ -403,10 +417,14 @@ T["setup()"]["rejects a key that is not a string or false and keeps the previous
   expect_contains(res.err, "keymaps.checkbox")
   expect_contains(res.err, "a key (as in a mapping's left side), or false for no key")
   eq(res.log_level, "debug")
-  eq(
-    child.lua_get('require("rubric.config").get().keymaps'),
-    { checkbox = "<C-Space>", list_enter = "<CR>", list_below = "o", list_above = "O" }
-  )
+  eq(child.lua_get('require("rubric.config").get().keymaps'), {
+    checkbox = "<C-Space>",
+    list_enter = "<CR>",
+    list_below = "o",
+    list_above = "O",
+    table_next = "<Tab>",
+    table_prev = "<S-Tab>",
+  })
   local notes = helpers.notifications(child)
   eq(#notes, 1)
   eq(notes[1].level, vim.log.levels.ERROR)
@@ -437,6 +455,8 @@ T["validate()"]["checks the editing options"] = function()
     { keymaps = { list_enter = "" } },
     { keymaps = { list_below = 1 } },
     { keymaps = { list_above = { "O" } } },
+    { keymaps = { table_next = 1 } },
+    { keymaps = { table_prev = true } },
     { checkboxes = { cycle = {} } },
     { checkboxes = { cycle = "x" } },
     { checkboxes = { cycle = { " ", 1 } } },
@@ -458,6 +478,7 @@ T["validate()"]["checks the editing options"] = function()
     { keymaps = { checkbox = false } },
     { keymaps = { checkbox = "<leader>x" } },
     { keymaps = { list_enter = false, list_below = false, list_above = false } },
+    { keymaps = { table_next = false, table_prev = "<C-h>" } },
     { keymaps = { list_enter = "<S-CR>", list_below = "<leader>o", list_above = "<leader>O" } },
     { checkboxes = { cycle = { "x" } } },
     { checkboxes = { cycle = { " ", "x", "-", "wip" } } },

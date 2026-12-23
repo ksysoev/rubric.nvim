@@ -132,6 +132,8 @@ local M = {}
 ---@field list_enter string|false in Insert mode, continue the list item or quote of the cursor line
 ---@field list_below string|false start a new list item or quote line below the cursor line
 ---@field list_above string|false start a new list item or quote line above the cursor line
+---@field table_next string|false in a table, move to the next cell; adds a row after the last one
+---@field table_prev string|false in a table, move to the previous cell
 
 ---@class rubric.Config
 ---@field log_level string|integer log level name or vim.log.levels number
@@ -259,7 +261,14 @@ M.defaults = {
     highlight = "RubricTableBorder",
     header_highlight = "RubricTableHeader",
   },
-  keymaps = { checkbox = "<C-Space>", list_enter = "<CR>", list_below = "o", list_above = "O" },
+  keymaps = {
+    checkbox = "<C-Space>",
+    list_enter = "<CR>",
+    list_below = "o",
+    list_above = "O",
+    table_next = "<Tab>",
+    table_prev = "<S-Tab>",
+  },
 }
 
 ---The callout types, in the order GitHub documents them. Each is a key of `callouts`.
@@ -530,6 +539,8 @@ M.schema["keymaps.checkbox"] = { type = validate_key, desc = KEY_DESC }
 M.schema["keymaps.list_enter"] = { type = validate_key, desc = KEY_DESC }
 M.schema["keymaps.list_below"] = { type = validate_key, desc = KEY_DESC }
 M.schema["keymaps.list_above"] = { type = validate_key, desc = KEY_DESC }
+M.schema["keymaps.table_next"] = { type = validate_key, desc = KEY_DESC }
+M.schema["keymaps.table_prev"] = { type = validate_key, desc = KEY_DESC }
 
 ---@type rubric.Config|nil
 local current

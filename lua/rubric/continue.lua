@@ -205,7 +205,7 @@ end
 ---@param line string
 ---@param col integer 0-based, in bytes
 ---@return boolean
-local function abbreviated(line, col)
+function M.abbreviated(line, col)
   local word = line:sub(1, col):match("%S+$")
   if not word then
     return false
@@ -395,7 +395,7 @@ function M.enter(step)
   local keys
   if menu then
     keys = "<C-y><Cmd>lua require('rubric.continue').enter('closed')<CR>"
-  elseif step ~= "expanded" and mode == "i" and abbreviated(line, col) then
+  elseif step ~= "expanded" and mode == "i" and M.abbreviated(line, col) then
     keys = "<C-]><Cmd>lua require('rubric.continue').enter('expanded')<CR>"
   end
   if keys then

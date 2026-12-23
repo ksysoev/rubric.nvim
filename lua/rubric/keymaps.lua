@@ -14,6 +14,7 @@ local M = {}
 ---@field modes string[] the modes the key is mapped in
 ---@field desc string what the key does, for the mapping's description
 ---@field key? string the built-in key the helper stands for, which fallback() feeds
+---@field moves? boolean fallback() feeds the key the helper was moved to, when it was, and not `key`; and a key that types text is not mapped in Insert mode
 
 ---The editing helpers, by their key in the `keymaps` option.
 ---@type table<string, rubric.keymaps.Helper>
@@ -36,6 +37,20 @@ M.helpers = {
     modes = { "n" },
     key = "O",
     desc = "new list item above",
+  },
+  table_next = {
+    plug = "<Plug>(rubric-table-next)",
+    modes = { "n", "i" },
+    key = "<Tab>",
+    moves = true,
+    desc = "next table cell",
+  },
+  table_prev = {
+    plug = "<Plug>(rubric-table-prev)",
+    modes = { "n", "i" },
+    key = "<S-Tab>",
+    moves = true,
+    desc = "previous table cell",
   },
 }
 
@@ -101,22 +116,43 @@ local function fallback_plug(name)
   return ("<Plug>(rubric-fallback-%s)"):format(name)
 end
 
----Where the key of the mapping `map` ends at the start of its own right side, as in
----`imap <CR> <CR>!`: Vim does not map that key again, the rest it does.
----@param map table<string, any> a mapping as maparg() gives it
----@return integer|nil len the length of the key in the right side; nil when it does not start with it
-local function own_key_end(map)
-  -- What an expression or a Lua function returns is not known before it runs.
-  if map.noremap ~= 0 or map.expr ~= 0 or map.callback or not map.rhs then
-    return nil
-  end
-  -- The right side is spelled as it was typed (`<CR>`), the key is compared as Neovim reads it.
-  for len = 1, #map.rhs do
-    if termcodes(map.rhs:sub(1, len)) == map.lhsraw then
+---The private `<Plug>` mapping for the key itself in a copied mapping, see copy_map().
+---@param name string the helper's key in the `keymaps` option
+---@return string
+local function key_plug(name)
+  return ("<Plug>(rubric-key-%s)"):format(name)
+end
+
+---Where the key `raw` ends at the start of `keys`, as in `imap <CR> <CR>!`: Vim does not map that
+---key again, the rest it does.
+---@param keys string spelled as in a mapping (`<CR>`)
+---@param raw string the key as Neovim reads it
+---@return integer|nil len the length of the key in `keys`; nil when they do not start with it
+local function own_key_end(keys, raw)
+  for len = 1, #keys do
+    if termcodes(keys:sub(1, len)) == raw then
       return len
     end
   end
   return nil
+end
+
+---What a copied expression mapping returned, with its own key at the start, which Vim does not
+---map again, replaced by the private `<Plug>` mapping for it. Called by the copy (copy_map()).
+---@param name string the helper's key in the `keymaps` option
+---@param raw string the key as Neovim reads it
+---@param spelled boolean the keys are spelled as in a mapping; else they are as Neovim reads them
+---@param keys any what the mapping returned
+---@return any
+function M.own_key(name, raw, spelled, keys)
+  if type(keys) ~= "string" then
+    return keys
+  end
+  if spelled then
+    local len = own_key_end(keys, raw)
+    return len and key_plug(name) .. keys:sub(len + 1) or keys
+  end
+  return vim.startswith(keys, raw) and termcodes(key_plug(name)) .. keys:sub(#raw + 1) or keys
 end
 
 ---Set a copy of the global mapping `map` on the key `lhs`, in `mode` only. The copy does all
@@ -129,19 +165,44 @@ end
 ---@return boolean ok
 local function copy_map(map, lhs, mode, name)
   local copy = vim.deepcopy(map)
-  local len = own_key_end(map)
-  if len then
+  if map.noremap == 0 then
     -- Under another key the right side would be mapped from its start, back to rubric's key.
-    local key = ("<Plug>(rubric-key-%s)"):format(name)
-    if not pcall(vim.api.nvim_set_keymap, mode, key, map.lhs, { noremap = true }) then
+    if not pcall(vim.api.nvim_set_keymap, mode, key_plug(name), map.lhs, { noremap = true }) then
       return false
     end
-    copy.rhs = key .. map.rhs:sub(len + 1)
+    local spelled = map.replace_keycodes == 1
+    if map.expr == 1 and map.callback then
+      copy.callback = function()
+        return M.own_key(name, map.lhsraw, spelled, map.callback())
+      end
+    elseif map.expr == 1 then
+      -- Still an expression of the script that made the mapping, with its `s:` functions.
+      copy.rhs = ("v:lua.require'rubric.keymaps'.own_key('%s', \"%s\", v:%s, (%s))"):format(
+        name,
+        map.lhsraw:gsub(".", function(char)
+          return ("\\x%02x"):format(char:byte())
+        end),
+        spelled and "true" or "false",
+        map.rhs
+      )
+    elseif map.rhs then
+      local len = own_key_end(map.rhs, map.lhsraw)
+      copy.rhs = len and key_plug(name) .. map.rhs:sub(len + 1) or map.rhs
+    end
   end
   copy.lhs = lhs
   copy.lhsraw = termcodes(lhs)
   copy.lhsrawalt = nil
   return (pcall(vim.fn.mapset, mode, false, copy))
+end
+
+---Whether a key starts with a character that is text in Insert mode, as `<leader>` mostly does.
+---@param raw string|nil the key as Neovim reads it
+---@return boolean
+local function types_text(raw)
+  local byte = raw and raw:byte() or 0
+  -- 0x7f is <BS> in some terminals, 0x80 starts a special key; from 0xc2 on UTF-8 characters.
+  return (byte >= 0x20 and byte < 0x7f) or byte >= 0xc2
 end
 
 ---Tell the user, once per key, that the key of the helper `name` could not be mapped.
@@ -235,7 +296,11 @@ function M.apply(buf)
           -- `<leader>` is read when the key is set: keep the key itself, so remove() finds
           -- it after a change of `mapleader`.
           local own = buffer_map(buf, mode, lhs) or {}
-          maps[#maps + 1] = { name = name, mode = mode, lhs = own.lhs or lhs, raw = own.lhsraw, plug = helper.plug }
+          if mode == "i" and helper.moves and types_text(own.lhsraw) then
+            vim.keymap.del(mode, own.lhs, { buffer = buf })
+          else
+            maps[#maps + 1] = { name = name, mode = mode, lhs = own.lhs or lhs, raw = own.lhsraw, plug = helper.plug }
+          end
         end
       end
     end
@@ -243,20 +308,42 @@ function M.apply(buf)
   applied[buf] = maps
 end
 
----The global mapping of the key of `map` in its mode, copied to a private `<Plug>` mapping. It
----is looked up when the key is pressed: a plugin loaded later may have set it after rubric's.
+---The mapping apply() set in the current buffer for the helper `name`, in the current mode.
+---@param name string the helper's key in the `keymaps` option
+---@return rubric.keymaps.Applied|nil
+local function applied_map(name)
+  -- Replace mode has the mappings of Insert mode.
+  local mode = vim.api.nvim_get_mode().mode:sub(1, 1) == "n" and "n" or "i"
+  for _, entry in ipairs(applied[vim.api.nvim_get_current_buf()] or {}) do
+    if entry.name == name and entry.mode == mode then
+      return entry
+    end
+  end
+  return nil
+end
+
+---The global mapping of the key of `map` in its mode. It is looked up when the key is pressed: a
+---plugin loaded later may have set it after rubric's.
 ---@param map rubric.keymaps.Applied
----@return string|nil plug the `<Plug>` mapping to feed; nil when the key has no global mapping
-local function global_fallback(map)
+---@return table<string, any>|nil global as maparg() gives it; nil when the key has none
+local function global_map(map)
   for _, global in ipairs(vim.api.nvim_get_keymap(map.mode)) do
     local same = map.raw ~= nil and (global.lhsraw == map.raw or global.lhsrawalt == map.raw)
     -- A global mapping to the helper itself would only come back here.
     if same and global.rhs ~= map.plug then
-      local plug = fallback_plug(map.name)
-      return copy_map(global, plug, map.mode, map.name) and plug or nil
+      return global
     end
   end
   return nil
+end
+
+---The global mapping, in the current mode, of the key rubric set in the current buffer for the
+---helper `name`: what fallback() runs.
+---@param name string the helper's key in the `keymaps` option
+---@return table<string, any>|nil map as maparg() gives it; nil when there is none
+function M.other_mapping(name)
+  local map = applied_map(name)
+  return map and global_map(map)
 end
 
 ---Do what the key of the helper `name` does without rubric, in the current buffer: run a global
@@ -267,26 +354,25 @@ end
 ---@param name string the helper's key in the `keymaps` option
 function M.fallback(name)
   local helper = M.helpers[name]
-  local mode = helper.modes[1]
+  local map = applied_map(name)
+  local global = map and global_map(map)
   local plug
-  for _, entry in ipairs(applied[vim.api.nvim_get_current_buf()] or {}) do
-    if entry.name == name and entry.mode == mode then
-      plug = global_fallback(entry)
-    end
+  if map and global and copy_map(global, fallback_plug(name), map.mode, name) then
+    plug = fallback_plug(name)
   end
 
   -- Fed last, so read first: the keys are the one Normal mode command of CTRL-O in Insert mode,
   -- as the helper was.
   local now = vim.api.nvim_get_mode().mode
   local keys = now:sub(1, 2) == "ni" and termcodes("<C-o>") or ""
-  if mode == "n" and vim.v.count > 0 then
+  if now:sub(1, 1) == "n" and vim.v.count > 0 then
     keys = keys .. tostring(vim.v.count)
   end
   if plug then
     vim.api.nvim_feedkeys(termcodes(plug), "im", false)
   else
-    -- The built-in key, also for a helper moved to another key.
-    local key = termcodes(helper.key --[[@as string]])
+    -- The built-in key, also for a helper moved to another key, unless it is to act as that one.
+    local key = helper.moves and map and map.raw or termcodes(helper.key --[[@as string]])
     if (now == "i" or now == "R" or now == "Rv") and vim.fn.pumvisible() == 0 then
       -- A typed key expands the abbreviation before the cursor, a fed one does not: CTRL-]
       -- does. With the popup menu it would end the completion, and after CTRL-X it starts one.

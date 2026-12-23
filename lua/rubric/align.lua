@@ -253,11 +253,12 @@ end
 ---renders has a parser, which only parses what changed. Any other buffer is parsed from its text:
 ---a buffer parser made for it here would stay with the buffer, with nothing to drop it.
 ---@param buf integer
+---@param lines? string[] the text to parse in place of the buffer's (tables.fill_rows())
 ---@return TSNode|nil root
 ---@return string|nil err
-local function get_root(buf)
+function M.root(buf, lines)
   local render = require("rubric.render")
-  if require("rubric.attach").is_enabled(buf) then
+  if not lines and require("rubric.attach").is_enabled(buf) then
     local root = render.root(buf)
     if root then
       return root
@@ -267,7 +268,7 @@ local function get_root(buf)
   if not ok then
     return nil, err
   end
-  local text = table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), "\n") .. "\n"
+  local text = table.concat(lines or vim.api.nvim_buf_get_lines(buf, 0, -1, false), "\n") .. "\n"
   local parsed, trees = pcall(function()
     return vim.treesitter.get_string_parser(text, "markdown"):parse()
   end)
@@ -276,6 +277,27 @@ local function get_root(buf)
     return nil, "cannot parse the buffer"
   end
   return trees[1]:root()
+end
+
+---The layout of each row of `tbl`, with the text the rows have in `buf`, and the rows whose text
+---changes.
+---@param buf integer
+---@param tbl rubric.tables.Table
+---@return rubric.align.Layout[] layouts
+---@return rubric.align.Change[] changed
+local function lay_out_table(buf, tbl)
+  local lines = {}
+  for index, row in ipairs(tbl.rows) do
+    lines[index] = vim.api.nvim_buf_get_lines(buf, row.row, row.row + 1, false)[1] or ""
+  end
+  local layouts = lay_out_rows(tbl, lines)
+  local changed = {}
+  for index, layout in ipairs(layouts) do
+    if #layout.edits > 0 then
+      changed[#changed + 1] = { row = tbl.rows[index], layout = layout }
+    end
+  end
+  return layouts, changed
 end
 
 ---The rows to align of the tables of `buf` that have a row between the rows `first` and `last`
@@ -287,7 +309,7 @@ end
 ---@return rubric.align.Change[]|nil changes the rows whose text changes; nil with `err`
 ---@return integer|string count the number of tables that change, or the error
 local function find_changes(buf, first, last)
-  local root, err = get_root(buf)
+  local root, err = M.root(buf)
   if not root then
     return nil, err or "cannot parse the buffer"
   end
@@ -297,17 +319,7 @@ local function find_changes(buf, first, last)
   for _, tbl in ipairs(require("rubric.tables").find(root, buf, first, last)) do
     if not tbl.broken then
       readable = true
-      local lines = {}
-      for index, row in ipairs(tbl.rows) do
-        lines[index] = vim.api.nvim_buf_get_lines(buf, row.row, row.row + 1, false)[1] or ""
-      end
-      local layouts = lay_out_rows(tbl, lines)
-      local changed = {}
-      for index, layout in ipairs(layouts) do
-        if #layout.edits > 0 then
-          changed[#changed + 1] = { row = tbl.rows[index], layout = layout }
-        end
-      end
+      local layouts, changed = lay_out_table(buf, tbl)
       if #changed > 0 and stays_readable(tbl, layouts) then
         count = count + 1
         vim.list_extend(changes, changed)
@@ -346,6 +358,17 @@ local function apply(buf, changes)
     -- A column past the end of the line is the last one in Normal mode.
     vim.api.nvim_win_set_cursor(win, { cursor[1], new_col })
   end
+end
+
+---Align `tbl`, as it was read from `buf` just now, whatever tree-sitter makes of the result. The
+---cursor of the current window stays in its cell.
+---@param buf integer
+---@param tbl rubric.tables.Table
+---@return rubric.align.Layout[] layouts the layout of each of its rows
+function M.align_table(buf, tbl)
+  local layouts, changed = lay_out_table(buf, tbl)
+  apply(buf, changed)
+  return layouts
 end
 
 ---Align the tables of `buf` that have a row in the lines `first` to `last`, as one change (one
