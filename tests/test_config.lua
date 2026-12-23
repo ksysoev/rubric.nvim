@@ -173,6 +173,7 @@ T["setup()"]["defaults of the code block options"] = function()
     label_icon = false,
     highlight = "RubricCode",
     label_highlight = "RubricCodeLabel",
+    syntax_fallback = true,
   })
   eq(aliases.sh, "bash")
   eq(aliases.js, "javascript")
@@ -187,18 +188,49 @@ end
 T["setup()"]["merges the code block options"] = function()
   local config = child.lua([[
       require("rubric").setup({
-        code = { width = "block", label = false, aliases = { sh = false, js = "typescript", mine = "lua" } },
+        code = {
+          width = "block",
+          label = false,
+          syntax_fallback = false,
+          aliases = { sh = false, js = "typescript", mine = "lua" },
+        },
       })
       return require("rubric.config").get()
     ]])
   eq(config.code.width, "block")
   eq(config.code.label, false)
+  eq(config.code.syntax_fallback, false)
   eq(config.code.highlight, "RubricCode")
   -- The user's aliases are added to the defaults; false stays, and marks a removed one.
   eq(config.code.aliases.sh, false)
   eq(config.code.aliases.js, "typescript")
   eq(config.code.aliases.mine, "lua")
   eq(config.code.aliases.zsh, "bash")
+  eq(helpers.notifications(child), {})
+end
+
+T["setup()"]["defaults of the Mermaid options"] = function()
+  eq(child.lua_get('require("rubric.config").get().mermaid'), {
+    enabled = true,
+    node_highlight = "RubricMermaidNode",
+    text_highlight = "RubricMermaidText",
+    edge_highlight = "RubricMermaidEdge",
+    hint_highlight = "RubricMermaidHint",
+  })
+end
+
+T["setup()"]["merges the Mermaid options"] = function()
+  local config = child.lua([[
+      require("rubric").setup({ mermaid = { enabled = false, edge_highlight = "Comment" } })
+      return require("rubric.config").get()
+    ]])
+  eq(config.mermaid, {
+    enabled = false,
+    node_highlight = "RubricMermaidNode",
+    text_highlight = "RubricMermaidText",
+    edge_highlight = "Comment",
+    hint_highlight = "RubricMermaidHint",
+  })
   eq(helpers.notifications(child), {})
 end
 
@@ -232,10 +264,13 @@ T["setup()"]["rejects a list where a table of options is expected and keeps the 
     { name = "rules", opts = { rules = { "x" } }, path = "rules" },
     { name = "code", opts = { code = { "x" } }, path = "code" },
     { name = "code.aliases", opts = { code = { aliases = { "bash" } } }, path = "code.aliases" },
+    { name = "mermaid", opts = { mermaid = { "x" } }, path = "mermaid" },
     { name = "emphasis", opts = { emphasis = { "x" } }, path = "emphasis" },
     { name = "inline_code", opts = { inline_code = { "x" } }, path = "inline_code" },
     { name = "links", opts = { links = { "x" } }, path = "links" },
     { name = "images", opts = { images = { "x" } }, path = "images" },
+    { name = "tables", opts = { tables = { "x" } }, path = "tables" },
+    { name = "tables.border", opts = { tables = { border = { "│" } } }, path = "tables.border" },
   }
 
   local previous = child.lua([[
@@ -274,6 +309,43 @@ T["setup()"]["defaults of the inline options"] = function()
   eq(config.inline_code, { enabled = true, highlight = "RubricInlineCode" })
   eq(config.links, { enabled = true, glyph = "↗ ", highlight = "RubricLink" })
   eq(config.images, { enabled = true, glyph = "▨ ", highlight = "RubricImage" })
+end
+
+T["setup()"]["defaults and merge of the table options"] = function()
+  local border = {
+    top_left = "┌",
+    top = "─",
+    top_mid = "┬",
+    top_right = "┐",
+    left = "├",
+    horizontal = "─",
+    mid = "┼",
+    right = "┤",
+    bottom_left = "└",
+    bottom = "─",
+    bottom_mid = "┴",
+    bottom_right = "┘",
+    vertical = "│",
+  }
+  eq(child.lua_get('require("rubric.config").get()').tables, {
+    enabled = true,
+    border = border,
+    highlight = "RubricTableBorder",
+    header_highlight = "RubricTableHeader",
+  })
+  -- Every part of the border has a schema entry and a default.
+  local parts = child.lua_get('require("rubric.config").TABLE_BORDER_PARTS')
+  table.sort(parts)
+  local keys = vim.tbl_keys(border)
+  table.sort(keys)
+  eq(parts, keys)
+  local config = child.lua([[
+      require("rubric").setup({ tables = { border = { vertical = "┃" }, header_highlight = "Title" } })
+      return require("rubric.config").get()
+    ]])
+  border.vertical = "┃"
+  eq(config.tables, { enabled = true, border = border, highlight = "RubricTableBorder", header_highlight = "Title" })
+  eq(helpers.notifications(child), {})
 end
 
 T["setup()"]["merges the inline options"] = function()
@@ -486,6 +558,8 @@ T["validate()"]["checks the code block options"] = function()
     { code = { label_icon = 1 } },
     { code = { highlight = 1 } },
     { code = { label_highlight = false } },
+    { code = { syntax_fallback = "yes" } },
+    { code = { syntax_fallback = 1 } },
     { code = { aliases = "sh" } },
     { code = { aliases = { sh = 1 } } },
     { code = { aliases = { sh = "" } } },
@@ -507,6 +581,7 @@ T["validate()"]["checks the code block options"] = function()
     { code = { width = "full" } },
     { code = { label_icon = true } },
     { code = { label_icon = false } },
+    { code = { syntax_fallback = false } },
     { code = { aliases = { sh = false, objective_c = "objc", F90 = "fortran" } } },
     { code = {} },
     { code = { aliases = {} } },
@@ -516,6 +591,43 @@ T["validate()"]["checks the code block options"] = function()
   end
 
   eq(validate({ code = { icon = true, aliases = { sh = "bash" } } }).unknown, { "code.icon" })
+end
+
+T["validate()"]["checks the Mermaid options"] = function()
+  local function validate(opts)
+    return child.lua(
+      [[
+        local ok, err, unknown = require("rubric.config").validate(...)
+        return { ok = ok, err = err, unknown = unknown }
+      ]],
+      { opts }
+    )
+  end
+
+  local invalid = {
+    { mermaid = true },
+    { mermaid = { enabled = "yes" } },
+    { mermaid = { node_highlight = 1 } },
+    { mermaid = { text_highlight = false } },
+    { mermaid = { edge_highlight = {} } },
+    { mermaid = { hint_highlight = 0 } },
+  }
+  for _, opts in ipairs(invalid) do
+    local res = validate(opts)
+    eq({ opts, res.ok }, { opts, false })
+    eq(res.unknown, {})
+  end
+  expect_contains(validate({ mermaid = { enabled = "yes" } }).err, "mermaid.enabled")
+
+  local valid = {
+    { mermaid = {} },
+    { mermaid = { enabled = false } },
+    { mermaid = { node_highlight = "A", text_highlight = "B", edge_highlight = "C", hint_highlight = "D" } },
+  }
+  for _, opts in ipairs(valid) do
+    eq(validate(opts), { ok = true, unknown = {} })
+  end
+  eq(validate({ mermaid = { theme = "dark" } }).unknown, { "mermaid.theme" })
 end
 
 T["validate()"]["returns ok, the first error and the unknown paths"] = function()
@@ -564,6 +676,23 @@ T["validate()"]["returns ok, the first error and the unknown paths"] = function(
     }),
     { ok = true, unknown = { "emphasis.underline", "images.size", "inline_code.glyph", "links.icon" } }
   )
+  -- The table options: a part of the border is one character (its width on the screen is checked
+  -- when a table is drawn).
+  eq(validate({ tables = false }).ok, false)
+  eq(validate({ tables = { enabled = 1 } }).ok, false)
+  eq(validate({ tables = { highlight = {} } }).ok, false)
+  eq(validate({ tables = { header_highlight = 1 } }).ok, false)
+  eq(validate({ tables = { border = "single" } }).ok, false)
+  for _, part in ipairs({ "", "--", 1 }) do
+    local border = validate({ tables = { border = { top = part } } })
+    eq({ part, border.ok }, { part, false })
+    expect_contains(border.err, "tables.border.top: expected one character")
+  end
+  eq(validate({ tables = { border = { top = "═", mid = "╬", left = "漢" } } }), { ok = true, unknown = {} })
+  eq(validate({ tables = { border = { diagonal = "x" }, width = 1 } }), {
+    ok = true,
+    unknown = { "tables.border.diagonal", "tables.width" },
+  })
   -- Unknown options are reported even when another option is invalid.
   local res = validate({ log_level = "loud", x = 1 })
   eq(res.ok, false)

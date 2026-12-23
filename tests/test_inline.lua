@@ -233,6 +233,8 @@ T["renders inline elements inside a heading"] = function()
 end
 
 T["renders emphasis inside a table cell"] = function()
+  -- Without the table's own marks (tests/test_tables.lua has the cells of a drawn table).
+  child.lua("require('rubric').setup({ tables = { enabled = false } })")
   open_lines({ "| a | *b* |", "|---|-----|", "| `c` | d |" })
   eq(marks(0), { "6-7 conceal", "8-9 conceal", "6-9 RubricItalic" })
   eq(marks(2), { "2-3 conceal", "3-4 RubricInlineCode", "4-5 conceal" })

@@ -73,7 +73,15 @@ local M = {}
 ---@field label_icon boolean show the language's icon before the label, when an icon plugin is installed
 ---@field highlight string highlight group of the band
 ---@field label_highlight string highlight group of the language label
+---@field syntax_fallback boolean color a block whose language has no parser with Vim's regex syntax
 ---@field aliases table<string, string|false> info-string language to tree-sitter parser; false removes a default
+
+---@class rubric.config.Mermaid
+---@field enabled boolean draw the Mermaid diagrams rubric supports as text
+---@field node_highlight string highlight group of the boxes
+---@field text_highlight string highlight group of the text in the boxes
+---@field edge_highlight string highlight group of the lines and arrowheads
+---@field hint_highlight string highlight group of the reason a diagram is not drawn
 
 ---@class rubric.config.Emphasis
 ---@field enabled boolean render emphasis
@@ -95,6 +103,28 @@ local M = {}
 ---@field glyph string shown before the image's alt text
 ---@field highlight string highlight group of the glyph and the alt text
 
+---The characters of a table's border: each is one character, which must take one screen column
+---(a table is left as text while one does not).
+---@class rubric.config.TableBorder
+---@field top_left string
+---@field top string the top border
+---@field top_mid string where the top border meets a column border
+---@field top_right string
+---@field left string where the line under the header meets the left border
+---@field horizontal string the line under the header
+---@field mid string where the line under the header crosses a column border
+---@field right string where the line under the header meets the right border
+---@field bottom_left string
+---@field bottom string the bottom border
+---@field bottom_mid string where the bottom border meets a column border
+---@field bottom_right string
+---@field vertical string the left and right borders, and the ones between columns
+
+---@class rubric.config.Tables
+---@field enabled boolean render tables
+---@field border rubric.config.TableBorder
+---@field highlight string highlight group of the border
+---@field header_highlight string highlight group of the header cells' text
 ---The key of each editing helper: the left side of a mapping, or `false` for no key.
 ---@class rubric.config.Keymaps
 ---@field checkbox string|false toggle the checkbox of a list item
@@ -114,10 +144,12 @@ local M = {}
 ---@field callouts rubric.config.Callouts GitHub callouts (`> [!NOTE]`)
 ---@field rules rubric.config.Rules horizontal rules
 ---@field code rubric.config.Code fenced and indented code blocks
+---@field mermaid rubric.config.Mermaid Mermaid diagrams, drawn as text
 ---@field emphasis rubric.config.Emphasis italic, bold and strikethrough text
 ---@field inline_code rubric.config.InlineCode inline code
 ---@field links rubric.config.Links links, reference links and autolinks
 ---@field images rubric.config.Images images, shown as their alt text
+---@field tables rubric.config.Tables pipe tables
 ---@field keymaps rubric.config.Keymaps keys of the editing helpers, set in rendered buffers
 
 ---@type rubric.Config
@@ -161,6 +193,7 @@ M.defaults = {
     label_icon = false,
     highlight = "RubricCode",
     label_highlight = "RubricCodeLabel",
+    syntax_fallback = true,
     -- Names people write after a fence that are not the name of the parser. The parsers are named
     -- as nvim-treesitter names them.
     aliases = {
@@ -185,6 +218,13 @@ M.defaults = {
       docker = "dockerfile",
     },
   },
+  mermaid = {
+    enabled = true,
+    node_highlight = "RubricMermaidNode",
+    text_highlight = "RubricMermaidText",
+    edge_highlight = "RubricMermaidEdge",
+    hint_highlight = "RubricMermaidHint",
+  },
   emphasis = {
     enabled = true,
     italic = "RubricItalic",
@@ -194,11 +234,48 @@ M.defaults = {
   inline_code = { enabled = true, highlight = "RubricInlineCode" },
   links = { enabled = true, glyph = "↗ ", highlight = "RubricLink" },
   images = { enabled = true, glyph = "▨ ", highlight = "RubricImage" },
+  tables = {
+    enabled = true,
+    border = {
+      top_left = "┌",
+      top = "─",
+      top_mid = "┬",
+      top_right = "┐",
+      left = "├",
+      horizontal = "─",
+      mid = "┼",
+      right = "┤",
+      bottom_left = "└",
+      bottom = "─",
+      bottom_mid = "┴",
+      bottom_right = "┘",
+      vertical = "│",
+    },
+    highlight = "RubricTableBorder",
+    header_highlight = "RubricTableHeader",
+  },
   keymaps = { checkbox = "<C-Space>", list_enter = "<CR>", list_below = "o", list_above = "O" },
 }
 
 ---The callout types, in the order GitHub documents them. Each is a key of `callouts`.
 M.CALLOUT_TYPES = { "note", "tip", "important", "warning", "caution" }
+
+---The parts of a table's border. Each is a key of `tables.border`.
+M.TABLE_BORDER_PARTS = {
+  "top_left",
+  "top",
+  "top_mid",
+  "top_right",
+  "left",
+  "horizontal",
+  "mid",
+  "right",
+  "bottom_left",
+  "bottom",
+  "bottom_mid",
+  "bottom_right",
+  "vertical",
+}
 
 ---@alias rubric.config.Validator string|string[]|fun(v: any): boolean, string?
 
@@ -303,6 +380,14 @@ local function validate_alias(v)
   return validate_nonempty_string(v) or v == false
 end
 
+-- A part of a table's border: one character (a separator is concealed with its part, which
+-- Neovim takes one character for). It must also take one screen column, which is not checked
+-- here: that depends on 'ambiwidth' and setcellwidths(), which may be set after setup(). A table
+-- is left as text while a part is wider (lua/rubric/elements/tables.lua).
+local function validate_border_part(v)
+  return type(v) == "string" and vim.fn.strcharlen(v) == 1
+end
+
 ---Schema keyed by dotted path. A `*` segment matches any key, e.g. "filetypes.*".
 ---@type table<string, rubric.config.SchemaEntry>
 M.schema = {
@@ -384,6 +469,7 @@ M.schema["code.label"] = { type = "boolean" }
 M.schema["code.label_icon"] = { type = "boolean" }
 M.schema["code.highlight"] = { type = "string" }
 M.schema["code.label_highlight"] = { type = "string" }
+M.schema["code.syntax_fallback"] = { type = "boolean" }
 M.schema["code.aliases"] = {
   type = validate_aliases,
   desc = "a table of aliases, not a list, whose keys are made of letters, digits and _",
@@ -392,6 +478,13 @@ M.schema["code.aliases.*"] = {
   type = validate_alias,
   desc = "the name of a tree-sitter parser, or false to remove the alias",
 }
+
+M.schema.mermaid = { type = validate_options, desc = OPTIONS_DESC }
+M.schema["mermaid.enabled"] = { type = "boolean" }
+M.schema["mermaid.node_highlight"] = { type = "string" }
+M.schema["mermaid.text_highlight"] = { type = "string" }
+M.schema["mermaid.edge_highlight"] = { type = "string" }
+M.schema["mermaid.hint_highlight"] = { type = "string" }
 
 M.schema.emphasis = { type = validate_options, desc = OPTIONS_DESC }
 M.schema["emphasis.enabled"] = { type = "boolean" }
@@ -413,6 +506,17 @@ M.schema["images.enabled"] = { type = "boolean" }
 M.schema["images.glyph"] = { type = "string" }
 M.schema["images.highlight"] = { type = "string" }
 
+M.schema.tables = { type = validate_options, desc = OPTIONS_DESC }
+M.schema["tables.enabled"] = { type = "boolean" }
+M.schema["tables.border"] = { type = validate_options, desc = OPTIONS_DESC }
+for _, part in ipairs(M.TABLE_BORDER_PARTS) do
+  M.schema["tables.border." .. part] = {
+    type = validate_border_part,
+    desc = "one character",
+  }
+end
+M.schema["tables.highlight"] = { type = "string" }
+M.schema["tables.header_highlight"] = { type = "string" }
 -- One key per editing helper (lua/rubric/keymaps.lua).
 M.schema.keymaps = { type = validate_options, desc = OPTIONS_DESC }
 M.schema["keymaps.checkbox"] = { type = validate_key, desc = KEY_DESC }

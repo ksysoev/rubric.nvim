@@ -23,8 +23,9 @@ support, with extensions such as Mermaid diagrams and syntax-highlighted code
 blocks.
 
 This plugin is in early development: it renders headings, lists, checkboxes,
-block quotes, callouts, horizontal rules, code blocks, emphasis, inline code,
-links and images so far. See the roadmap:
+block quotes, callouts, horizontal rules, code blocks, simple Mermaid
+flowcharts, tables, emphasis, inline code, links and images so far. See the
+roadmap:
 https://github.com/ksysoev/rubric.nvim/issues/1
 
 Requires Neovim >= 0.11, with its bundled tree-sitter parsers `markdown` and
@@ -55,9 +56,11 @@ two windows the cursor line of the current window is the one shown raw, in
 both windows.
 
 Only the lines the windows show, plus 100 lines around them, are drawn;
-scrolling draws the new lines. After an edit the buffer is drawn again
-100 ms after the last change. rubric parses in the background, so its own
-work does not block the editor.
+scrolling draws the new lines. After a change of its text the buffer is drawn
+again 100 ms after the last change: an edit, but also a change made from
+elsewhere while the buffer is shown in another window (a plugin, an LSP
+edit, a reload of a file changed on disk). rubric parses in the background,
+so its own work does not block the editor.
 
 Headings ~
 An ATX heading (`#` to `######`) shows its level's glyph in place of its `#`
@@ -143,10 +146,12 @@ The colors of the code are those of Neovim's tree-sitter highlighting, which
 reads each block with the parser of its language. They need that
 highlighting to be on in the buffer (it is by default for Markdown since
 Neovim 0.12; `vim.treesitter.start()` starts it, rubric does not) and a
-parser for the language. The label shows the language as written, and only
-when it has a parser: a block with no language, or with one that has no
-parser, is a band with no label and no colors. Names that are not the name
-of a parser (`sh`, `js`, `yml`) are mapped to one by |rubric-code-aliases|.
+parser for the language. A block whose language has no parser is colored by
+rubric, with Vim's regex syntax for the language (|rubric-code-syntax|). The
+label shows the language as written, and only when the block can be colored:
+a block with no language, or with one that has neither a parser nor a syntax
+file, is a band with no label and no colors. Names that are not the name of
+a parser (`sh`, `js`, `yml`) are mapped to one by |rubric-code-aliases|.
 
 With `code.label_icon`, which the "nerd" preset sets, the label starts with
 the icon of the language, in its color, when mini.icons or nvim-web-devicons
@@ -159,6 +164,45 @@ lines of such a block end a few columns before it: Neovim wraps a line by
 all of its text, the hidden fence included, and a longer band would put an
 empty screen line below them. In a window with 'nowrap' the band is as wide
 as the longest line, and scrolls sideways with the text.
+
+                                                         *rubric-code-syntax*
+Regex syntax fallback ~
+A fenced block whose language has no tree-sitter parser is colored with the
+Vim syntax file of the language (`syntax/python.vim` for `python`), in the
+highlight groups of that syntax, so in the colors of your colorscheme.
+rubric installs no parsers, and Neovim ships a syntax file for most
+languages: such a block looks like one that has a parser.
+
+Tree-sitter comes first: the fallback colors nothing in a block whose
+language has a parser. A parser installed later is noticed when `setup()` is
+called or a buffer is enabled, and takes over from then on. The aliases
+apply (|rubric-code-aliases|): `py` is colored as `python`, `rs` as `rust`.
+A name that Neovim cannot look up (`c++`, `{.python}`) stays uncolored.
+
+The syntax file is looked for under these names, in order: an alias you
+wrote for the name yourself in `code.aliases`, the name as written, the
+language a default alias gives the name, and the filetypes of that language.
+So `jsonc` and `zsh` are colored with their own syntax files, not with those
+of the parsers their default aliases name, and an alias of yours picks the
+syntax when a name means something else to Vim: with
+`code.aliases = { tf = "terraform" }` a `tf` block is colored as Terraform,
+not with `syntax/tf.vim` (TinyFugue). Last, `tsx` is colored as
+`typescriptreact`. A name is not looked up as a file extension: `ll` or
+`mod` is colored only when a syntax file has that name.
+
+The Markdown buffer's own 'syntax' and 'filetype' are not touched: the
+syntax is evaluated in a hidden scratch buffer, one for each language, and
+the colors are placed as extmarks. They are cached by the text of the block,
+so an edit evaluates the edited block only, after the usual delay. The
+fallback needs syntax highlighting to be on (`:syntax on`, the default);
+|rubric-health| reports it. With `:syntax off`, or when a syntax file fails
+to load (the log file says why), the block is a band with no label and no
+colors; a syntax that failed is tried again when `setup()` is called or a
+buffer is enabled. While the `Syntax` event is in 'eventignore' no syntax
+file can be loaded: a block whose syntax was not loaded before is a band
+with no label, and nothing new is colored.
+Turn the fallback off with `code.syntax_fallback = false`
+(|rubric-config-code|).
 
                                                         *rubric-code-aliases*
 Language aliases ~
@@ -203,6 +247,106 @@ lowering its case and turning `-` into `_`. A block tagged `objective-c` is
 found under `objective_c`; one tagged `c++`, `c#` or `{.python}` cannot be
 mapped, and shows as a block with no language.
 
+                                                              *rubric-mermaid*
+Mermaid diagrams ~
+A fenced code block whose language is `mermaid` (in any case) and that holds
+a simple flowchart is drawn as a text diagram in place of the block: boxes,
+lines and arrowheads made of box-drawing characters. rubric parses the
+diagram and lays it out itself, in Lua: no external tool and no image
+protocol is used. This block: >markdown
+    ```mermaid
+    flowchart TD
+      A[Start] --> B[Left]
+      A --> C[Right]
+      B --> D[End]
+      C --> D
+    ```
+<shows as: >
+         ┌───────┐
+         │ Start │
+         └───┬───┘
+       ┌─────┴─────┐
+       ▼           ▼
+    ┌──────┐   ┌───────┐
+    │ Left │   │ Right │
+    └──┬───┘   └───┬───┘
+       └─────┬─────┘
+             ▼
+          ┌─────┐
+          │ End │
+          └─────┘
+<
+Supported so far:
+• the diagram types `flowchart` and `graph`, in the directions `TD` and `TB`
+  (top-down, also when no direction is given), `BT`, `LR` and `RL`;
+• rectangular nodes: `A` (its id is its text), `A[Text]` and `A["Text"]`;
+  `<br>` in the text starts a new line; a later text for the same id
+  replaces the earlier one;
+• `-->` links, one per statement or chained (`A --> B --> C`), several from
+  or to a node, and cycles (`A --> B --> A`);
+• `;` between statements, and comment lines that start with `%%`.
+
+Lines are read in the direction of the diagram: a line leaves a box, may
+fork and may join other lines, and ends in an arrowhead next to the box it
+points at. Where two lines cross, one passes over the other, which shows as
+a gap in the line below (`─│─`); a `┼` is always a junction of one line. An
+edge that closes a cycle is drawn against the direction, with its arrowhead
+at the box it points at.
+
+With the cursor anywhere in the block, the whole block shows its source, as
+a code block with a band on every line and its fences. Moving out draws the
+diagram again. The diagram is virtual text: the text of the buffer is not
+changed, and the diagram takes no part in search or yank. Its rows stand on
+the lines of the block, whose text is hidden, in a list or a block quote
+after the indentation and the quote bars; with 'number' those rows show the
+numbers of the lines they stand on. The rows of a diagram taller than its
+block follow as virtual lines below the block's last line. A diagram shorter
+than its block stands on the block's shortest lines, and the others take no
+room on the screen; the line with the marker of a list item the block opens
+always stays.
+
+Anything rubric cannot draw stays a code block (|rubric-code|), with a short
+reason in place of the label on its opening line, whatever `code.label`
+says, for example `mermaid: line 3: edge labels are not supported yet`. That
+goes for other diagram types (`sequenceDiagram`, ...), a block that does not
+parse, and flowchart syntax that is not supported yet: other node shapes,
+edge labels, links other than `-->`, subgraphs, `direction`, styles and
+classes, `click`, `&`, front matter and self-loops. A diagram is drawn as a
+whole or not at all. The reason is written to the log (|rubric-log|) once
+for each text. With `code.enabled = false` such a block is left as text.
+
+A diagram wider than a window that wraps its lines would be torn apart, so
+it stays a code block there, without a reason. Neovim wraps a line by all of
+its text, hidden text included: so each row of the diagram must fit the
+window together with the source line it stands on, and a diagram narrower
+than the window may stay a code block too when the lines of its source are
+long. In a window with 'nowrap' it is drawn whatever its width, and scrolls
+sideways with the text. With 'list' and an `eol` in 'listchars', a line
+needs one more column, for the cell at its end. The windows of the current
+tab page count. This is decided again when a window is resized or entered
+and when 'wrap' or an option that takes columns from the text is set
+('number', 'relativenumber', 'numberwidth', 'signcolumn', 'foldcolumn',
+'statuscolumn', 'list', 'listchars').
+
+In a special buffer rendered because of its filetype (the floating window
+of an LSP hover, whose height was made for its lines) no diagram is drawn
+either, as no table is: the block stays a code block there.
+
+A diagram needs box-drawing characters and arrowheads that are one screen
+cell wide. Where they are two ('ambiwidth' set to "double", or a
+|setcellwidths()| that widens them), no diagram is drawn: every block stays
+a code block with the reason `mermaid: needs single-width box characters`,
+which is logged once.
+
+A diagram of more than 100 nodes or more than 100 edges is not drawn: it
+stays a code block with the reason `mermaid: too large to draw (120 nodes,
+90 edges)`. A diagram is laid out while the editor waits, and one much
+larger than that would take seconds.
+
+Drawing is immediate, and a drawn diagram is kept until the text of its
+block changes. See |rubric-config-mermaid|; `:checkhealth rubric` lists the
+supported diagram types.
+
                                                                *rubric-inline*
 Inline elements ~
 Each of these hides its markers and styles its text. They render inside
@@ -234,6 +378,87 @@ rendered line can wrap before the window's edge.
 Each kind has an `enabled` option, and its glyph and highlights are options:
 |rubric-config-emphasis|, |rubric-config-inline_code|, |rubric-config-links|
 and |rubric-config-images|.
+
+                                                               *rubric-tables*
+Tables ~
+A pipe table shows as a drawn table: a border around it and between its
+columns, a line under the header in place of the delimiter row, and every
+cell padded so that the columns line up, however the source is aligned. >
+
+    | Name | Qty |             ┌────────────┬─────┐
+    |:--|--:|                  │ Name       │ Qty │
+    | apple | 1 |              ├────────────┼─────┤
+    | watermelon | 120 |       │ apple      │   1 │
+                               │ watermelon │ 120 │
+                               └────────────┴─────┘
+<
+A column takes the alignment of its delimiter cell: `:--` left, `:-:`
+centered, `--:` right; `---` is shown left. The header's text takes the
+`RubricTableHeader` highlight.
+
+A column is as wide as its widest cell as the cell is shown: the markers and
+URLs the inline elements hide are not counted, the glyph of a link or an
+image is, and a wide character (CJK, most emoji) counts as two columns. An
+escaped pipe (`\|`) is part of its cell, and is shown as written. The width
+does not depend on the cursor: the columns stay when the cursor line shows
+its original text. Only the lines near a window are parsed (about 100 above
+and below it), so in a longer table the cells of the rows further away are
+measured as written, markup included, until a window comes near them: a
+column may get narrower then.
+
+The cursor line shows its original text, as everywhere; the other rows stay
+drawn. The top and bottom borders are lines of their own, above the header
+and below the last row, so they stay when the cursor is on those rows.
+Neovim cannot show a line above the first line of a buffer until the window
+is scrolled up (CTRL-Y): a table on line 1 seems to lack its top border.
+
+                                                          *rubric-tables-wrap*
+A table is left as text when it would not fit a window that has 'wrap' on:
+its rows would wrap, and the borders with them. Neovim wraps a line by all
+of its text, hidden parts included, and by what is added to it; so a table
+is drawn only when its drawn width, and every row's text with the padding
+and glyphs added to it (a row with a long hidden URL; the bar of a quote and
+the bullet of a list item before the row count too), fit the text width of
+the narrowest window that shows the buffer and wraps. A window that shows
+the ends of its lines ('list' with an `eol` in 'listchars') has one column
+less for it. The spaces written around a cell are its padding as far as
+they go, so a table that is aligned in the source needs nothing added. The
+choice is made again when a window is resized, when 'wrap' is set, and when
+the text of a window gets narrower or wider otherwise ('number',
+'signcolumn', 'foldcolumn', 'list'). With 'nowrap' a table is always drawn,
+however wide, and scrolls sideways with the text; Neovim scrolls a line by
+its text, so a row with hidden text left of the window's edge is then shown
+that much further right than the others.
+
+A row with fewer cells than the table has columns gets empty cells; the
+table has as many columns as its longest row, so the cells of a longer row
+are all shown. Rows may leave out the pipes at their ends: the borders are
+drawn there too. Without a delimiter row there is no table, and the text
+stays as written. So does a table tree-sitter cannot read (an empty cell
+written `||`), one whose rows do not all start at the same column, and one
+with a tab inside the text of a cell: a tab is as wide as its place on the
+screen makes it. (Tabs around the text of a cell are padding, and hidden.)
+A table tree-sitter reads only a part of stays as written too, all of it:
+one with a row of nothing but empty cells after its first body row (the rest
+is a parse error), and one with a body row of dashes such as `| - | - |`
+(read as the delimiter row of a second table).
+
+Tables are not drawn in a special buffer ('buftype' set) that is rendered
+because of its filetype, such as the floating windows of LSP hover and of
+diagnostics: those keep Neovim's own conceals (|rubric-window-options|),
+which the cells are not measured with, and are as high as their lines, with
+no room for the border lines. |:Rubric-enable| in such a buffer draws its
+tables.
+
+Tables in block quotes and list items are drawn after the quote's bars and
+the item's indentation; the border lines above and below are indented as
+far as those are shown, and carry no bar. A bullet or checkbox glyph that is
+wider or narrower than the text it stands for moves the first row of a
+table in a list item out of line with the rows under it: such a table is
+left as text. Cell text is never wrapped: a long cell makes a wide column.
+
+The border characters and the highlights are options, and `enabled = false`
+leaves tables as text: |rubric-config-tables|.
 
 Parsers ~
 rubric reads Markdown with the `markdown` and `markdown_inline` tree-sitter
@@ -505,6 +730,7 @@ Defaults: >lua
         label_icon = false,
         highlight = "RubricCode",
         label_highlight = "RubricCodeLabel",
+        syntax_fallback = true,
         aliases = {
           sh = "bash", shell = "bash", zsh = "bash",
           js = "javascript", jsx = "javascript", ts = "typescript",
@@ -515,6 +741,13 @@ Defaults: >lua
           jsonc = "json", docker = "dockerfile",
         },
       },
+      mermaid = {
+        enabled = true,
+        node_highlight = "RubricMermaidNode",
+        text_highlight = "RubricMermaidText",
+        edge_highlight = "RubricMermaidEdge",
+        hint_highlight = "RubricMermaidHint",
+      },
       emphasis = {
         enabled = true,
         italic = "RubricItalic",
@@ -524,6 +757,17 @@ Defaults: >lua
       inline_code = { enabled = true, highlight = "RubricInlineCode" },
       links = { enabled = true, glyph = "↗ ", highlight = "RubricLink" },
       images = { enabled = true, glyph = "▨ ", highlight = "RubricImage" },
+      tables = {
+        enabled = true,
+        border = {
+          top_left = "┌", top = "─", top_mid = "┬", top_right = "┐",
+          left = "├", horizontal = "─", mid = "┼", right = "┤",
+          bottom_left = "└", bottom = "─", bottom_mid = "┴",
+          bottom_right = "┘", vertical = "│",
+        },
+        highlight = "RubricTableBorder",
+        header_highlight = "RubricTableHeader",
+      },
       keymaps = {
         checkbox = "<C-Space>",
         list_enter = "<CR>",
@@ -535,9 +779,9 @@ Defaults: >lua
 Tables merge: `headings = { h1 = { glyph = "# " } }` changes the level 1
 glyph only. Lists, like `filetypes`, `bullets.glyphs` and
 `checkboxes.cycle`, replace the default. Each of `bullets`, `checkboxes`,
-`quotes`, `callouts`, `rules`, `code`, `emphasis`, `inline_code`, `links`
-and `images` has `enabled` (boolean, default `true`): with `false` the
-element is left as text.
+`quotes`, `callouts`, `rules`, `code`, `mermaid`, `emphasis`, `inline_code`,
+`links`, `images` and `tables` has `enabled` (boolean, default `true`): with
+`false` the element is left as text (a Mermaid block: as a code block).
 
                                                               *rubric-presets*
 Presets ~
@@ -623,7 +867,9 @@ later switches to it at the next drawing.
 The icon is looked up by filetype: the language as written, in lower case
 (`zsh` gets its own icon, not the one of `bash`), then the name of the
 language's parser, then the other filetypes registered to that parser
-(`cs` for `c_sharp`). `:checkhealth rubric` shows which plugin is used
+(`cs` for `c_sharp`). For a block colored by the regex syntax fallback
+(|rubric-code-syntax|), which has no parser: the language as written, then
+the name of its syntax. `:checkhealth rubric` shows which plugin is used
 (|rubric-health|).
 
                                                     *rubric-config-log_level*
@@ -744,6 +990,10 @@ code ~
     • `highlight`: the highlight group of the band. Its background is what
       shows: the code keeps its own colors.
     • `label_highlight`: the highlight group of the label, over the band.
+    • `syntax_fallback`: color a block whose language has no tree-sitter
+      parser with Vim's regex syntax (boolean, default `true`). With `false`
+      such a block is a band with no label and no colors
+      (|rubric-code-syntax|).
     • `aliases`: names written after a fence, each with the tree-sitter
       parser that reads the block, or `false` to remove a default one
       (|rubric-code-aliases|). A name is made of letters, digits and `_`,
@@ -756,6 +1006,17 @@ code ~
           },
         })
 <
+
+                                                      *rubric-config-mermaid*
+mermaid ~
+    Mermaid diagrams (|rubric-mermaid|):
+    • `enabled`: `false` leaves every `mermaid` block a code block, and
+      parses none.
+    • `node_highlight`: the highlight group of the boxes.
+    • `text_highlight`: the highlight group of the text in the boxes.
+    • `edge_highlight`: the highlight group of the lines and arrowheads.
+    • `hint_highlight`: the highlight group of the reason a diagram is not
+      drawn, over the band of the code block.
 
                                                       *rubric-config-emphasis*
 emphasis ~
@@ -789,6 +1050,26 @@ images ~
       nothing.
     • `highlight`: the highlight group of the glyph and the alt text,
       default `RubricImage`.
+
+                                                        *rubric-config-tables*
+tables ~
+    Pipe tables (|rubric-tables|):
+    • `enabled`: render them (boolean, default `true`).
+    • `border`: the characters of the border, a table that merges with the
+      defaults. Each is one character, and must take one screen column:
+      tables are left as text while one of them does not (a box-drawing
+      character with 'ambiwidth' set to "double", or after
+      |setcellwidths()|; set characters of one column then, e.g. ASCII):
+      `top_left`, `top`, `top_mid`, `top_right` (the top border: "┌─┬┐"),
+      `left`, `horizontal`, `mid`, `right` (the line under the header:
+      "├─┼┤"), `bottom_left`, `bottom`, `bottom_mid`, `bottom_right` (the
+      bottom border: "└─┴┘") and `vertical` (the left and right borders and
+      the ones between columns: "│"). A heavier line under the header:
+      `border = { left = "┝", horizontal = "━", mid = "┿", right = "┥" }`.
+    • `highlight`: the highlight group of the border, default
+      `RubricTableBorder`.
+    • `header_highlight`: the highlight group of the header cells' text,
+      default `RubricTableHeader`.
 
                                                       *rubric-config-keymaps*
 keymaps ~
@@ -875,21 +1156,35 @@ another group, or give it a `bg`, to change how inline code stands out.
   RubricCalloutCaution      DiagnosticError          `[!CAUTION]`
   RubricCode                ColorColumn              code block band
   RubricCodeLabel           @label                   code block language
+  RubricMermaidNode         Delimiter                diagram boxes
+  RubricMermaidText         (no attributes)          text in the boxes
+  RubricMermaidEdge         @punctuation.special     lines and arrowheads
+  RubricMermaidHint         DiagnosticHint           why one is not drawn
+  RubricTableBorder         @punctuation.special     table border
+  RubricTableHeader         @markup.heading          table header text
 
 A callout group colors the callout's glyph, its title and the bars of its
 quote. `RubricCode` gives the band its background; a foreground in it would
 show only where the code has no color of its own. The label is drawn in
-`RubricCodeLabel` over the band. A language icon (|rubric-language-icons|)
-is drawn in the highlight group of its icon plugin, over the band too.
+`RubricCodeLabel` over the band, and so is `RubricMermaidHint`. A language
+icon (|rubric-language-icons|) is drawn in the highlight group of its icon
+plugin, over the band too. The groups of a diagram should set no background:
+a diagram stands on the window's own. `RubricMermaidText` is not a link: it
+is defined without attributes, so the text in a box looks like the text of
+the buffer.
 
 ==============================================================================
 8. HEALTH                                                      *rubric-health*
 
 `:checkhealth rubric` checks the Neovim version, the tree-sitter parsers and
-the config, and shows the log file and the version. It also shows the
-preset in use (|rubric-presets|) and where the language icons of code blocks
-come from: mini.icons, nvim-web-devicons, no plugin (neither is available),
-or off when `code.label_icon` is `false` (|rubric-language-icons|).
+the config, reports whether the regex syntax fallback for code blocks
+(|rubric-code-syntax|) is available, and shows the log file and the version.
+It also shows the preset in use (|rubric-presets|) and where the language
+icons of code blocks come from: mini.icons, nvim-web-devicons, no plugin
+(neither is available), or off when `code.label_icon` is `false`
+(|rubric-language-icons|). Its `mermaid` section tells whether Mermaid
+diagrams are rendered (|rubric-config-mermaid|) and lists the supported
+diagram types.
 
 ==============================================================================
 9. LOG FILE                                                       *rubric-log*

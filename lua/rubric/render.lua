@@ -22,6 +22,9 @@ local ELEMENTS = {
   "rubric.elements.quotes",
   "rubric.elements.rules",
   "rubric.elements.code",
+  -- Before the inline elements: the padding of a table cell comes before the glyph of a link the
+  -- cell starts with, both being virtual text at one column.
+  "rubric.elements.tables",
   "rubric.elements.inline",
 }
 
@@ -53,10 +56,13 @@ end
 ---@field buf integer
 ---@field root TSNode root of the `markdown` tree
 ---@field inline TSNode[] roots of the `markdown_inline` trees that touch the rows to draw, in buffer order
+---@field roots rubric.render.InlineRoot[] roots of every `markdown_inline` tree parsed so far
 ---@field first integer first row to draw, 0-based
 ---@field last integer row after the last one to draw, 0-based exclusive
 ---@field reveal integer|nil row that shows its original text
 ---@field config rubric.Config
+---@field private drawn table<string, boolean> what was drawn once, shared by the contexts of one draw
+---@field keeps_conceals boolean|nil the buffer keeps the conceals of Neovim's own Markdown highlighting, and its windows the height made for its lines (an LSP float): see `render()`
 local Context = {}
 Context.__index = Context
 
@@ -93,6 +99,36 @@ function Context:decorate(row, col, opts)
   end
   opts.strict = false
   vim.api.nvim_buf_set_extmark(self.buf, M.ns, row, col, opts)
+end
+
+---Place an extmark in rubric's namespace on any row of the buffer: outside the context's rows
+---and on the revealed row too. Only for an element drawn as a whole, which decides itself what
+---the cursor reveals and guards with `once()` against drawing twice (a Mermaid diagram).
+---@param row integer 0-based
+---@param col integer 0-based
+---@param opts vim.api.keyset.set_extmark
+function Context:place(row, col, opts)
+  opts.strict = false
+  vim.api.nvim_buf_set_extmark(self.buf, M.ns, row, col, opts)
+end
+
+---Whether `key` is asked for the first time in this draw. The contexts of a draw share the
+---answer: an element that reaches into two of them draws it as a whole in the first one.
+---@param key string
+---@return boolean
+function Context:once(key)
+  if self.drawn[key] then
+    return false
+  end
+  self.drawn[key] = true
+  return true
+end
+
+---Whether `key` was asked of `once()` in this draw, by any of its contexts.
+---@param key string
+---@return boolean
+function Context:seen(key)
+  return self.drawn[key] == true
 end
 
 ---The text of `row`.
@@ -148,10 +184,17 @@ function M.clear(buf)
   end
 end
 
+---The root of a `markdown_inline` tree, with its range.
+---@class rubric.render.InlineRoot
+---@field node TSNode
+---@field first integer first row
+---@field col integer column it starts at on its first row
+---@field last integer row after the root, exclusive
+
 ---The roots of the `markdown_inline` trees of `parser` (one per paragraph, heading text or table
 ---cell), each with its range. Only the regions parsed so far have a tree.
 ---@param parser vim.treesitter.LanguageTree the `markdown` parser
----@return { node: TSNode, first: integer, col: integer, last: integer }[] last: row after the root, exclusive
+---@return rubric.render.InlineRoot[]
 local function inline_roots(parser)
   local child = parser:children().markdown_inline
   local roots = {}
@@ -168,7 +211,7 @@ local function inline_roots(parser)
 end
 
 ---The inline roots that touch the rows `first` to `last` (exclusive), in buffer order.
----@param roots { node: TSNode, first: integer, col: integer, last: integer }[]
+---@param roots rubric.render.InlineRoot[]
 ---@param first integer
 ---@param last integer
 ---@return TSNode[]
@@ -190,6 +233,57 @@ local function inline_between(roots, first, last)
     nodes[i] = root.node
   end
   return nodes
+end
+
+---A mark an element asked a recorder for.
+---@class rubric.render.RecordedMark
+---@field row integer 0-based
+---@field col integer 0-based
+---@field opts vim.api.keyset.set_extmark
+
+---A context that places no extmarks: `mark()` and `decorate()` note what they are asked for in
+---`marks`. An element drawn through it tells what it would show, whatever is drawn now (it has
+---no revealed row).
+---@class rubric.render.Recorder : rubric.render.Context
+---@field marks rubric.render.RecordedMark[] in asking order
+local Recorder = setmetatable({}, { __index = Context })
+Recorder.__index = Recorder
+
+---Note the mark, unless `row` is outside the recorder's rows.
+---@param row integer 0-based
+---@param col integer 0-based
+---@param opts vim.api.keyset.set_extmark
+function Recorder:mark(row, col, opts)
+  if self:in_range(row) then
+    self.marks[#self.marks + 1] = { row = row, col = col, opts = opts }
+  end
+end
+
+---Note the mark, unless `row` is outside the recorder's rows.
+---@param row integer 0-based
+---@param col integer 0-based
+---@param opts vim.api.keyset.set_extmark
+function Recorder:decorate(row, col, opts)
+  self:mark(row, col, opts)
+end
+
+---A recorder for the rows `first` to `last` (exclusive) of this context's buffer, which may reach
+---outside the context's own rows. A table measures its cells with one: what the inline elements
+---hide and add in a cell must not depend on the cursor's row.
+---@param first integer 0-based
+---@param last integer 0-based, exclusive
+---@return rubric.render.Recorder
+function Context:recorder(first, last)
+  return setmetatable({
+    buf = self.buf,
+    root = self.root,
+    inline = inline_between(self.roots, first, last),
+    roots = self.roots,
+    first = first,
+    last = last,
+    config = self.config,
+    marks = {},
+  }, Recorder)
 end
 
 ---What already failed to draw ("headings", "the buffer"): each is reported once. Not by
@@ -220,21 +314,27 @@ end
 ---@param tree TSTree its tree
 ---@param ranges { [1]: integer, [2]: integer }[]
 ---@param reveal integer|nil
-local function draw(buf, parser, tree, ranges, reveal)
+---@param keeps_conceals boolean|nil
+local function draw(buf, parser, tree, ranges, reveal, keeps_conceals)
   M.clear(buf)
   local config = require("rubric.config").get()
   local root = tree:root()
   local roots = inline_roots(parser)
   local contexts = {}
+  ---@type table<string, boolean>
+  local drawn = {}
   for i, range in ipairs(ranges) do
     contexts[i] = setmetatable({
       buf = buf,
       root = root,
       inline = inline_between(roots, range[1], range[2]),
+      roots = roots,
       first = range[1],
       last = range[2],
       reveal = reveal,
       config = config,
+      drawn = drawn,
+      keeps_conceals = keeps_conceals,
     }, Context)
   end
   for _, name in ipairs(ELEMENTS) do
@@ -310,7 +410,8 @@ end
 ---@param buf integer
 ---@param is_current fun(): boolean whether the buffer should still be drawn when parsing ends
 ---@param on_done? fun(reveal: integer|nil)
-function M.render(buf, is_current, on_done)
+---@param keeps_conceals? boolean the buffer keeps the conceals of Neovim's own Markdown highlighting (lua/rubric/attach.lua): the elements that need them gone, or that add screen lines, leave it alone
+function M.render(buf, is_current, on_done, keeps_conceals)
   local ranges = M.ranges(buf)
   if #ranges == 0 then
     return
@@ -338,7 +439,7 @@ function M.render(buf, is_current, on_done)
     if tree then
       -- An error that leaves this callback keeps the range marked as being parsed in the
       -- LanguageTree, so no later parse of it would draw: catch it here.
-      local ok, draw_err = pcall(draw, buf, parser, tree, M.ranges(buf), reveal)
+      local ok, draw_err = pcall(draw, buf, parser, tree, M.ranges(buf), reveal, keeps_conceals)
       if not ok then
         warn_draw_error("the buffer", draw_err)
       end

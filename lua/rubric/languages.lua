@@ -1,4 +1,5 @@
----@brief The languages of code blocks: from the name after a fence to a tree-sitter parser.
+---@brief The languages of code blocks: from the name after a fence to a tree-sitter parser, or
+--- to a Vim regex syntax when there is no parser (M.syntax(), |rubric-code-syntax|).
 --- Neovim's Markdown injection colors a block when its language names a parser, or a filetype
 --- registered to one (`vim.treesitter.language.register()`). The names people write (`sh`, `js`,
 --- `yml`) are neither, so rubric registers them from the alias table of the config. The
@@ -15,6 +16,31 @@ local registered = {}
 ---`vim.treesitter.language.add()` searches the runtimepath every time, so misses are kept too.
 ---@type table<string, string|false>
 local resolved = {}
+
+---The Vim syntax of each language name looked up so far (false: none).
+---@type table<string, string|false>
+local syntaxes = {}
+
+-- Scripts in Neovim's syntax/ directory that are not the syntax of a language: sourcing one
+-- turns syntax highlighting on or off for the session, opens a window or converts the buffer.
+local NOT_A_SYNTAX = {
+  ["2html"] = true,
+  colortest = true,
+  hitest = true,
+  manual = true,
+  nosyntax = true,
+  syncolor = true,
+  synload = true,
+  syntax = true,
+  whitespace = true,
+}
+
+-- Well-known names whose syntax file has another name, and that are neither a parser nor a
+-- default alias. Tried last.
+---@type table<string, string>
+local SYNTAX_NAMES = {
+  tsx = "typescriptreact",
+}
 
 ---How many times register() changed a registration. A buffer parsed before the last change has
 ---code blocks that were read with other aliases.
@@ -134,9 +160,88 @@ function M.resolve(name)
   return known or nil
 end
 
----Forget which languages have a parser: one may have been installed, or registered, since.
+---Whether Vim has a regex syntax named `name`: a file syntax/<name>.vim or .lua in the runtime.
+---@param name string
+---@return boolean
+local function has_syntax_file(name)
+  if NOT_A_SYNTAX[name] then
+    return false
+  end
+  for _, extension in ipairs({ "vim", "lua" }) do
+    if #vim.api.nvim_get_runtime_file(("syntax/%s.%s"):format(name, extension), false) > 0 then
+      return true
+    end
+  end
+  return false
+end
+
+---The alias the user wrote for the language `lang` themselves: the one of the active config,
+---when it is not the default for the name.
+---@param lang string a normalized name
+---@return string|nil
+local function user_alias(lang)
+  local config = require("rubric.config")
+  local alias = config.get().code.aliases[lang]
+  if type(alias) ~= "string" or alias == config.defaults.code.aliases[lang] then
+    return nil
+  end
+  return alias
+end
+
+---The names a syntax file of the language `lang` may have, in the order they are tried: the
+---alias the user wrote for the name (an explicit choice, so it wins over a syntax file that
+---happens to have the name), the name itself (`jsonc` and `zsh` have a syntax of their own,
+---better than the one of the parser a default alias gives them), the parser the name is
+---registered to (`rs` is `rust`), that parser's filetypes (`c_sharp` is `cs`) and, last, the
+---name in SYNTAX_NAMES.
+---@param lang string a normalized name
+---@return string[]
+local function syntax_candidates(lang)
+  local candidates = {}
+  candidates[#candidates + 1] = user_alias(lang)
+  candidates[#candidates + 1] = lang
+  local target = vim.treesitter.language.get_lang(lang)
+  if target and target ~= lang then
+    candidates[#candidates + 1] = target
+  end
+  local ok, filetypes = pcall(vim.treesitter.language.get_filetypes, target or lang)
+  if ok and type(filetypes) == "table" then
+    vim.list_extend(candidates, filetypes)
+  end
+  candidates[#candidates + 1] = SYNTAX_NAMES[lang]
+  return candidates
+end
+
+---The Vim regex syntax (`syntax/<name>.vim`) for the language `name` of a code block, when the
+---runtime has one. Whether the language has a parser is not looked at: the caller prefers
+---tree-sitter (M.resolve()).
+---@param name string the language as written after the fence
+---@return string|nil syntax made of letters, digits and `_`
+function M.syntax(name)
+  local lang = normalize(name)
+  if not lang then
+    return nil
+  end
+  local known = syntaxes[lang]
+  if known == nil then
+    known = false
+    for _, candidate in ipairs(syntax_candidates(lang)) do
+      -- A filetype registered by somebody else may be any string: it goes into a command.
+      if type(candidate) == "string" and candidate:match("^[%w_]+$") and has_syntax_file(candidate) then
+        known = candidate
+        break
+      end
+    end
+    syntaxes[lang] = known
+  end
+  return known or nil
+end
+
+---Forget which languages have a parser or a syntax file: one may have been installed, or
+---registered, since.
 function M.reset()
   resolved = {}
+  syntaxes = {}
 end
 
 return M
