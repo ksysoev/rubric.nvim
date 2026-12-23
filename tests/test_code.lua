@@ -758,18 +758,16 @@ T["syntax fallback"]["finds no syntax for a name that is no language"] = functio
 end
 
 T["syntax fallback"]["keeps the buffer's own 'syntax' and 'filetype'"] = function()
-  child.lua(
-    [[
-    vim.api.nvim_buf_set_lines(0, 0, -1, false, ...)
-    vim.bo.filetype = "markdown"
-  ]],
-    { PYTHON }
-  )
-  local syntax = child.bo.syntax
+  -- What Neovim itself leaves on a Markdown buffer, read while the buffer is empty and the fallback has
+  -- nothing to color: the legacy syntax on 0.11 ("markdown" in both), tree-sitter and so neither on 0.12.
+  child.lua([[vim.bo.filetype = "markdown"]])
+  local syntax, current_syntax = child.bo.syntax, child.lua_get("vim.b.current_syntax")
+  child.api.nvim_buf_set_lines(0, 0, -1, false, PYTHON)
   wait_colors(3)
   eq(child.bo.syntax, syntax)
   eq(child.bo.filetype, "markdown")
-  eq(child.b.current_syntax, vim.NIL)
+  eq(child.lua_get("vim.b.current_syntax"), current_syntax)
+  eq(current_syntax ~= "python", true)
   -- The syntax is evaluated in a buffer of its own, which is not listed.
   eq(#child.lua_get("vim.fn.getbufinfo({ buflisted = 1 })"), 1)
   -- And with the buffer's syntax set by hand.
