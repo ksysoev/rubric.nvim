@@ -60,9 +60,18 @@ local applied = {}
 ---@type table<string, boolean>
 local reported = {}
 
----The fallbacks that fed their keys and wait for them to be read, by buffer and helper.
+---The fallbacks whose mapping may be calling the helper back, by buffer and helper: a call of
+---the helper now gets the built-in key.
 ---@type table<string, boolean>
 local falling = {}
+
+---How many fallbacks ran a mapping since Neovim last waited for a key, by buffer and helper.
+---@type table<string, integer>
+local rounds = {}
+
+---More fallbacks than this without a wait for a key are a loop: a mapping that calls the helper
+---back in a way `falling` does not see.
+local MAX_ROUNDS = 200
 
 ---@param keys string
 ---@return string
@@ -228,6 +237,28 @@ local function global_fallback(map)
   return nil
 end
 
+---The keys that call `M.fallen(id, step)` when they are read.
+---@param id string
+---@param step string
+---@return string
+local function marker(id, step)
+  return termcodes(("<Cmd>lua require('rubric.keymaps').fallen('%s', '%s')<CR>"):format(id, step))
+end
+
+---Follow the keys fallback() fed, to know when a call of the helper comes from the mapping it
+---ran. Called by the keys of marker(), which fallback() feeds around the mapping.
+---@param id string the buffer and the helper, as fallback() names them
+---@param step string "mapped": the mapping has run; "typed": the keys typed ahead are read,
+---the ones the mapping fed after them follow; "done": those are read too
+function M.fallen(id, step)
+  if step == "typed" then
+    falling[id] = true
+    vim.api.nvim_feedkeys(marker(id, "done"), "n", false)
+  else
+    falling[id] = nil
+  end
+end
+
 ---Do what the key of the `wrap` helper `name` does without rubric, in the current buffer: run
 ---the buffer-local mapping rubric's key was set over, else a global mapping of the key, else the
 ---built-in key. The keys are fed before any typed ahead. Called by the helper's `<Plug>` mapping
@@ -247,25 +278,30 @@ function M.fallback(name)
 
   local id = ("%d:%s"):format(buf, name)
   local plug
-  if falling[id] then
-    -- The mapping fed below called the helper again: end the loop.
-    falling[id] = nil
-  elseif map then
+  -- When the mapping fed below called the helper again, the loop ends here.
+  if map and not falling[id] and (rounds[id] or 0) < MAX_ROUNDS then
     plug = map.fallback or global_fallback(map)
   end
   if plug then
     falling[id] = true
-    -- Fed keys are read before scheduled callbacks run.
+    rounds[id] = (rounds[id] or 0) + 1
+    -- Fed keys are read before scheduled callbacks run: this is for keys that were dropped.
     vim.schedule(function()
       falling[id] = nil
+      rounds[id] = nil
     end)
+    -- The mapping may feed the helper's `<Plug>`, before the keys typed ahead or after them.
+    -- Those keys are not the mapping's: a key typed ahead runs the mapping again.
+    vim.api.nvim_feedkeys(marker(id, "typed"), "n", false)
+    vim.api.nvim_feedkeys(marker(id, "mapped"), "in", false)
     vim.api.nvim_feedkeys(termcodes(plug), "im", false)
   else
     -- A key the helper was moved to does what that key does when it is not mapped.
     local keys = termcodes(map and map.lhs or helper.key --[[@as string]])
-    if mode == "i" and vim.fn.pumvisible() == 0 then
+    local now = vim.api.nvim_get_mode().mode
+    if (now == "i" or now == "R" or now == "Rv") and vim.fn.pumvisible() == 0 then
       -- A typed key expands the abbreviation before the cursor, a fed one does not: CTRL-]
-      -- does. With the popup menu it would end the completion.
+      -- does. With the popup menu it would end the completion, and after CTRL-X it starts one.
       keys = termcodes("<C-]>") .. keys
     end
     vim.api.nvim_feedkeys(keys, "in", false)

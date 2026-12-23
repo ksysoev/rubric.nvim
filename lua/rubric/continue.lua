@@ -42,11 +42,12 @@ local function width(space)
 end
 
 ---@param line string
+---@param depth? integer read no more than this many `>`: a deeper quote is text then
 ---@return rubric.continue.Shape
-local function shape(line)
+local function shape(line, depth)
   local pos = line:match("^[ \t]*()") --[[@as integer]]
   local from, quote = 1, 0
-  while line:sub(pos, pos) == ">" do
+  while line:sub(pos, pos) == ">" and quote ~= depth do
     quote = quote + 1
     from = pos + 1
     pos = line:match("^>[ \t]*()", pos)
@@ -69,7 +70,8 @@ local function is_rule(text)
 end
 
 ---Read `line` as a list item (indentation, any `>` of block quotes, then `-`, `*`, `+`, `1.` or
----`1)` followed by whitespace or the end of the line) or as a line of a block quote.
+---`1)` followed by whitespace or the end of the line) or as a line of a block quote. A number
+---has up to 9 digits, as in CommonMark.
 ---@param line string
 ---@return rubric.continue.Item|nil item nil when the line is neither
 local function parse(line)
@@ -77,6 +79,9 @@ local function parse(line)
   local pos = at.pos
   local marker = line:match("^[-*+]", pos)
   local number, delim = line:match("^(%d+)([.)])", pos)
+  if number and #number > 9 then
+    number, delim = nil, nil
+  end
   local after = pos + (marker and 1 or number and #number + 1 or 0)
   local is_item = after > pos and (after > #line or line:find("^[ \t]", after) ~= nil)
   if is_item and is_rule(line:sub(pos)) then
@@ -162,13 +167,13 @@ end
 ---@param task boolean
 ---@return string
 local function next_marker(item, offset, task)
-  local marker = item.marker or (tostring(item.number + offset) .. item.delim)
+  local marker = item.marker or (("%d"):format(item.number + offset) .. item.delim)
   return marker .. item.pad .. (task and "[ ] " or "")
 end
 
 ---Number the ordered items of the list after row `row` of `buf`, which holds an ordered item,
----on from its number. Blank lines and the lines of nested items are skipped; the list ends at
----any other line.
+---on from its number. Blank lines and the lines in the items (nested items, quotes) are skipped;
+---the list ends at any other line.
 ---@param buf integer
 ---@param row integer 0-based
 local function renumber(buf, row)
@@ -180,7 +185,8 @@ local function renumber(buf, row)
   local expected = first.number + 1
   for offset = 2, #lines do
     local line = lines[offset]
-    local at = shape(line)
+    -- A quote in an item is a line of the item: only the `>` around the list are read.
+    local at = shape(line, first.quote)
     if at.pos <= #line and (at.quote ~= first.quote or at.indent <= first.indent) then
       local item = parse(line)
       local sibling = item and item.number and item.quote == first.quote and item.indent == first.indent
@@ -196,7 +202,7 @@ local function renumber(buf, row)
           col,
           row + offset - 1,
           col + item.digits,
-          { tostring(expected) }
+          { ("%d"):format(expected) }
         )
       end
       expected = expected + 1
@@ -217,7 +223,8 @@ local function find_parent(buf, row, item)
   local lines = vim.api.nvim_buf_get_lines(buf, 0, row, false)
   for index = #lines, 1, -1 do
     local line = lines[index]
-    local at = shape(line)
+    -- A quote in an item is a line of the item: only the `>` around the list are read.
+    local at = shape(line, item.quote)
     -- Blank lines, the items of the same list and their lines are passed over.
     if at.pos <= #line then
       if at.quote ~= item.quote then
@@ -225,7 +232,7 @@ local function find_parent(buf, row, item)
       end
       if at.indent < item.indent then
         local parent = parse(line)
-        return parent and parent.list and parent or nil
+        return parent and parent.list and parent.quote == item.quote and parent or nil
       end
     end
   end
@@ -279,18 +286,20 @@ local function split(buf, row, col, line, item)
   end
 end
 
----Set by enter() for its second run, after the abbreviation before the cursor was expanded.
-local expanded = false
-
 ---Enter in Insert mode: the right side of `<Plug>(rubric-list-enter)`. Continues the list item
 ---or quote of the cursor line. The key does what it does without rubric when the popup menu
----is visible, outside Insert mode (Replace mode has the same mappings), on a line that is no item
----or quote, in a fenced code block, and with the cursor before the text of an item.
-function M.enter()
+---is visible, outside Insert mode (Replace mode has the same mappings), after CTRL-X, on a line
+---that is no item or quote, in a fenced code block, and with the cursor before the text of an
+---item.
+---@param expanded? boolean the second run, which enter() feeds itself: the abbreviation before the
+---cursor is expanded
+function M.enter(expanded)
   local keymaps = require("rubric.keymaps")
   local buf = vim.api.nvim_get_current_buf()
-  if vim.api.nvim_get_mode().mode ~= "i" or vim.fn.pumvisible() == 1 or not vim.bo[buf].modifiable then
-    expanded = false
+  local mode = vim.api.nvim_get_mode().mode
+  -- "ic": a completion that shows no menu, as CTRL-N with one match.
+  local insert = mode == "i" or mode == "ic"
+  if not insert or vim.fn.pumvisible() == 1 or not vim.bo[buf].modifiable then
     keymaps.fallback("list_enter")
     return
   end
@@ -299,20 +308,18 @@ function M.enter()
   local line = vim.api.nvim_get_current_line()
   local item = parse(line)
   if not item or (col < item.text_col and not item.empty) or in_fence(buf, row) then
-    expanded = false
     keymaps.fallback("list_enter")
     return
   end
   -- A typed Enter expands the abbreviation before the cursor, a mapping of it does not. Have
-  -- CTRL-] do that first, then run again: the line may have changed.
-  if not expanded then
-    expanded = true
-    local plug = vim.api.nvim_replace_termcodes(keymaps.helpers.list_enter.plug, true, true, true)
-    vim.api.nvim_feedkeys(plug, "im", false)
-    vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes("<C-]>", true, true, true), "in", false)
+  -- CTRL-] do that first, then run again: the line may have changed. The second run is told so
+  -- by its argument: when the keys are dropped (an error in the abbreviation), nothing is left
+  -- behind. During a completion CTRL-] is not fed: the word before the cursor was not typed.
+  if not expanded and mode == "i" then
+    local keys = "<C-]><Cmd>lua require('rubric.continue').enter(true)<CR>"
+    vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes(keys, true, true, true), "in", false)
     return
   end
-  expanded = false
   if item.empty then
     end_item(buf, row, line, item)
   else

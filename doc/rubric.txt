@@ -342,16 +342,19 @@ The rules:
 • The ordered items after a new one are numbered on from it, to the end of
   that list. Nested lists and other lists keep their numbers.
 • A continuation and the text typed after it are one undo step.
+• `.` repeats only the text typed after a continuation, not the new line.
+• A number has up to 9 digits. A line with a longer one is no list item.
 
 Everywhere else the keys do what they do without rubric: on a line that is
 no list item and no quote, in a fenced code block, on a thematic break
 (`- - -`), and in a buffer that is not modifiable. So does Enter in Replace
-mode and with the cursor before the text of an item, and so do `o` and `O`
-with a count or on a closed fold. A line of an item's text that has no
-marker is not continued.
+mode, after CTRL-X and with the cursor before the text of an item, and so do
+`o` and `O` with a count or on a closed fold. A line of an item's text that
+has no marker is not continued.
 
 Enter leaves the popup menu alone: while it is visible, Enter accepts the
-entry or does what your completion plugin mapped it to.
+entry or does what your completion plugin mapped it to. A completion that
+shows no menu does not stop the continuation.
 
 rubric reads the text of the lines, not what is rendered, so the keys work
 with `bullets.enabled = false` too.

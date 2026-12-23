@@ -272,6 +272,59 @@ T["Enter"]["expands an abbreviation, in a list and outside"] = function()
   eq(lines(), { "- a the", "- the", "text the", "x" })
 end
 
+T["Enter"]["after an abbreviation that fails works the next time"] = function()
+  child.cmd([[iabbrev <expr> zz execute('throw "boom"')]])
+  child.cmd("iabbrev teh the")
+  open({ "- a" })
+  -- The error drops the keys that follow, and type_keys() throws it.
+  pcall(child.type_keys, "A", " zz", "<CR>")
+  child.type_keys("<Esc>")
+  child.api.nvim_buf_set_lines(0, 0, -1, false, { "- a" })
+  child.type_keys("A", " teh", "<CR>", "teh", "<Esc>")
+  eq(lines(), { "- a the", "- the" })
+end
+
+T["Enter"]["continues the list during a completion without a popup menu"] = function()
+  child.o.completeopt = "menu"
+  open({ "uniqueword", "- uniq" })
+  child.type_keys("G", "A", "<C-n>")
+  eq(mode(), "ic")
+  eq(child.fn.pumvisible(), 0)
+  child.type_keys("<CR>", "x", "<Esc>")
+  eq(lines(), { "uniqueword", "- uniqueword", "- x" })
+  eq(helpers.notifications(child), {})
+end
+
+T["Enter"]["takes a number of up to 9 digits"] = function()
+  open({ "999999998. a", "5. b" })
+  child.type_keys("A", "<CR>", "<Esc>")
+  eq(lines(), { "999999998. a", "999999999. ", "1000000000. b" })
+  open({ "999999999. a" })
+  child.type_keys("A", "<CR>", "<Esc>")
+  eq(lines(), { "999999999. a", "1000000000. " })
+
+  -- A longer number is no marker of a list.
+  expect_default({ "1234567890. a" }, 1, { "A", "<CR>", "x" })
+  expect_default({ "999999999999999. a" }, 1, { "A", "<CR>", "x" })
+  expect_default({ "1234567890) a" }, 1, { "o", "x" })
+end
+
+T["Enter"]["passes over a quote in an item"] = function()
+  open({ "- parent", "  > note", "  - child", "  - " })
+  child.type_keys("G", "A", "<CR>", "<Esc>")
+  eq(lines(), { "- parent", "  > note", "  - child", "- " })
+
+  open({ "1. a", "   > note", "2. b", "> 3. c" })
+  child.type_keys("A", "<CR>", "<Esc>")
+  eq(lines(), { "1. a", "2. ", "   > note", "3. b", "> 3. c" })
+
+  -- A quote that is not in the item ends the list, and an item in it is no parent.
+  open({ "- a", "> - q", "  - b", "  - " })
+  child.type_keys("G", "A", "<CR>", "<Esc>")
+  eq(lines(), { "- a", "> - q", "  - b", "" })
+  eq(helpers.notifications(child), {})
+end
+
 T["o and O"] = MiniTest.new_set()
 
 T["o and O"]["start a new item below or above"] = function()
@@ -406,6 +459,13 @@ T["default"]["is kept with the cursor before the text of an item"] = function()
   end
   -- In the checkbox.
   expect_default({ "- [ ] item" }, 1, { "0", "3l", "i", "<CR>", "x" })
+end
+
+T["default"]["is kept after CTRL-X"] = function()
+  for _, buffer in ipairs({ { "plain" }, { "- item" } }) do
+    expect_default(buffer, 1, { "A", "<C-x>", "<CR>", "x" })
+  end
+  eq(child.v.errmsg, "")
 end
 
 T["default"]["is kept in a buffer that is not modifiable"] = function()
@@ -578,6 +638,81 @@ T["other mappings"]["a mapping that calls the <Plug> back does not loop"] = func
   setup({})
   child.type_keys("gg", "A", "<CR>", "d", "<Esc>")
   eq(lines(), { "text", "d", "a", "b", "c", "- item", "- " })
+  eq(helpers.notifications(child), {})
+end
+
+T["other mappings"]["run for each key typed ahead"] = function()
+  open({ "" }, "text")
+  child.cmd("inoremap <buffer> <CR> <X><CR>")
+  child.cmd("Rubric enable")
+  eq(buffer_map("<CR>", "i"), ENTER)
+  -- One call: the keys are in the typeahead together, as those of a macro.
+  child.type_keys("ia<CR>b<CR>c<CR>d<CR>e<Esc>")
+  eq(lines(), { "a<X>", "b<X>", "c<X>", "d<X>", "e" })
+
+  open({ "text" })
+  child.cmd("nnoremap o ox<Esc>")
+  child.type_keys("ooo")
+  eq(lines(), { "text", "x", "x", "x" })
+  child.cmd("normal ooo")
+  eq(lines(), { "text", "x", "x", "x", "x", "x", "x" })
+  eq(helpers.notifications(child), {})
+end
+
+T["other mappings"]["a mapping that feeds the <Plug> back after the typeahead does not loop"] = function()
+  open({ "" }, "text")
+  child.lua([[
+    _G.calls = 0
+    vim.keymap.set("i", "<CR>", function()
+      _G.calls = _G.calls + 1
+      vim.api.nvim_feedkeys(vim.keycode("<Plug>(rubric-list-enter)"), "m", false)
+    end, { buffer = true })
+  ]])
+  child.cmd("Rubric enable")
+  eq(buffer_map("<CR>", "i"), ENTER)
+  -- The mapping runs for each Enter. Its keys come after the ones typed ahead.
+  child.type_keys("ia<CR>b<CR>c")
+  child.type_keys("<Esc>")
+  eq(lines(), { "abc", "", "" })
+  eq(child.lua_get("_G.calls"), 2)
+
+  -- A mapping that feeds the <Plug> twice gets the built-in key twice.
+  open({ "" }, "text")
+  child.lua([[
+    _G.calls = 0
+    vim.keymap.set("i", "<CR>", function()
+      _G.calls = _G.calls + 1
+      vim.api.nvim_feedkeys(vim.keycode("<Plug>(rubric-list-enter)<Plug>(rubric-list-enter)"), "m", false)
+    end, { buffer = true })
+  ]])
+  child.cmd("Rubric enable")
+  child.type_keys("i", "<CR>", "<Esc>")
+  eq(lines(), { "", "", "" })
+  eq(child.lua_get("_G.calls"), 1)
+  eq(helpers.notifications(child), {})
+end
+
+T["other mappings"]["a mapping that calls the <Plug> back by another mapping ends"] = function()
+  open({ "" }, "text")
+  -- The <Plug> is fed after all that rubric follows: only the number of rounds ends this.
+  child.lua([[
+    _G.calls = 0
+    vim.keymap.set("i", "<Plug>(later)", function()
+      vim.api.nvim_feedkeys(vim.keycode("<Plug>(rubric-list-enter)"), "m", false)
+    end)
+    vim.keymap.set("i", "<CR>", function()
+      _G.calls = _G.calls + 1
+      vim.api.nvim_feedkeys(vim.keycode("<Plug>(later)"), "m", false)
+    end, { buffer = true })
+  ]])
+  child.cmd("Rubric enable")
+  child.type_keys("ia<CR>b")
+  child.type_keys("<Esc>")
+  eq(lines(), { "ab", "" })
+  eq(child.lua_get("_G.calls"), 200)
+  -- The next key starts from none.
+  child.type_keys("o", "<CR>", "<Esc>")
+  eq(child.lua_get("_G.calls"), 400)
   eq(helpers.notifications(child), {})
 end
 
