@@ -23,8 +23,10 @@ text, in every mode. Rendering only adds extmarks: the text is never changed.
   their own color, which the quote's bars take too. A title written after the marker is kept.
 - Horizontal rules (`---`, `***`, `___`) show a line across the window.
 - Code blocks show on a background band, with their fences hidden and their language as a label. The code keeps the
-  colors of Neovim's tree-sitter highlighting, which needs a parser for the language; names such as `sh`, `js` and
-  `yml` are mapped to their parsers by an alias table. Indented code blocks get the band too.
+  colors of Neovim's tree-sitter highlighting when the language has a parser; names such as `sh`, `js` and `yml` are
+  mapped to their parsers by an alias table. A block whose language has no parser is colored with Vim's regex syntax
+  for the language (`syntax/python.vim`), so most languages are colored with no parser installed. Indented code
+  blocks get the band too.
 - The glyphs are plain Unicode by default, so any font shows them. The `nerd` [preset](#presets) takes Nerd Font
   icons instead, and adds the language's icon to the label of a code block when mini.icons or nvim-web-devicons is
   available. Neither plugin is required.
@@ -106,6 +108,7 @@ require("rubric").setup({
     label_icon = false, -- show the language's icon before it; the "nerd" preset sets it to true
     highlight = "RubricCode", -- the band
     label_highlight = "RubricCodeLabel",
+    syntax_fallback = true, -- color a block whose language has no parser with Vim's regex syntax
     -- Names written after a fence, with the tree-sitter parser that reads the block. Add your own; `false`
     -- removes one. They are registered with `vim.treesitter.language.register()`, unless the name is taken.
     aliases = {

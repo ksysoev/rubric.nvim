@@ -41,6 +41,20 @@ function M.check()
   end
 end
 
+---Report whether code blocks without a parser can be colored (lua/rubric/syntax.lua).
+local function check_syntax_fallback()
+  if not require("rubric.config").get().code.syntax_fallback then
+    vim.health.info("regex syntax fallback for code blocks is turned off (code.syntax_fallback)")
+  elseif require("rubric.syntax").available() then
+    vim.health.ok("regex syntax fallback for code blocks is available")
+  else
+    vim.health.warn(
+      "regex syntax fallback for code blocks is not available: syntax highlighting is off",
+      { "Run `:syntax on`: code blocks whose language has no tree-sitter parser are then colored." }
+    )
+  end
+end
+
 local function check_core()
   local version = tostring(vim.version())
   if vim.fn.has("nvim-0.11") == 1 then
@@ -75,6 +89,8 @@ local function check_core()
       vim.health.warn("unknown option(s): " .. table.concat(unknown, ", "))
     end
   end
+
+  check_syntax_fallback()
 
   local cfg = config.get()
   vim.health.info("preset: " .. cfg.preset)

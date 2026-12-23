@@ -173,6 +173,7 @@ T["setup()"]["defaults of the code block options"] = function()
     label_icon = false,
     highlight = "RubricCode",
     label_highlight = "RubricCodeLabel",
+    syntax_fallback = true,
   })
   eq(aliases.sh, "bash")
   eq(aliases.js, "javascript")
@@ -187,12 +188,18 @@ end
 T["setup()"]["merges the code block options"] = function()
   local config = child.lua([[
       require("rubric").setup({
-        code = { width = "block", label = false, aliases = { sh = false, js = "typescript", mine = "lua" } },
+        code = {
+          width = "block",
+          label = false,
+          syntax_fallback = false,
+          aliases = { sh = false, js = "typescript", mine = "lua" },
+        },
       })
       return require("rubric.config").get()
     ]])
   eq(config.code.width, "block")
   eq(config.code.label, false)
+  eq(config.code.syntax_fallback, false)
   eq(config.code.highlight, "RubricCode")
   -- The user's aliases are added to the defaults; false stays, and marks a removed one.
   eq(config.code.aliases.sh, false)
@@ -474,6 +481,8 @@ T["validate()"]["checks the code block options"] = function()
     { code = { label_icon = 1 } },
     { code = { highlight = 1 } },
     { code = { label_highlight = false } },
+    { code = { syntax_fallback = "yes" } },
+    { code = { syntax_fallback = 1 } },
     { code = { aliases = "sh" } },
     { code = { aliases = { sh = 1 } } },
     { code = { aliases = { sh = "" } } },
@@ -495,6 +504,7 @@ T["validate()"]["checks the code block options"] = function()
     { code = { width = "full" } },
     { code = { label_icon = true } },
     { code = { label_icon = false } },
+    { code = { syntax_fallback = false } },
     { code = { aliases = { sh = false, objective_c = "objc", F90 = "fortran" } } },
     { code = {} },
     { code = { aliases = {} } },
