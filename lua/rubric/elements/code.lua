@@ -1,5 +1,6 @@
 ---@brief Code blocks. A fenced block (``` or ~~~) shows on a background band, with its fences
---- hidden and its language as a label on the opening line. An indented block gets the band.
+--- hidden and its language as a label on the opening line, after the language's icon with
+--- `code.label_icon` (lua/rubric/icons.lua). An indented block gets the band.
 --- The colors of the code are not rubric's: they come from Neovim's tree-sitter highlighting,
 --- which injects the block's language (lua/rubric/languages.lua maps the names people write to
 --- parsers). The cursor line shows its original text, and keeps the band.
@@ -141,18 +142,77 @@ local function fence_on(block, row)
   return nil
 end
 
----The label of `block`: its language as written, when the language has a parser.
+---The label of a block: its language, after the language's icon when it has one.
+---@class rubric.elements.code.Label
+---@field text string the language as written
+---@field icon? string
+---@field icon_hl? string highlight group of the icon
+
+---The filetype names the icon of a language may be listed under, the likeliest first: the
+---language as written, in lower case (`zsh` has an icon of its own, though `bash` reads it), the
+---parser's name, and the other filetypes of the parser (`cs` for `c_sharp`), sorted.
+---@param language string the language as written
+---@param parser string the parser of the language
+---@return string[]
+local function icon_filetypes(language, parser)
+  local filetypes = vim.treesitter.language.get_filetypes(parser)
+  -- Neovim lists them in no order: the same icon on every redraw needs one.
+  table.sort(filetypes)
+  local names, seen = {}, {}
+  for _, name in ipairs(vim.list_extend({ language:lower(), parser }, filetypes)) do
+    if not seen[name] then
+      seen[name] = true
+      names[#names + 1] = name
+    end
+  end
+  return names
+end
+
+---The label of `block`: its language as written, when the language has a parser. With
+---`code.label_icon`, the language's icon too, when an icon plugin has one.
 ---@param ctx rubric.render.Context
 ---@param block rubric.elements.code.Block
----@return string|nil
+---@return rubric.elements.code.Label|nil
 local function label_of(ctx, block)
-  if not ctx.config.code.label or not block.language then
+  local config = ctx.config.code
+  if not config.label or not block.language then
     return nil
   end
-  if not require("rubric.languages").resolve(block.language) then
+  local parser = require("rubric.languages").resolve(block.language)
+  if not parser then
     return nil
   end
-  return block.language
+  ---@type rubric.elements.code.Label
+  local label = { text = block.language }
+  if config.label_icon then
+    label.icon, label.icon_hl = require("rubric.icons").get(icon_filetypes(block.language, parser))
+  end
+  return label
+end
+
+---What `label` shows: its icon and a space, when it has one, and its text.
+---@param config rubric.config.Code
+---@param label rubric.elements.code.Label
+---@return [string, string[]][] chunks virtual text
+local function label_chunks(config, label)
+  local chunks = {}
+  if label.icon then
+    chunks[#chunks + 1] = { label.icon .. " ", { config.highlight, label.icon_hl } }
+  end
+  chunks[#chunks + 1] = { label.text, { config.highlight, config.label_highlight } }
+  return chunks
+end
+
+---The number of screen columns `label` takes; 0 without one.
+---@param config rubric.config.Code
+---@param label rubric.elements.code.Label|nil
+---@return integer
+local function label_width(config, label)
+  local width = 0
+  for _, chunk in ipairs(label and label_chunks(config, label) or {}) do
+    width = width + vim.fn.strdisplaywidth(chunk[1])
+  end
+  return width
 end
 
 ---The number of screen columns of the narrowest window that shows `buf` and wraps its lines,
@@ -177,7 +237,7 @@ end
 ---row as it is drawn, a fence row being its prefix and the label.
 ---@param ctx rubric.render.Context
 ---@param block rubric.elements.code.Block
----@param label string|nil
+---@param label rubric.elements.code.Label|nil
 ---@return integer
 local function block_width(ctx, block, label)
   local width = 0
@@ -188,8 +248,8 @@ local function block_width(ctx, block, label)
     local columns
     if fence then
       columns = vim.fn.strdisplaywidth(line:sub(1, fence.col))
-      if fence == block.open and label then
-        columns = columns + vim.fn.strdisplaywidth(label)
+      if fence == block.open then
+        columns = columns + label_width(ctx.config.code, label)
       end
     else
       columns = vim.fn.strdisplaywidth(line)
@@ -206,7 +266,7 @@ end
 ---@param row integer
 ---@param left integer screen column the band starts at
 ---@param right integer|nil screen column the band ends at; nil: the window's right edge
----@param label string|nil
+---@param label rubric.elements.code.Label|nil
 local function render_row(ctx, block, row, left, right, label)
   local config = ctx.config.code
   local line = ctx:line(row)
@@ -229,8 +289,7 @@ local function render_row(ctx, block, row, left, right, label)
   -- What the row shows, in screen columns: its text, or the prefix and the label of a fence.
   local columns
   if fence then
-    columns = vim.fn.strdisplaywidth(line:sub(1, fence.col))
-      + (shown_label and vim.fn.strdisplaywidth(shown_label) or 0)
+    columns = vim.fn.strdisplaywidth(line:sub(1, fence.col)) + label_width(config, shown_label)
   else
     columns = vim.fn.strdisplaywidth(line)
   end
@@ -248,8 +307,7 @@ local function render_row(ctx, block, row, left, right, label)
     if limit then
       -- Neovim wraps a line by all of its text, the hidden fence and info string included: padding
       -- that takes the row past the window's width would give it a second, empty screen line.
-      local label_columns = shown_label and vim.fn.strdisplaywidth(shown_label) or 0
-      count = math.min(count, limit - vim.fn.strdisplaywidth(line) - label_columns)
+      count = math.min(count, limit - vim.fn.strdisplaywidth(line) - label_width(config, shown_label))
     end
     if count > 0 then
       padding[#padding + 1] = { (" "):rep(count), config.highlight }
@@ -267,7 +325,7 @@ local function render_row(ctx, block, row, left, right, label)
     end
     if shown_label then
       ctx:mark(row, fence.col, {
-        virt_text = { { shown_label, { config.highlight, config.label_highlight } } },
+        virt_text = label_chunks(config, shown_label),
         virt_text_pos = "inline",
         right_gravity = false,
       })

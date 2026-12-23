@@ -25,6 +25,9 @@ text, in every mode. Rendering only adds extmarks: the text is never changed.
 - Code blocks show on a background band, with their fences hidden and their language as a label. The code keeps the
   colors of Neovim's tree-sitter highlighting, which needs a parser for the language; names such as `sh`, `js` and
   `yml` are mapped to their parsers by an alias table. Indented code blocks get the band too.
+- The glyphs are plain Unicode by default, so any font shows them. The `nerd` [preset](#presets) takes Nerd Font
+  icons instead, and adds the language's icon to the label of a code block when mini.icons or nvim-web-devicons is
+  available. Neither plugin is required.
 - Inline elements hide their markers:
 
   | Markdown                                              | Shown as                                         |
@@ -63,6 +66,7 @@ require("rubric").setup({
   log_level = "warn",
   enabled = true, -- render the `filetypes` when they open; `:Rubric enable` works either way
   filetypes = { "markdown" },
+  preset = "unicode", -- the glyph set: "unicode" (any font) or "nerd" (a Nerd Font); see Presets below
   headings = { -- h1 to h6; tables merge, so one level can be changed alone
     h1 = { glyph = "◉ ", highlight = "RubricH1" },
     h2 = { glyph = "◎ ", highlight = "RubricH2" },
@@ -99,6 +103,7 @@ require("rubric").setup({
     enabled = true,
     width = "full", -- the band reaches the window's right edge; "block": the end of the block's longest line
     label = true, -- show the language on the opening line
+    label_icon = false, -- show the language's icon before it; the "nerd" preset sets it to true
     highlight = "RubricCode", -- the band
     label_highlight = "RubricCodeLabel",
     -- Names written after a fence, with the tree-sitter parser that reads the block. Add your own; `false`
@@ -117,6 +122,55 @@ require("rubric").setup({
   keymaps = { checkbox = "<C-Space>" },
 })
 ```
+
+### Presets
+
+`preset` picks the glyphs of every element at once. `unicode`, the default, has plain Unicode characters that any font
+shows. `nerd` has icons of the [Nerd Fonts](https://www.nerdfonts.com) (version 3): they show only when the font of
+your terminal or GUI is a Nerd Font.
+
+| Option | `unicode` | `nerd` | Nerd Font icon |
+| --- | --- | --- | --- |
+| `headings.h1.glyph` | ◉ | 󰲡 | U+F0CA1 `nf-md-numeric_1_circle_outline` |
+| `headings.h2.glyph` | ◎ | 󰲣 | U+F0CA3 `nf-md-numeric_2_circle_outline` |
+| `headings.h3.glyph` | ○ | 󰲥 | U+F0CA5 `nf-md-numeric_3_circle_outline` |
+| `headings.h4.glyph` | ◆ | 󰲧 | U+F0CA7 `nf-md-numeric_4_circle_outline` |
+| `headings.h5.glyph` | ◇ | 󰲩 | U+F0CA9 `nf-md-numeric_5_circle_outline` |
+| `headings.h6.glyph` | • | 󰲫 | U+F0CAB `nf-md-numeric_6_circle_outline` |
+| `bullets.glyphs[1]` | • |  | U+F111 `nf-fa-circle` |
+| `bullets.glyphs[2]` | ◦ |  | U+F10C `nf-fa-circle_o` |
+| `bullets.glyphs[3]` | ▪ |  | U+F0C8 `nf-fa-square` |
+| `bullets.glyphs[4]` | ▫ |  | U+F096 `nf-fa-square_o` |
+| `checkboxes.unchecked.glyph` | ☐ | 󰄱 | U+F0131 `nf-md-checkbox_blank_outline` |
+| `checkboxes.checked.glyph` | ☑ | 󰄵 | U+F0135 `nf-md-checkbox_marked_outline` |
+| `checkboxes.custom["-"].glyph` | ⊟ | 󰛲 | U+F06F2 `nf-md-minus_box_outline` |
+| `callouts.note.glyph` | ℹ | 󰋽 | U+F02FD `nf-md-information_outline` |
+| `callouts.tip.glyph` | ✦ | 󰌶 | U+F0336 `nf-md-lightbulb_outline` |
+| `callouts.important.glyph` | ❖ | 󰅾 | U+F017E `nf-md-comment_alert_outline` |
+| `callouts.warning.glyph` | ⚠ | 󰀪 | U+F002A `nf-md-alert_outline` |
+| `callouts.caution.glyph` | ✖ | 󰳦 | U+F0CE6 `nf-md-alert_octagon_outline` |
+| `links.glyph` | ↗ | 󰌹 | U+F0339 `nf-md-link_variant` |
+| `images.glyph` | ▨ | 󰥶 | U+F0976 `nf-md-image_outline` |
+| `quotes.glyph`, `rules.glyph` | ┃, ─ | ┃, ─ | the same in both: box-drawing characters |
+| `code.label_icon` | `false` | `true` | the language's icon, from an icon plugin |
+
+The heading, callout, link and image glyphs have a space after them. A preset changes glyphs only: highlight groups,
+callout titles and every other option stay the same.
+
+A glyph set in the config wins over the preset: the order is the defaults, then the preset, then your options.
+
+```lua
+require("rubric").setup({
+  preset = "nerd",
+  headings = { h1 = { glyph = "# " } }, -- your own glyph for level 1; h2 to h6 keep the preset's
+})
+```
+
+With `code.label_icon`, which the `nerd` preset turns on, the label of a code block starts with the icon of its
+language, in the icon's own color. The icons come from [mini.icons](https://github.com/nvim-mini/mini.icons) when it
+is set up (its `setup()` was called), else from [nvim-web-devicons](https://github.com/nvim-tree/nvim-web-devicons).
+Neither is required: without one the label shows the language's name only. `:checkhealth rubric` shows the preset and
+the icon plugin in use.
 
 Highlight groups, each linked to a standard group by default, so colorschemes apply:
 

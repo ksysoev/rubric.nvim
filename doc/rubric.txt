@@ -8,6 +8,7 @@ CONTENTS                                                     *rubric-contents*
   3. Rendering ............................................. |rubric-rendering|
   4. Editing ............................................... |rubric-editing|
   5. Configuration ......................................... |rubric-config|
+     Presets ............................................... |rubric-presets|
   6. Commands .............................................. |rubric-commands|
   7. Highlight groups ...................................... |rubric-highlights|
   8. Health ................................................ |rubric-health|
@@ -27,7 +28,9 @@ links and images so far. See the roadmap:
 https://github.com/ksysoev/rubric.nvim/issues/1
 
 Requires Neovim >= 0.11, with its bundled tree-sitter parsers `markdown` and
-`markdown_inline`. rubric has no plugin dependencies.
+`markdown_inline`. rubric has no plugin dependencies. The default glyphs
+are plain Unicode, which any font shows; the "nerd" preset takes icons of a
+Nerd Font instead (|rubric-presets|).
 
 ==============================================================================
 2. SETUP                                                        *rubric-setup*
@@ -144,6 +147,10 @@ parser for the language. The label shows the language as written, and only
 when it has a parser: a block with no language, or with one that has no
 parser, is a band with no label and no colors. Names that are not the name
 of a parser (`sh`, `js`, `yml`) are mapped to one by |rubric-code-aliases|.
+
+With `code.label_icon`, which the "nerd" preset sets, the label starts with
+the icon of the language, in its color, when mini.icons or nvim-web-devicons
+is available (|rubric-language-icons|).
 
 With `width = "block"` the band is made of spaces after each line. They are
 never wider than a window that wraps its lines, so a block with a line
@@ -344,6 +351,7 @@ Defaults: >lua
       log_level = "warn",
       enabled = true,
       filetypes = { "markdown" },
+      preset = "unicode",
       headings = {
         h1 = { glyph = "◉ ", highlight = "RubricH1" },
         h2 = { glyph = "◎ ", highlight = "RubricH2" },
@@ -398,6 +406,7 @@ Defaults: >lua
         enabled = true,
         width = "full",
         label = true,
+        label_icon = false,
         highlight = "RubricCode",
         label_highlight = "RubricCodeLabel",
         aliases = {
@@ -429,6 +438,93 @@ glyph only. Lists, like `filetypes`, `bullets.glyphs` and
 and `images` has `enabled` (boolean, default `true`): with `false` the
 element is left as text.
 
+                                                              *rubric-presets*
+Presets ~
+The `preset` option (|rubric-config-preset|) picks the glyphs of every
+element at once:
+• "unicode" (the default): plain Unicode characters, which any font shows.
+  These are the glyphs of the defaults above.
+• "nerd": icons of the Nerd Fonts (https://www.nerdfonts.com), version 3.
+  They show only in a terminal or a GUI whose font is a Nerd Font; with
+  another font they show as boxes or as blanks.
+
+The glyphs of each preset. Those of headings, callouts, links and images
+have a space after them, which the table leaves out. The "nerd" preset also
+sets `code.label_icon` to `true` (|rubric-language-icons|).
+
+  Element             unicode  nerd  Nerd Font icon ~
+  heading, level 1    ◉        󰲡     U+F0CA1 nf-md-numeric_1_circle_outline
+  heading, level 2    ◎        󰲣     U+F0CA3 nf-md-numeric_2_circle_outline
+  heading, level 3    ○        󰲥     U+F0CA5 nf-md-numeric_3_circle_outline
+  heading, level 4    ◆        󰲧     U+F0CA7 nf-md-numeric_4_circle_outline
+  heading, level 5    ◇        󰲩     U+F0CA9 nf-md-numeric_5_circle_outline
+  heading, level 6    •        󰲫     U+F0CAB nf-md-numeric_6_circle_outline
+  bullet, level 1     •             U+F111 nf-fa-circle
+  bullet, level 2     ◦             U+F10C nf-fa-circle_o
+  bullet, level 3     ▪             U+F0C8 nf-fa-square
+  bullet, level 4     ▫             U+F096 nf-fa-square_o
+  checkbox `[ ]`        ☐        󰄱     U+F0131 nf-md-checkbox_blank_outline
+  checkbox `[x]`        ☑        󰄵     U+F0135 nf-md-checkbox_marked_outline
+  checkbox `[-]`        ⊟        󰛲     U+F06F2 nf-md-minus_box_outline
+  callout, note       ℹ        󰋽     U+F02FD nf-md-information_outline
+  callout, tip        ✦        󰌶     U+F0336 nf-md-lightbulb_outline
+  callout, important  ❖        󰅾     U+F017E nf-md-comment_alert_outline
+  callout, warning    ⚠        󰀪     U+F002A nf-md-alert_outline
+  callout, caution    ✖        󰳦     U+F0CE6 nf-md-alert_octagon_outline
+  link                ↗        󰌹     U+F0339 nf-md-link_variant
+  image               ▨        󰥶     U+F0976 nf-md-image_outline
+  quote bar           ┃        ┃     the same in both
+  rule                ─        ─     the same in both
+
+A preset changes glyphs only: the highlight groups, the callout titles and
+every other option are the same in both. The quote bar and the rule are
+box-drawing characters, which every font has.
+
+A glyph set in the config wins over the preset, so a preset can be the base
+of your own set. The order is: the defaults, then the preset, then your
+options. For example, the nerd glyphs with another level 1 heading, plain
+bullets and no language icon: >lua
+    require("rubric").setup({
+      preset = "nerd",
+      headings = { h1 = { glyph = "# " } },
+      bullets = { glyphs = { "•", "◦" } },
+      code = { label_icon = false },
+    })
+<
+A list replaces the preset's list, as it replaces the default one, and
+`checkboxes = { custom = { ["-"] = false } }` removes that state in every
+preset.
+
+                                                       *rubric-language-icons*
+Language icons ~
+With `code.label_icon` (|rubric-config-code|), which the "nerd" preset sets
+to `true`, the label of a code block shows the icon of its language before
+the language's name, in the highlight group the icon plugin gives for it.
+The icons come from one of two plugins, and rubric requires neither:
+• mini.icons (https://github.com/nvim-mini/mini.icons), used when it is
+  set up: its `setup()` defines the highlight groups of its icons. Installed
+  without `setup()` called (as a part of mini.nvim, say), it is not used.
+• nvim-web-devicons (https://github.com/nvim-tree/nvim-web-devicons), used
+  when mini.icons is not set up.
+With neither available the label shows the language's name only, and
+nothing fails. The same goes for a language the plugin has no icon of its
+own for: its default icon is not shown.
+
+The plugin is looked for with `require()` the first time a code block with a
+label is drawn with `code.label_icon` set; a plugin manager that loads
+plugins on `require()` loads it then. While no plugin is found, it is looked
+for again at each drawing among the modules already loaded, and with
+`require()` only when 'runtimepath' changed, so a plugin that is added or
+set up later in the session is found. mini.icons, once found, is kept for
+the session. When nvim-web-devicons was found first, setting up mini.icons
+later switches to it at the next drawing.
+
+The icon is looked up by filetype: the language as written, in lower case
+(`zsh` gets its own icon, not the one of `bash`), then the name of the
+language's parser, then the other filetypes registered to that parser
+(`cs` for `c_sharp`). `:checkhealth rubric` shows which plugin is used
+(|rubric-health|).
+
                                                     *rubric-config-log_level*
 log_level ~
     The level of the log file (|rubric-log|): one of "trace", "debug",
@@ -447,6 +543,13 @@ filetypes ~
     such as "markdown.pandoc" is rendered when it is listed, or one of its
     parts is. A buffer whose filetype changes to one not listed stops being
     rendered, unless it was enabled with |:Rubric-enable|.
+
+                                                       *rubric-config-preset*
+preset ~
+    The glyph set (|rubric-presets|): "unicode" (the default), plain
+    Unicode glyphs that any font shows, or "nerd", icons that need a Nerd
+    Font. Any other value is an invalid option. A glyph set in the config
+    wins over the preset's.
 
                                                      *rubric-config-headings*
 headings ~
@@ -533,6 +636,10 @@ code ~
       edge of the window. "block": the end of the block's longest line.
     • `label`: show the language on the opening line (boolean, default
       `true`). With `false` that line is an empty row of the band.
+    • `label_icon`: show the icon of the language before the label, when
+      mini.icons or nvim-web-devicons is available (boolean, default
+      `false`; the "nerd" preset sets it to `true`). Without `label` there
+      is no icon either. See |rubric-language-icons|.
     • `highlight`: the highlight group of the band. Its background is what
       shows: the code keeps its own colors.
     • `label_highlight`: the highlight group of the label, over the band.
@@ -665,13 +772,17 @@ another group, or give it a `bg`, to change how inline code stands out.
 A callout group colors the callout's glyph, its title and the bars of its
 quote. `RubricCode` gives the band its background; a foreground in it would
 show only where the code has no color of its own. The label is drawn in
-`RubricCodeLabel` over the band.
+`RubricCodeLabel` over the band. A language icon (|rubric-language-icons|)
+is drawn in the highlight group of its icon plugin, over the band too.
 
 ==============================================================================
 8. HEALTH                                                      *rubric-health*
 
 `:checkhealth rubric` checks the Neovim version, the tree-sitter parsers and
-the config, and shows the log file and the version.
+the config, and shows the log file and the version. It also shows the
+preset in use (|rubric-presets|) and where the language icons of code blocks
+come from: mini.icons, nvim-web-devicons, no plugin (neither is available),
+or off when `code.label_icon` is `false` (|rubric-language-icons|).
 
 ==============================================================================
 9. LOG FILE                                                       *rubric-log*

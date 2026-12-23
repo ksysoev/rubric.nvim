@@ -3,6 +3,8 @@
 --- has one, a default in `defaults`. Read options with `get()` at call time rather than caching
 --- them. See |rubric-config|.
 
+local presets = require("rubric.presets")
+
 local M = {}
 
 ---@class rubric.config.Heading
@@ -68,6 +70,7 @@ local M = {}
 ---@field enabled boolean
 ---@field width "full"|"block" how far the band reaches: the window's right edge, or the block's longest line
 ---@field label boolean show the language on the opening fence's line
+---@field label_icon boolean show the language's icon before the label, when an icon plugin is installed
 ---@field highlight string highlight group of the band
 ---@field label_highlight string highlight group of the language label
 ---@field aliases table<string, string|false> info-string language to tree-sitter parser; false removes a default
@@ -100,6 +103,7 @@ local M = {}
 ---@field log_level string|integer log level name or vim.log.levels number
 ---@field enabled boolean render buffers of the listed filetypes when they open
 ---@field filetypes string[] filetypes whose buffers are rendered
+---@field preset "unicode"|"nerd" the glyph set; a glyph set in the config wins over it
 ---@field headings rubric.config.Headings per level: glyph and highlight
 ---@field bullets rubric.config.Bullets bullet glyphs of unordered lists
 ---@field checkboxes rubric.config.Checkboxes task list items
@@ -118,7 +122,9 @@ M.defaults = {
   log_level = "warn",
   enabled = true,
   filetypes = { "markdown" },
-  -- Plain Unicode glyphs, so any font shows them.
+  preset = presets.DEFAULT,
+  -- Plain Unicode glyphs, so any font shows them: the "unicode" preset. The other presets are in
+  -- lua/rubric/presets.lua.
   headings = {
     h1 = { glyph = "◉ ", highlight = "RubricH1" },
     h2 = { glyph = "◎ ", highlight = "RubricH2" },
@@ -149,6 +155,7 @@ M.defaults = {
     enabled = true,
     width = "full",
     label = true,
+    label_icon = false,
     highlight = "RubricCode",
     label_highlight = "RubricCodeLabel",
     -- Names people write after a fence that are not the name of the parser. The parsers are named
@@ -257,6 +264,19 @@ local function validate_custom_state(v)
   return validate_options(v) or v == false
 end
 
+-- The name of a glyph preset (lua/rubric/presets.lua).
+local function validate_preset(v)
+  return type(v) == "string" and vim.tbl_contains(presets.NAMES, v)
+end
+
+local PRESET_DESC = "one of "
+  .. table.concat(
+    vim.tbl_map(function(name)
+      return ("%q"):format(name)
+    end, presets.NAMES),
+    ", "
+  )
+
 local function validate_code_width(v)
   return v == "full" or v == "block"
 end
@@ -292,6 +312,7 @@ M.schema = {
     type = validate_string_list,
     desc = "a non-empty list of filetype names (set enabled = false to render none)",
   },
+  preset = { type = validate_preset, desc = PRESET_DESC },
   headings = { type = validate_options, desc = OPTIONS_DESC },
 }
 
@@ -357,6 +378,7 @@ M.schema.code = { type = validate_options, desc = OPTIONS_DESC }
 M.schema["code.enabled"] = { type = "boolean" }
 M.schema["code.width"] = { type = validate_code_width, desc = '"full" or "block"' }
 M.schema["code.label"] = { type = "boolean" }
+M.schema["code.label_icon"] = { type = "boolean" }
 M.schema["code.highlight"] = { type = "string" }
 M.schema["code.label_highlight"] = { type = "string" }
 M.schema["code.aliases"] = {
@@ -522,7 +544,8 @@ local function lower_alias_keys(opts)
 end
 
 ---Validate and apply user options over the defaults. Each call starts from the defaults
----again, so calling it twice does not stack. On a validation error the previous config is
+---again, so calling it twice does not stack. The glyphs of the preset go between the two: an
+---option set by the user wins over the preset. On a validation error the previous config is
 ---kept and an error is shown. Unknown options produce one warning.
 ---@param opts? table user options
 ---@return boolean|nil ok
@@ -541,7 +564,8 @@ function M.setup(opts)
   if #unknown > 0 then
     util.notify("unknown option(s): " .. table.concat(unknown, ", "), vim.log.levels.WARN)
   end
-  current = merge(vim.deepcopy(M.defaults), lower_alias_keys(opts))
+  local preset = presets.glyphs[opts.preset or presets.DEFAULT]
+  current = merge(merge(vim.deepcopy(M.defaults), preset), lower_alias_keys(opts))
   return true
 end
 
