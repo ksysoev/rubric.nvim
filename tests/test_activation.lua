@@ -355,9 +355,31 @@ T["window options"]["are set again after a FileType autocommand that runs after 
   eq(winopts(), { 2, "v" })
   child.cmd("filetype detect")
   eq(winopts(), { 2, "v" })
-  -- The values to restore are still the ones from before rubric.
+  -- The values to restore are still the ones from before rubric, in both windows.
   child.cmd("Rubric disable")
   eq(winopts(), { 1, "n" })
+  child.cmd("wincmd w")
+  eq(winopts(), { 1, "n" })
+end
+
+T["window options"]["are not set again once the buffer is disabled within the FileType event's command"] = function()
+  child.cmd("setlocal conceallevel=1 concealcursor=n")
+  open_headings()
+  child.cmd("set filetype=markdown | Rubric disable")
+  eq(winopts(), { 1, "n" })
+end
+
+T["window options"]["set after the filetype on a special buffer's window are kept"] = function()
+  -- As a plugin that shows Markdown in a floating window: filetype first, then the options.
+  child.lua([[
+    local scratch = vim.api.nvim_create_buf(false, true)
+    vim.api.nvim_buf_set_lines(scratch, 0, -1, false, { "# One", "", "text" })
+    vim.bo[scratch].filetype = "markdown"
+    _G.float = vim.api.nvim_open_win(scratch, false, { relative = "editor", row = 1, col = 1, width = 10, height = 3 })
+    vim.wo[_G.float].conceallevel = 3
+    vim.wo[_G.float].concealcursor = "nvic"
+  ]])
+  eq(child.lua_get([[{ vim.wo[_G.float].conceallevel, vim.wo[_G.float].concealcursor }]]), { 3, "nvic" })
 end
 
 T["window options"]["are set again after a FileType autocommand that runs before rubric's"] = function()

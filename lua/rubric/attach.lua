@@ -1,8 +1,9 @@
 ---@brief Which buffers are rendered, and when they are drawn again.
 --- plugin/rubric.lua calls `on_filetype()` for every FileType event; the :Rubric enable, disable
---- and toggle subcommands call `enable()`, `disable()` and `toggle()`. A FileType event on a
---- rendered buffer sets the options of its windows again (lua/rubric/winopts.lua). A buffer the user enabled
---- is rendered again when it is loaded again (`on_loaded()`). A rendered buffer is drawn
+--- and toggle subcommands call `enable()`, `disable()` and `toggle()`. A buffer the user enabled
+--- is rendered again when it is loaded again (`on_loaded()`). A FileType event on a rendered
+--- buffer sets the options of its windows again (lua/rubric/winopts.lua). A rendered buffer is
+--- drawn
 --- again when its text changes (after DEBOUNCE_MS; whoever changes it, also while another buffer
 --- is current, and when it is read again from its file), when the cursor moves to another line,
 --- when a window showing it scrolls or is resized, when 'wrap' is set or the width its lines wrap
@@ -545,7 +546,10 @@ end
 ---got another filetype or that `enabled = false` no longer renders (unless the user enabled it
 ---with :Rubric enable). The windows of a rendered buffer get rubric's options again: a filetype
 ---plugin or another FileType autocommand may set them (`setlocal conceallevel=0`), before this
----one or after it. So once now (enable()) and once when the event is over.
+---one or after it. So once now (enable()) and once when the event is over. Not the second time
+---for a special buffer that keeps Neovim's conceals (owns_conceals()): the plugin that fills a
+---floating window sets its filetype and then the options of the window, and those are not a
+---filetype plugin's.
 ---@param buf integer
 function M.on_filetype(buf)
   local config = require("rubric.config").get()
@@ -563,7 +567,7 @@ function M.on_filetype(buf)
     state.winopts_pending = true
     vim.schedule(function()
       state.winopts_pending = nil
-      if attached[buf] == state and vim.api.nvim_buf_is_valid(buf) then
+      if attached[buf] == state and vim.api.nvim_buf_is_valid(buf) and owns_conceals(buf, state) then
         sync_windows(buf)
       end
     end)

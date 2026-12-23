@@ -381,7 +381,9 @@ something else (that buffer's filetype plugin) has set them since. While
 the buffer is rendered the two options are rubric's: when a filetype plugin
 or a FileType autocommand sets them on a later FileType event
 (`:set filetype=markdown`, `:filetype detect`), rubric sets its values
-again.
+again, and so does |:Rubric-enable|. Not once the event is over in a special
+buffer ('buftype' set) rendered because of its filetype: what the plugin
+that owns such a window sets after the filetype is kept.
 
 'conceallevel' 2 would also turn on the conceals of Neovim's own tree-sitter
 highlighting of Markdown, which hides the fence lines of code blocks,
