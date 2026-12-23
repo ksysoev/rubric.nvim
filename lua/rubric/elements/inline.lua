@@ -6,7 +6,8 @@
 --- URL and the label are hidden. A reference link or image (`[text][ref]`, `[text][]`, `[text]`,
 --- `![alt][ref]`, `![alt][]`, `![alt]`) is one only when the buffer defines its label (`[ref]: url`;
 --- without a label of its own, the text is the label), as in CommonMark: tree-sitter reports every
---- bracketed text as one, `array[i]` and `m[a][b]` included.
+--- bracketed text as one, `array[i]` and `m[a][b]` included. A footnote reference (`[^1]`) is not a
+--- link and stays raw.
 
 local M = {}
 
@@ -161,9 +162,23 @@ local function defined_labels(ctx)
   return labels
 end
 
+---Whether a reference is to a footnote (`[^1]`): its text or its label starts with `^`. The parser
+---has no footnotes: it reads `[^1]` as a shortcut link and `[^1][^2]` as one full reference link, and
+---`[^1]: word` as the definition of the label `^1`.
+---@param ctx rubric.render.Context
+---@param text TSNode the `link_text` or `image_description` of the reference
+---@param label TSNode|nil its `link_label`
+---@return boolean
+local function is_footnote(ctx, text, label)
+  if vim.startswith(vim.treesitter.get_node_text(text, ctx.buf), "^") then
+    return true
+  end
+  return label ~= nil and vim.startswith(vim.treesitter.get_node_text(label, ctx.buf), "[^")
+end
+
 ---Whether the link or image `node` has a target: its own destination (`[text](url)`), or a
 ---definition of its label in the buffer. The label of a reference is its `link_label`
----(`[text][ref]`), or else its text (`[text][]`, `[text]`).
+---(`[text][ref]`), or else its text (`[text][]`, `[text]`). A footnote reference has none.
 ---@param ctx rubric.render.Context
 ---@param node TSNode the whole link or image
 ---@param text TSNode its `link_text` or `image_description`
@@ -172,8 +187,11 @@ local function has_target(ctx, node, text)
   if #children_of(node, "(") > 0 then
     return true
   end
-  local label = children_of(node, "link_label")[1] or text
-  return defined_labels(ctx)[label_of(ctx, label)] == true
+  local label = children_of(node, "link_label")[1]
+  if is_footnote(ctx, text, label) then
+    return false
+  end
+  return defined_labels(ctx)[label_of(ctx, label or text)] == true
 end
 
 local EMPHASIS_KEYS = { emphasis = "italic", strong_emphasis = "bold", strikethrough = "strikethrough" }
