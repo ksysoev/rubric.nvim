@@ -180,6 +180,13 @@ local TD_LINES = {
 
 T["diagram"] = MiniTest.new_set()
 
+T["diagram"]["is drawn for a block with the Pandoc class .mermaid"] = function()
+  buffer({ "text", "", "```{.mermaid}", "flowchart TD", "  A --> B", "```" })
+  helpers.wait(child, "#vim.api.nvim_buf_get_extmarks(0, vim.api.nvim_get_namespaces().rubric, 0, -1, {}) > 0")
+  eq(parts(2).hidden, { 0, 13 })
+  eq(diagram_at(2) ~= nil, true)
+end
+
 T["diagram"]["takes the place of the block as virtual text"] = function()
   open(TD, 1)
   -- The first rows of the diagram stand on the lines of the block, whose text is hidden.

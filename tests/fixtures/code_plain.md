@@ -8,6 +8,6 @@ plain
 unknown
 ```
 
-```{.python}
+```{=python}
 x = 1
 ```

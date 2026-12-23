@@ -400,15 +400,18 @@ local function sync_languages()
   require("rubric.syntax").retry()
 end
 
----Make `buf` be parsed again when the aliases changed since it last was: highlighting may have
+---Make `buf` be parsed again when the aliases changed since it last was, or when its parser was
+---made before rubric's injection query could be read: highlighting may have
 ---parsed it before, and its code blocks were then read with the aliases of that time. That holds
 ---for every buffer, not only for the one rendered when the registration changed.
 ---@param buf integer
 local function sync_parser(buf)
+  local render_module = require("rubric.render")
   local generation = require("rubric.languages").generation()
-  if (parsed_generation[buf] or 0) ~= generation then
+  local injections_changed = render_module.sync_injections(buf)
+  if injections_changed or (parsed_generation[buf] or 0) ~= generation then
     parsed_generation[buf] = generation
-    require("rubric.render").invalidate(buf)
+    render_module.invalidate(buf)
   end
 end
 

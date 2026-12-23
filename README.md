@@ -23,8 +23,8 @@ text, in every mode. Rendering only adds extmarks: the text is never changed.
   their own color, which the quote's bars take too. A title written after the marker is kept.
 - Horizontal rules (`---`, `***`, `___`) show a line across the window.
 - Code blocks show on a background band, with their fences hidden and their language as a label. The code keeps the
-  colors of Neovim's tree-sitter highlighting when the language has a parser; names such as `sh`, `js` and `yml` are
-  mapped to their parsers by an alias table. A block whose language has no parser is colored with Vim's regex syntax
+  colors of Neovim's tree-sitter highlighting when the language has a parser; names such as `sh`, `js` and `c++` are
+  mapped to their parsers by an alias table, and Pandoc's `{.python}` is read as `python`. A block whose language has no parser is colored with Vim's regex syntax
   for the language (`syntax/python.vim`), so most languages are colored with no parser installed. Indented code
   blocks get the band too.
 - A `mermaid` code block that holds a simple flowchart is drawn as a text diagram in its place (see
@@ -184,6 +184,7 @@ require("rubric").setup({
       sh = "bash", shell = "bash", zsh = "bash", js = "javascript", jsx = "javascript", ts = "typescript",
       py = "python", rb = "ruby", rs = "rust", yml = "yaml", md = "markdown", golang = "go", cs = "c_sharp",
       csharp = "c_sharp", kt = "kotlin", viml = "vim", vimscript = "vim", jsonc = "json", docker = "dockerfile",
+      ["c++"] = "cpp", ["c#"] = "c_sharp", ["f#"] = "fsharp",
     },
   },
   mermaid = {
