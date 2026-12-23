@@ -255,6 +255,33 @@ local function on_scrolled()
   end
 end
 
+---The window last entered or left. While a new window is announced (WinNew) that is the one that
+---was current before it, whether the new one is entered (`:split`) or not (`nvim_open_win()`).
+---@type integer|nil
+local last_window
+
+---Neovim gives a new window the options of the window it is split from, and a window that shows a
+---buffer for the first time those of another window showing it, rubric's values among them: take
+---over the saved values of that window too. It shows the same buffer in both cases (a new window
+---starts with the buffer of the one it is split from). It is mostly the last window, but may be
+---another one (`nvim_open_win()` with `win`), and Neovim does not tell which. Only while that
+---buffer is rendered: otherwise the values are not rubric's.
+---@param win integer
+local function inherit_winopts(win)
+  local winopts = require("rubric.winopts")
+  local buf = vim.api.nvim_win_get_buf(win)
+  if not attached[buf] then
+    return
+  end
+  if last_window and vim.api.nvim_win_is_valid(last_window) and vim.api.nvim_win_get_buf(last_window) == buf then
+    winopts.copy(last_window, win)
+  end
+  -- The first copy counts: a window that has saved values keeps them.
+  for _, other in ipairs(vim.fn.win_findbuf(buf)) do
+    winopts.copy(other, win)
+  end
+end
+
 -- A window was entered, or shows another buffer or one loaded again (`:edit`). Neovim may put the
 -- cursor on its line only after these events (BufWinEnter comes with the cursor on line 1), and
 -- without a CursorMoved when the window's cursor was at that position before: look at the cursor
@@ -262,6 +289,7 @@ end
 local function on_win_enter()
   local win = vim.api.nvim_get_current_win()
   local buf = vim.api.nvim_win_get_buf(win)
+  inherit_winopts(win)
   require("rubric.winopts").sync(win, attached[buf] ~= nil)
   render_visible()
   local state = attached[buf]
@@ -410,10 +438,6 @@ end
 
 local global_group
 
----The window current before the last WinLeave.
----@type integer|nil
-local last_window
-
 -- Autocommands for every window, created on the first enable().
 local function create_global_autocmds()
   if global_group then
@@ -440,15 +464,14 @@ local function create_global_autocmds()
   })
   add({ "BufWinEnter", "WinEnter" }, on_win_enter)
   add({ "WinScrolled", "WinResized" }, on_scrolled)
-  -- A split copies the options of the window it was split from, rubric's among them. That window
-  -- is the one last left: `winnr("#")` does not find it from a new tab page (`:tab split`).
-  add("WinLeave", function()
+  -- Not `winnr("#")`: it does not find the window a new tab page is split from (`:tab split`), and
+  -- is not the current window when a new one is not entered.
+  last_window = vim.api.nvim_get_current_win()
+  add({ "WinEnter", "WinLeave" }, function()
     last_window = vim.api.nvim_get_current_win()
   end)
   add("WinNew", function()
-    if last_window then
-      require("rubric.winopts").copy(last_window, vim.api.nvim_get_current_win())
-    end
+    inherit_winopts(vim.api.nvim_get_current_win())
   end)
   -- Also for disabled buffers: unloading detaches rubric's own parser, which must not be reused.
   vim.api.nvim_create_autocmd("BufUnload", {

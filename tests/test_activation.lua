@@ -438,4 +438,162 @@ T["window options"]["of a split are the user's after disable"] = function()
   eq(winopts(), { 1, "n" })
 end
 
+-- Open a window on `buf` without entering it; returns its id.
+local function open_unentered(buf, config)
+  local current = child.api.nvim_get_current_win()
+  local win = child.api.nvim_open_win(buf, false, config)
+  eq(child.api.nvim_get_current_win(), current)
+  return win
+end
+
+local function winopts_of(win)
+  return child.lua(
+    [[
+      local win = ...
+      return {
+        vim.api.nvim_get_option_value("conceallevel", { scope = "local", win = win }),
+        vim.api.nvim_get_option_value("concealcursor", { scope = "local", win = win }),
+      }
+    ]],
+    { win }
+  )
+end
+
+local FLOAT = { relative = "editor", row = 1, col = 1, width = 10, height = 2 }
+
+T["window options"]["of a window opened without entering it"] = MiniTest.new_set()
+
+local unentered = T["window options"]["of a window opened without entering it"]
+
+unentered["are the user's after disable"] = MiniTest.new_set({
+  parametrize = { { { split = "right" } }, { { split = "below", win = -1 } }, { FLOAT } },
+}, {
+  test = function(config)
+    child.cmd("setlocal conceallevel=1 concealcursor=n")
+    open_headings()
+    local win = open_unentered(0, config)
+    eq(winopts_of(win), { 2, "v" })
+    child.cmd("Rubric disable")
+    eq(winopts(), { 1, "n" })
+    eq(winopts_of(win), { 1, "n" })
+  end,
+})
+
+unentered["are the user's after disable, opened from a window that is not rendered"] = MiniTest.new_set({
+  -- Whether the split is made from the rendered window (`win`) or from the current one.
+  parametrize = { { true }, { false } },
+}, {
+  test = function(from_rendered)
+    child.cmd("setlocal conceallevel=1 concealcursor=n")
+    open_headings()
+    local rendered = child.api.nvim_get_current_win()
+    local buf = child.api.nvim_get_current_buf()
+    child.cmd("vsplit tests/fixtures/heading.txt")
+    local win = open_unentered(buf, { split = "below", win = from_rendered and rendered or nil })
+    eq(winopts_of(win), { 2, "v" })
+    child.lua("require('rubric.attach').disable(...)", { buf })
+    eq(winopts_of(rendered), { 1, "n" })
+    eq(winopts_of(win), { 1, "n" })
+  end,
+})
+
+unentered["are those of the window it is split from"] = function()
+  child.cmd("setlocal conceallevel=1 concealcursor=n")
+  open_headings()
+  child.cmd("Rubric disable")
+  child.cmd("split")
+  child.cmd("setlocal conceallevel=3 concealcursor=nc")
+  child.cmd("Rubric enable")
+  -- From the other window, entered last, and not the one left last.
+  child.cmd("wincmd w")
+  local win = open_unentered(0, { split = "right" })
+  child.cmd("Rubric disable")
+  eq(winopts(), { 1, "n" })
+  eq(winopts_of(win), { 1, "n" })
+end
+
+unentered["are left alone when it shows another buffer"] = function()
+  child.cmd("setlocal conceallevel=1 concealcursor=n")
+  open_headings()
+  local win = open_unentered(child.api.nvim_create_buf(false, true), FLOAT)
+  -- The values rubric uses, but set by the plugin that owns the window.
+  child.api.nvim_set_option_value("conceallevel", 2, { scope = "local", win = win })
+  child.api.nvim_set_option_value("concealcursor", "v", { scope = "local", win = win })
+  child.api.nvim_set_current_win(win)
+  eq(winopts(), { 2, "v" })
+end
+
+unentered["are the user's when the buffer comes back to it after disable"] = function()
+  child.cmd("setlocal conceallevel=1 concealcursor=n")
+  open_headings()
+  local buf = child.api.nvim_get_current_buf()
+  local win = open_unentered(child.api.nvim_create_buf(false, true), { split = "right" })
+  child.cmd("Rubric disable")
+  child.api.nvim_win_set_buf(win, buf)
+  eq(winopts_of(win), { 1, "n" })
+end
+
+unentered["are left alone when it shows another buffer, with rubric's values as the global ones"] = function()
+  child.cmd("set conceallevel=2 concealcursor=v")
+  child.cmd("setlocal conceallevel=1 concealcursor=n")
+  open_headings()
+  local win = open_unentered(child.api.nvim_create_buf(false, true), { split = "right" })
+  eq(winopts_of(win), { 2, "v" })
+end
+
+unentered["are left alone after disable"] = function()
+  child.cmd("setlocal conceallevel=1 concealcursor=n")
+  open_headings()
+  child.cmd("Rubric disable")
+  child.cmd("setlocal conceallevel=2 concealcursor=v")
+  local win = open_unentered(0, { split = "right" })
+  child.api.nvim_set_current_win(win)
+  eq(winopts(), { 2, "v" })
+end
+
+T["window options"]["of another buffer are kept in a window that showed a rendered one"] = function()
+  child.cmd("setlocal conceallevel=1 concealcursor=n")
+  open_headings()
+  local buf = child.api.nvim_get_current_buf()
+  child.cmd("vsplit tests/fixtures/heading.txt")
+  local text = child.api.nvim_get_current_buf()
+  local win = open_unentered(text, FLOAT)
+  child.api.nvim_set_current_win(win)
+  child.cmd("setlocal conceallevel=2 concealcursor=v")
+  child.cmd("buffer " .. buf)
+  child.cmd("buffer " .. text)
+  eq(winopts(), { 2, "v" })
+  -- Rendered now, with values of its own to go back to.
+  child.cmd("Rubric enable")
+  child.cmd("Rubric disable")
+  eq(winopts(), { 2, "v" })
+end
+
+T["window options"]["of a split are the user's after disable of a second rendered buffer"] = function()
+  child.cmd("setlocal conceallevel=1 concealcursor=n")
+  open_headings()
+  child.cmd("split")
+  child.cmd("edit tests/fixtures/basic.md")
+  child.cmd("buffer " .. vim.fn.fnameescape(HEADINGS))
+  child.cmd("buffer #")
+  eq(winopts(), { 2, "v" })
+  child.cmd("Rubric disable")
+  MiniTest.expect.no_equality(winopts(), { 2, "v" })
+end
+
+T["window options"]["that are rubric's values by the user's choice are kept on disable"] = function()
+  child.lua([[require("rubric").setup({ enabled = false })]])
+  child.cmd("setlocal conceallevel=1 concealcursor=n")
+  open_headings()
+  child.cmd("split")
+  child.cmd("setlocal conceallevel=2 concealcursor=v")
+  child.cmd("Rubric enable")
+  child.cmd("wincmd w")
+  child.cmd("wincmd w")
+  child.cmd("Rubric disable")
+  eq(winopts(), { 2, "v" })
+  child.cmd("wincmd w")
+  eq(winopts(), { 1, "n" })
+end
+
 return T
