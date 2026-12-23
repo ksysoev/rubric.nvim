@@ -517,8 +517,8 @@ T["options"]["turn tables off"] = function()
   expect_no_errors()
 end
 
-T["options"]["reject a border character that is not one screen column"] = function()
-  for _, value in ipairs({ "", "||", "漢", 1 }) do
+T["options"]["reject a border that is not one character"] = function()
+  for _, value in ipairs({ "", "||", 1 }) do
     local res = child.lua(
       [[
         local ok, err = require("rubric").setup({ tables = { border = { vertical = ... } } })
@@ -527,10 +527,7 @@ T["options"]["reject a border character that is not one screen column"] = functi
       { value }
     )
     eq({ value, res.ok }, { value, nil })
-    eq(
-      res.err:find("tables.border.vertical: expected one character that takes one screen column", 1, true) ~= nil,
-      true
-    )
+    eq(res.err:find("tables.border.vertical: expected one character", 1, true) ~= nil, true)
     eq(res.vertical, "│")
   end
 end
@@ -541,6 +538,249 @@ T["options"]["link the highlight groups to standard groups"] = function()
   for group, link in pairs(links) do
     eq({ group, child.lua_get(("vim.api.nvim_get_hl(0, { name = %q })"):format(group)).link }, { group, link })
   end
+end
+
+T["wrap"]["counts the bar of a quote and the bullet of a list item in a row's width"] = function()
+  -- The table is 22 columns as drawn, its indentation included. Its header is 16 columns of text
+  -- and gets 6 of padding, and the bar or the bullet, whose `>` or `-` is hidden but counts for
+  -- wrapping: 23.
+  local nested = {
+    { "> | Name | Qty |", "> |---|---|", "> | watermelon | 120 |" },
+    { "- | Name | Qty |", "  |---|---|", "  | watermelon | 120 |" },
+  }
+  local as_text = { { "┃ | Name | Qty |", "┃ |---|---|" }, { "• | Name | Qty |", "  |---|---|" } }
+  for index, rows in ipairs(nested) do
+    -- In a window of 22 columns the table is left as text: drawn, its header would take a second
+    -- screen line.
+    child.o.columns = 22
+    open_lines(vim.list_extend({ "Nested:", "" }, rows))
+    eq(screen_rows(3, 4), as_text[index])
+    child.o.columns = 23
+    helpers.wait(
+      child,
+      "#vim.api.nvim_buf_get_extmarks(0, vim.api.nvim_get_namespaces().rubric, { 3, 0 }, { 3, -1 }, {}) > 2"
+    )
+    local screen = screen_rows(3, 9)
+    eq(
+      { rows[1], screen[1]:sub(-#"┌────────────┬─────┐") },
+      { rows[1], "┌────────────┬─────┐" }
+    )
+    eq({ rows[1], screen[2]:sub(-#"│ Name       │ Qty │") }, { rows[1], "│ Name       │ Qty │" })
+    eq(
+      { rows[1], screen[5]:sub(-#"└────────────┴─────┘") },
+      { rows[1], "└────────────┴─────┘" }
+    )
+    eq({ screen[6], screen[7] }, { "", "~" })
+  end
+  expect_no_errors()
+end
+
+T["wrap"]["keeps the cursor line as text when 'wrap' is set in another window"] = function()
+  open(TABLES, 5)
+  local drawn = marks(2)
+  eq(#drawn > 0, true)
+  eq(marks(4), {})
+  -- A window on another buffer: Neovim makes it the current one while its option is set.
+  local other = child.lua([[
+      vim.cmd("new")
+      local win = vim.api.nvim_get_current_win()
+      vim.cmd("wincmd p")
+      return win
+    ]])
+  child.lua("vim.wo[...].wrap = false", { other })
+  eq(marks(4), {})
+  eq(marks(2), drawn)
+  -- A second window on the table's buffer.
+  child.api.nvim_win_close(other, true)
+  local second = child.lua([[
+      vim.cmd("split")
+      local win = vim.api.nvim_get_current_win()
+      vim.api.nvim_win_set_cursor(win, { 1, 0 })
+      vim.cmd("wincmd p")
+      return win
+    ]])
+  eq(marks(4), {})
+  child.lua("vim.wo[...].wrap = false", { second })
+  eq(marks(4), {})
+  eq(marks(2), drawn)
+  expect_no_errors()
+end
+
+T["malformed"]["leaves a table with a tab in a cell as text"] = function()
+  -- A tab is as wide as its place on the screen makes it, which the padding moves.
+  open_lines({ "| a\tb | c |", "|---|---|", "| d | e |", "", "| a b | c |", "|---|---|", "| d | e |" })
+  eq(helpers.mark_rows(child), { 4, 5, 6 })
+  -- Tabs around a cell's text are padding: they are hidden.
+  open_lines({ "|\ta b\t| c |", "|---|---|", "| d | e |" })
+  eq(helpers.mark_rows(child), { 0, 1, 2 })
+  eq(screen_rows(1, 3), { "│ a b │ c │", "├─────┼───┤", "│ d   │ e │" })
+  expect_no_errors()
+end
+
+T["options"]["leave tables as text while a border character is not one screen column wide"] = function()
+  -- With 'ambiwidth' "double" the default border characters are two columns wide.
+  child.o.ambiwidth = "double"
+  -- They are still valid options: the width of a character may change after setup().
+  local border = child.lua_get('require("rubric.config").defaults.tables.border')
+  eq(child.lua([[return { require("rubric").setup({ tables = { border = ... } }) }]], { border }), { true })
+  open(INLINE, 1)
+  eq(marks(2), {})
+  eq(marks(3), {})
+  -- The inline elements of the cells are still drawn.
+  eq(marks(5), { "2-3 conceal", "2 text [↗ ]RubricLink", "3-7 RubricLink", "7-14 conceal" })
+  for _, mark in ipairs(all_marks()) do
+    eq(mark:find("virt_lines", 1, true), nil)
+  end
+  -- Characters of one column are drawn.
+  setup({ tables = { border = { vertical = "|", top = "-", bottom = "-", horizontal = "-" } } })
+  eq(marks(2), {})
+  local ascii = {}
+  for _, part in ipairs(child.lua_get('require("rubric.config").TABLE_BORDER_PARTS')) do
+    ascii[part] = (part == "vertical" and "|") or (part:find("_") or part == "mid") and "+" or "-"
+  end
+  ascii.left, ascii.right = "+", "+"
+  setup({ tables = { border = ascii } })
+  eq(screen_rows(3, 5), { "+-------------+--------+", "| Kind        | Shown  |", "+-------------+--------+" })
+  -- The width is asked for at every draw.
+  setup({})
+  eq(marks(2), {})
+  child.o.ambiwidth = "single"
+  child.cmd("normal! 9G")
+  eq(#marks(2) > 0, true)
+  expect_no_errors()
+end
+
+T["special buffers"] = MiniTest.new_set()
+
+-- The floating windows of LSP hover and of diagnostics: Markdown scratch buffers that keep Neovim's
+-- own conceals, and whose height was made for their lines.
+T["special buffers"]["get no tables when rendered for their filetype, and get them from :Rubric enable"] = function()
+  child.lua([[
+      local buf = vim.api.nvim_create_buf(false, true)
+      local lines = { "Text", "", "| Name | Qty |", "|---|---|", "| [pear](p.md) | 3 |", "" }
+      vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+      vim.api.nvim_set_current_buf(buf)
+      vim.bo[buf].filetype = "markdown"
+    ]])
+  eq(child.bo.buftype, "nofile")
+  eq(child.lua_get("require('rubric.attach').is_enabled(vim.api.nvim_get_current_buf())"), true)
+  eq(marks(2), {})
+  eq(marks(3), {})
+  -- The other elements are drawn.
+  eq(marks(4), { "2-3 conceal", "2 text [↗ ]RubricLink", "3-7 RubricLink", "7-14 conceal" })
+  for _, mark in ipairs(all_marks()) do
+    eq(mark:find("virt_lines", 1, true), nil)
+  end
+  child.cmd("Rubric enable")
+  eq(vim.tbl_contains(marks(2), "above [][┌────────┬─────┐]RubricTableBorder"), true)
+  eq(vim.tbl_contains(marks(4), "below [][└────────┴─────┘]RubricTableBorder"), true)
+  eq(#marks(3) > 0, true)
+  expect_no_errors()
+end
+
+T["cache"] = MiniTest.new_set()
+
+-- Draw the current buffer now, as after an edit (which is drawn after a delay).
+local function draw()
+  child.lua([[require("rubric.render").render(vim.api.nvim_get_current_buf(), function() return true end)]])
+end
+
+T["cache"]["follows an edit, a change of the options and the cursor"] = function()
+  open(INLINE, 1)
+  eq(screen_rows(3, 5), {
+    "┌─────────────┬────────┐",
+    "│ Kind        │ Shown  │",
+    "├─────────────┼────────┤",
+  })
+  -- An edit: a longer cell, then a row less.
+  child.api.nvim_buf_set_lines(0, 5, 6, false, { "| [link](a.md) and more | a \\| b |" })
+  draw()
+  eq(screen_rows(3, 5), {
+    "┌─────────────────┬────────┐",
+    "│ Kind            │ Shown  │",
+    "├─────────────────┼────────┤",
+  })
+  child.api.nvim_buf_set_lines(0, 5, 6, false, {})
+  draw()
+  eq(screen_rows(3, 5), {
+    "┌─────────────┬───────┐",
+    "│ Kind        │ Shown │",
+    "├─────────────┼───────┤",
+  })
+  eq(#marks(6) > 0, true)
+  eq(marks(7)[1], nil)
+  -- The options: a wider glyph for links makes `[first](b.md)` the widest cell.
+  setup({ links = { glyph = "a link to: " } })
+  eq(screen_rows(3, 5), {
+    "┌──────────────────┬───────┐",
+    "│ Kind             │ Shown │",
+    "├──────────────────┼───────┤",
+  })
+  -- The cursor: its row is text, the others keep their marks, whichever rows were drawn before.
+  local header, row = marks(2), marks(5)
+  child.cmd("normal! 6G")
+  eq(marks(5), {})
+  eq(marks(2), header)
+  child.cmd("normal! 3G")
+  eq(texts(2), {})
+  eq(#marks(2), 1)
+  eq(marks(5), row)
+  child.cmd("normal! 1G")
+  eq(marks(2), header)
+  expect_no_errors()
+end
+
+T["cache"]["does not read and measure a table again while nothing it was measured with changes"] = function()
+  open(INLINE, 1)
+  child.lua([[
+      local tables = require("rubric.tables")
+      local read, widths = tables.read, tables.widths
+      _G.calls = { read = 0, widths = 0 }
+      tables.read = function(...)
+        _G.calls.read = _G.calls.read + 1
+        return read(...)
+      end
+      tables.widths = function(...)
+        _G.calls.widths = _G.calls.widths + 1
+        return widths(...)
+      end
+    ]])
+  local header = marks(2)
+  for _, line in ipairs({ 4, 5, 6, 1 }) do
+    child.cmd("normal! " .. line .. "G")
+  end
+  draw()
+  eq(marks(2), header)
+  eq(child.lua_get("_G.calls"), { read = 0, widths = 0 })
+  -- Once after a change of the text; and from the start in a buffer that is rendered anew.
+  child.api.nvim_buf_set_lines(0, 5, 6, false, {})
+  draw()
+  draw()
+  eq(child.lua_get("_G.calls"), { read = 1, widths = 1 })
+  child.cmd("Rubric disable")
+  child.cmd("Rubric enable")
+  eq(child.lua_get("_G.calls"), { read = 2, widths = 2 })
+  eq(#marks(2) > 0, true)
+  expect_no_errors()
+end
+
+T["cache"]["measures again when more of a long table is parsed"] = function()
+  -- The cells of the rows far below the window are not parsed, and count as written: the link of
+  -- row 140 with its URL, 30 columns, when the file is opened at its top.
+  local lines = { "| Name | Qty |", "|---|---|" }
+  for index = 1, 150 do
+    lines[#lines + 1] = ("| n%d | %d |"):format(index, index)
+  end
+  lines[140] = "| [n](https://example.com/page) | 0 |"
+  -- With the cursor on the last line the link is parsed, and counts as shown: `| n48 | 48 |` is
+  -- padded to `n100`, not to the link as written (26 spaces).
+  open_lines(lines)
+  helpers.wait(
+    child,
+    "#vim.api.nvim_buf_get_extmarks(0, vim.api.nvim_get_namespaces().rubric, { 139, 0 }, { 139, -1 }, {}) > 0"
+  )
+  eq(texts(49), { "5 text [ ]", "10 text [ ]" })
+  expect_no_errors()
 end
 
 T["model"] = MiniTest.new_set()

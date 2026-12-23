@@ -106,7 +106,7 @@ require("rubric").setup({
   images = { enabled = true, glyph = "▨ ", highlight = "RubricImage" },
   tables = {
     enabled = true,
-    border = { -- each is one character, one screen column wide
+    border = { -- each is one character; tables stay text while one is not one screen column wide
       top_left = "┌", top = "─", top_mid = "┬", top_right = "┐",
       left = "├", horizontal = "─", mid = "┼", right = "┤", -- the line under the header
       bottom_left = "└", bottom = "─", bottom_mid = "┴", bottom_right = "┘",

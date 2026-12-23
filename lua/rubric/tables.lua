@@ -176,6 +176,22 @@ function M.read(buf, node)
   return tbl
 end
 
+---The `pipe_table` nodes of `buf` between the rows `first` and `last` (exclusive), in buffer
+---order: each is read with read(). A node may reach past its table's last row, so the table of
+---one may have no row in the range (find() leaves those out).
+---@param root TSNode root of the `markdown` tree of `buf`
+---@param buf integer
+---@param first integer 0-based
+---@param last integer 0-based, exclusive
+---@return TSNode[]
+function M.nodes(root, buf, first, last)
+  local nodes = {}
+  for _, node in get_query():iter_captures(root, buf, first, last) do
+    nodes[#nodes + 1] = node
+  end
+  return nodes
+end
+
 ---The tables of `buf` that have a row between the rows `first` and `last` (exclusive), in buffer
 ---order.
 ---@param root TSNode root of the `markdown` tree of `buf`
@@ -185,7 +201,7 @@ end
 ---@return rubric.tables.Table[]
 function M.find(root, buf, first, last)
   local found = {}
-  for _, node in get_query():iter_captures(root, buf, first, last) do
+  for _, node in ipairs(M.nodes(root, buf, first, last)) do
     local tbl = M.read(buf, node)
     if tbl.first < last and tbl.last >= first then
       found[#found + 1] = tbl

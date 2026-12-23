@@ -70,7 +70,7 @@ local function render(buf)
     return attached[buf] == state
   end, function(reveal)
     state.reveal = reveal or false
-  end)
+  end, not owns_conceals(buf, state))
 end
 
 local function stop_timer(state)
@@ -238,12 +238,22 @@ local function create_global_autocmds()
       parsed_generation[args.buf] = nil
     end,
   })
-  -- A table is drawn only where it fits a window that wraps its lines: decide again.
+  -- A table is drawn only where it fits a window that wraps its lines: decide again. Later, not
+  -- now: while the option of another window is set, that window is the current one, and the
+  -- cursor line of the real current window would be drawn as any other.
   vim.api.nvim_create_autocmd("OptionSet", {
     group = global_group,
     pattern = "wrap",
     callback = function()
-      render_visible()
+      -- The window whose option is set is the current one, unless only the global value is.
+      local win = vim.v.option_command ~= "setglobal" and vim.api.nvim_get_current_win() or nil
+      vim.schedule(function()
+        if not win then
+          render_visible()
+        elseif vim.api.nvim_win_is_valid(win) then
+          render(vim.api.nvim_win_get_buf(win))
+        end
+      end)
     end,
   })
   add("ColorScheme", function()
@@ -310,6 +320,7 @@ function M.detach(buf, unloading)
   stop_timer(state)
   pcall(vim.api.nvim_del_augroup_by_name, buffer_group(buf))
   require("rubric.render").clear(buf)
+  require("rubric.elements.tables").forget(buf)
   if unloading then
     require("rubric.conceals").forget(buf)
   else
@@ -341,9 +352,15 @@ function M.enable(buf, auto)
     user_enabled[buf] = true
   end
   if attached[buf] then
-    attached[buf].auto = attached[buf].auto and auto == true
-    -- A special buffer the user now enabled loses Neovim's conceals (owns_conceals()).
-    strip_conceals(buf, attached[buf])
+    local state = attached[buf]
+    local owned = owns_conceals(buf, state)
+    state.auto = state.auto and auto == true
+    -- A special buffer the user now enabled loses Neovim's conceals (owns_conceals()), and gets
+    -- what is not drawn while it keeps them (tables).
+    strip_conceals(buf, state)
+    if owns_conceals(buf, state) ~= owned then
+      render(buf)
+    end
     return true
   end
   local ok, err = require("rubric.render").parsers_ok()

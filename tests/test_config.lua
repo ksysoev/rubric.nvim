@@ -505,18 +505,19 @@ T["validate()"]["returns ok, the first error and the unknown paths"] = function(
     }),
     { ok = true, unknown = { "emphasis.underline", "images.size", "inline_code.glyph", "links.icon" } }
   )
-  -- The table options: a part of the border is one character of one screen column.
+  -- The table options: a part of the border is one character (its width on the screen is checked
+  -- when a table is drawn).
   eq(validate({ tables = false }).ok, false)
   eq(validate({ tables = { enabled = 1 } }).ok, false)
   eq(validate({ tables = { highlight = {} } }).ok, false)
   eq(validate({ tables = { header_highlight = 1 } }).ok, false)
   eq(validate({ tables = { border = "single" } }).ok, false)
-  for _, part in ipairs({ "", "--", "漢", "\t", 1 }) do
+  for _, part in ipairs({ "", "--", 1 }) do
     local border = validate({ tables = { border = { top = part } } })
     eq({ part, border.ok }, { part, false })
-    expect_contains(border.err, "tables.border.top: expected one character that takes one screen column")
+    expect_contains(border.err, "tables.border.top: expected one character")
   end
-  eq(validate({ tables = { border = { top = "═", mid = "╬" } } }), { ok = true, unknown = {} })
+  eq(validate({ tables = { border = { top = "═", mid = "╬", left = "漢" } } }), { ok = true, unknown = {} })
   eq(validate({ tables = { border = { diagonal = "x" }, width = 1 } }), {
     ok = true,
     unknown = { "tables.border.diagonal", "tables.width" },

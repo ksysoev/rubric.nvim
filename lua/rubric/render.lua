@@ -61,6 +61,7 @@ end
 ---@field last integer row after the last one to draw, 0-based exclusive
 ---@field reveal integer|nil row that shows its original text
 ---@field config rubric.Config
+---@field keeps_conceals boolean|nil the buffer keeps the conceals of Neovim's own Markdown highlighting, and its windows the height made for its lines (an LSP float): see `render()`
 local Context = {}
 Context.__index = Context
 
@@ -259,7 +260,8 @@ end
 ---@param tree TSTree its tree
 ---@param ranges { [1]: integer, [2]: integer }[]
 ---@param reveal integer|nil
-local function draw(buf, parser, tree, ranges, reveal)
+---@param keeps_conceals boolean|nil
+local function draw(buf, parser, tree, ranges, reveal, keeps_conceals)
   M.clear(buf)
   local config = require("rubric.config").get()
   local root = tree:root()
@@ -275,6 +277,7 @@ local function draw(buf, parser, tree, ranges, reveal)
       last = range[2],
       reveal = reveal,
       config = config,
+      keeps_conceals = keeps_conceals,
     }, Context)
   end
   for _, name in ipairs(ELEMENTS) do
@@ -344,7 +347,8 @@ end
 ---@param buf integer
 ---@param is_current fun(): boolean whether the buffer should still be drawn when parsing ends
 ---@param on_done? fun(reveal: integer|nil)
-function M.render(buf, is_current, on_done)
+---@param keeps_conceals? boolean the buffer keeps the conceals of Neovim's own Markdown highlighting (lua/rubric/attach.lua): the elements that need them gone, or that add screen lines, leave it alone
+function M.render(buf, is_current, on_done, keeps_conceals)
   local ranges = M.ranges(buf)
   if #ranges == 0 then
     return
@@ -370,7 +374,7 @@ function M.render(buf, is_current, on_done)
     local reveal = M.reveal_row(buf)
     local tree = parser:trees()[1]
     if tree then
-      draw(buf, parser, tree, M.ranges(buf), reveal)
+      draw(buf, parser, tree, M.ranges(buf), reveal, keeps_conceals)
     end
     if on_done then
       on_done(reveal)

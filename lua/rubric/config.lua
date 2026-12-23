@@ -91,7 +91,8 @@ local M = {}
 ---@field glyph string shown before the image's alt text
 ---@field highlight string highlight group of the glyph and the alt text
 
----The characters of a table's border: each is one character that takes one screen column.
+---The characters of a table's border: each is one character, which must take one screen column
+---(a table is left as text while one does not).
 ---@class rubric.config.TableBorder
 ---@field top_left string
 ---@field top string the top border
@@ -307,11 +308,12 @@ local function validate_alias(v)
   return validate_nonempty_string(v) or v == false
 end
 
--- A part of a table's border: one character that takes one screen column. The columns are laid
--- out with each part as one column (an empty or a wider one would move the cells out of line),
--- and a separator is concealed with its part, which Neovim takes one character for.
+-- A part of a table's border: one character (a separator is concealed with its part, which
+-- Neovim takes one character for). It must also take one screen column, which is not checked
+-- here: that depends on 'ambiwidth' and setcellwidths(), which may be set after setup(). A table
+-- is left as text while a part is wider (lua/rubric/elements/tables.lua).
 local function validate_border_part(v)
-  return type(v) == "string" and vim.fn.strcharlen(v) == 1 and vim.fn.strdisplaywidth(v) == 1
+  return type(v) == "string" and vim.fn.strcharlen(v) == 1
 end
 
 ---Schema keyed by dotted path. A `*` segment matches any key, e.g. "filetypes.*".
@@ -423,7 +425,7 @@ M.schema["tables.border"] = { type = validate_options, desc = OPTIONS_DESC }
 for _, part in ipairs(M.TABLE_BORDER_PARTS) do
   M.schema["tables.border." .. part] = {
     type = validate_border_part,
-    desc = "one character that takes one screen column",
+    desc = "one character",
   }
 end
 M.schema["tables.highlight"] = { type = "string" }
