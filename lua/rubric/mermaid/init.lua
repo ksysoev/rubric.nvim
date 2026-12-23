@@ -1,0 +1,154 @@
+---@brief Mermaid diagrams as text: the source of a diagram in, the lines of a Unicode drawing
+--- out. `render()` finds the diagram's type from its first word, parses it, lays it out and
+--- draws it, all in Lua and at once, and remembers the result until the text changes. A diagram
+--- of a type rubric does not draw, or one it cannot parse, gives a short reason instead, which
+--- is logged once. A diagram type is a parser and a layout (see TYPES); the model
+--- (lua/rubric/mermaid/graph.lua) and the canvas (lua/rubric/mermaid/canvas.lua) are shared.
+--- Nothing here touches a buffer: lua/rubric/elements/mermaid.lua shows the drawing. See
+--- |rubric-mermaid|.
+
+local M = {}
+
+---A diagram type rubric draws.
+---@class rubric.mermaid.Type
+---@field name string
+---@field keywords string[] the words a diagram of the type starts with
+---@field draw fun(lines: string[]): rubric.mermaid.Canvas|nil, string|nil the canvas, or nil and a reason
+
+---A drawn diagram.
+---@class rubric.mermaid.Diagram
+---@field lines string[] its rows as text
+---@field chunks rubric.mermaid.canvas.Chunk[][] its rows as runs of one kind, for highlighting
+---@field width integer screen columns of its widest row
+---@field height integer the number of rows
+
+---What is remembered of a diagram's text: the drawing, or why there is none.
+---@class rubric.mermaid.Entry
+---@field diagram? rubric.mermaid.Diagram
+---@field err? string
+
+---@param lines string[]
+---@return rubric.mermaid.Canvas|nil
+---@return string|nil err
+local function draw_flowchart(lines)
+  local graph, err = require("rubric.mermaid.flowchart").parse(lines)
+  if not graph then
+    return nil, err
+  end
+  return (require("rubric.mermaid.layout").draw(graph))
+end
+
+---The diagram types rubric draws.
+---@type rubric.mermaid.Type[]
+M.TYPES = {
+  { name = "flowchart", keywords = { "flowchart", "graph" }, draw = draw_flowchart },
+}
+
+---Texts remembered before the cache is emptied. An edited diagram is a new text on every
+---redraw, so the cache must not grow with them.
+M.CACHE_SIZE = 64
+
+---@type table<string, rubric.mermaid.Entry>
+local cache = {}
+local cached = 0
+local stats = { hits = 0, misses = 0 }
+
+---The first word of a diagram, which names its type: of the first line that is not blank and
+---not a `%%` comment.
+---@param lines string[]
+---@return string|nil
+local function keyword(lines)
+  for _, line in ipairs(lines) do
+    local text = vim.trim(line)
+    if text ~= "" and not vim.startswith(text, "%%") then
+      return text:match("^[^%s;]+")
+    end
+  end
+  return nil
+end
+
+---@param lines string[]
+---@return rubric.mermaid.Type|nil
+local function type_of(lines)
+  local word = keyword(lines)
+  for _, kind in ipairs(M.TYPES) do
+    if vim.tbl_contains(kind.keywords, word) then
+      return kind
+    end
+  end
+  return nil
+end
+
+---Draw the diagram `text`, without the cache.
+---@param text string
+---@return rubric.mermaid.Entry
+local function build(text)
+  local lines = vim.split(text, "\n", { plain = true })
+  -- A text that is no flowchart goes to the flowchart parser too: it words the reason.
+  local kind = type_of(lines) or M.TYPES[1]
+  -- A layout that fails must not take the rest of the buffer's rendering with it.
+  local ok, canvas, err = pcall(kind.draw, lines)
+  if not ok then
+    require("rubric.log").error("mermaid: drawing a %s failed: %s", kind.name, canvas)
+    return { err = "cannot draw the diagram" }
+  end
+  if not canvas then
+    return { err = err or "cannot draw the diagram" }
+  end
+  return {
+    diagram = { lines = canvas:lines(), chunks = canvas:chunks(), width = canvas:width(), height = canvas:height() },
+  }
+end
+
+---Draw a Mermaid diagram as text. The result is cached by `text`; the reason a text cannot be
+---drawn is logged when it enters the cache, so once per text.
+---@param text string the diagram's source, its lines joined by "\n"
+---@return rubric.mermaid.Diagram|nil diagram the same table for the same text, while it is cached
+---@return string|nil err a short reason when there is no diagram
+function M.render(text)
+  local entry = cache[text]
+  if entry then
+    stats.hits = stats.hits + 1
+  else
+    stats.misses = stats.misses + 1
+    if cached >= M.CACHE_SIZE then
+      cache, cached = {}, 0
+    end
+    entry = build(text)
+    cache[text] = entry
+    cached = cached + 1
+    if entry.err then
+      require("rubric.log").warn("mermaid: %s", entry.err)
+    end
+  end
+  return entry.diagram, entry.err
+end
+
+---How often `render()` found its text in the cache, and how often it did not, since `reset()`.
+---@return { hits: integer, misses: integer }
+function M.stats()
+  return { hits = stats.hits, misses = stats.misses }
+end
+
+---Forget every cached diagram and the counts of `stats()`.
+function M.reset()
+  cache, cached = {}, 0
+  stats = { hits = 0, misses = 0 }
+end
+
+---The Mermaid section of :checkhealth rubric.
+function M.health()
+  if require("rubric.config").get().mermaid.enabled then
+    vim.health.ok("Mermaid diagrams are rendered as text (`mermaid.enabled`)")
+  else
+    vim.health.info("Mermaid diagrams are not rendered: `mermaid.enabled` is false")
+  end
+  local types = {}
+  for index, kind in ipairs(M.TYPES) do
+    types[index] = ("%s (%s)"):format(kind.name, table.concat(kind.keywords, ", "))
+  end
+  vim.health.info("supported diagram types: " .. table.concat(types, "; "))
+  vim.health.info("anything else in a mermaid block stays a code block, with the reason in the log")
+end
+
+return M

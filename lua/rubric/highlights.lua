@@ -24,6 +24,11 @@ M.LINKS = {
   -- A group that sets a background only in most colorschemes: the band keeps the code's colors.
   RubricCode = "ColorColumn",
   RubricCodeLabel = "@label",
+  -- The boxes and lines of a diagram are quiet, its text is the buffer's own.
+  RubricMermaidNode = "FloatBorder",
+  RubricMermaidText = "Normal",
+  RubricMermaidEdge = "@punctuation.special",
+  RubricMermaidHint = "DiagnosticHint",
   RubricItalic = "@markup.italic",
   RubricBold = "@markup.strong",
   RubricStrikethrough = "@markup.strikethrough",

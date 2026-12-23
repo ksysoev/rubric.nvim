@@ -80,8 +80,10 @@ local function check_core()
   vim.health.info("version: " .. require("rubric.version").get())
 end
 
--- Built-in checks. Add feature checks here with a lazy require, e.g.:
---   M.register("mermaid", function() require("rubric.mermaid").health() end)
+-- Built-in checks. Feature checks are added here with a lazy require.
 M.register("rubric", check_core)
+M.register("mermaid", function()
+  require("rubric.mermaid").health()
+end)
 
 return M

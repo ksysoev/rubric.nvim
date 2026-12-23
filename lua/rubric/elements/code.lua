@@ -2,7 +2,8 @@
 --- hidden and its language as a label on the opening line. An indented block gets the band.
 --- The colors of the code are not rubric's: they come from Neovim's tree-sitter highlighting,
 --- which injects the block's language (lua/rubric/languages.lua maps the names people write to
---- parsers). The cursor line shows its original text, and keeps the band.
+--- parsers). The cursor line shows its original text, and keeps the band. A `mermaid` block is
+--- offered to lua/rubric/elements/mermaid.lua first, which draws it as a diagram when it can.
 
 local M = {}
 
@@ -141,6 +142,12 @@ local function fence_on(block, row)
   return nil
 end
 
+---How a block is shown.
+---@class rubric.elements.code.View
+---@field label? string shown in place of the opening fence
+---@field label_highlight string highlight group of the label, over the band's
+---@field raw? boolean the fences are shown as they are written, on every row
+
 ---The label of `block`: its language as written, when the language has a parser.
 ---@param ctx rubric.render.Context
 ---@param block rubric.elements.code.Block
@@ -155,48 +162,30 @@ local function label_of(ctx, block)
   return block.language
 end
 
----The number of screen columns of the narrowest window that shows `buf` and wraps its lines,
----or nil when none wraps. Virtual text is wrapped like text: a band padded past that width
----would take a second screen line.
----@param buf integer
----@return integer|nil
-local function wrap_width(buf)
-  ---@type integer|nil
-  local width
-  for _, win in ipairs(vim.fn.win_findbuf(buf)) do
-    if vim.wo[win].wrap then
-      local info = vim.fn.getwininfo(win)[1]
-      local columns = vim.api.nvim_win_get_width(win) - (info and info.textoff or 0)
-      width = math.min(width or columns, columns)
-    end
-  end
-  return width
-end
-
 ---The screen column the band of `block` ends at with `width = "block"`: the end of its longest
 ---row as it is drawn, a fence row being its prefix and the label.
 ---@param ctx rubric.render.Context
 ---@param block rubric.elements.code.Block
----@param label string|nil
+---@param view rubric.elements.code.View
 ---@return integer
-local function block_width(ctx, block, label)
+local function block_width(ctx, block, view)
   local width = 0
   local lines = vim.api.nvim_buf_get_lines(ctx.buf, block.first, block.last + 1, false)
   for index, line in ipairs(lines) do
     local row = block.first + index - 1
-    local fence = fence_on(block, row)
+    local fence = not view.raw and fence_on(block, row) or nil
     local columns
     if fence then
       columns = vim.fn.strdisplaywidth(line:sub(1, fence.col))
-      if fence == block.open and label then
-        columns = columns + vim.fn.strdisplaywidth(label)
+      if fence == block.open and view.label then
+        columns = columns + vim.fn.strdisplaywidth(view.label)
       end
     else
       columns = vim.fn.strdisplaywidth(line)
     end
     width = math.max(width, columns)
   end
-  local limit = wrap_width(ctx.buf)
+  local limit = require("rubric.util").wrap_width(ctx.buf)
   return limit and math.min(width, limit) or width
 end
 
@@ -206,13 +195,13 @@ end
 ---@param row integer
 ---@param left integer screen column the band starts at
 ---@param right integer|nil screen column the band ends at; nil: the window's right edge
----@param label string|nil
-local function render_row(ctx, block, row, left, right, label)
+---@param view rubric.elements.code.View
+local function render_row(ctx, block, row, left, right, view)
   local config = ctx.config.code
   local line = ctx:line(row)
   local col = band_col(block, row, line)
-  local fence = row ~= ctx.reveal and fence_on(block, row) or nil
-  local shown_label = fence and fence == block.open and label or nil
+  local fence = not view.raw and row ~= ctx.reveal and fence_on(block, row) or nil
+  local shown_label = fence and fence == block.open and view.label or nil
 
   if right == nil then
     -- A highlight that runs over the end of the line is drawn to the window's edge, in every
@@ -244,7 +233,7 @@ local function render_row(ctx, block, row, left, right, label)
   end
   if right and columns < right then
     local count = right - columns
-    local limit = fence and wrap_width(ctx.buf)
+    local limit = fence and require("rubric.util").wrap_width(ctx.buf)
     if limit then
       -- Neovim wraps a line by all of its text, the hidden fence and info string included: padding
       -- that takes the row past the window's width would give it a second, empty screen line.
@@ -267,12 +256,35 @@ local function render_row(ctx, block, row, left, right, label)
     end
     if shown_label then
       ctx:mark(row, fence.col, {
-        virt_text = { { shown_label, { config.highlight, config.label_highlight } } },
+        virt_text = { { shown_label, { config.highlight, view.label_highlight } } },
         virt_text_pos = "inline",
         right_gravity = false,
       })
     end
   end
+end
+
+---How `block` is shown as a code block, or nil when it is not: a Mermaid block drawn as a
+---diagram, or any block when code blocks are not rendered. A Mermaid block the cursor is in
+---shows all of its source; one that cannot be drawn has the reason as its label, whatever
+---`code.label` says.
+---@param ctx rubric.render.Context
+---@param block rubric.elements.code.Block
+---@return rubric.elements.code.View|nil
+local function view_of(ctx, block)
+  ---@type rubric.elements.code.View
+  local view = { label = label_of(ctx, block), label_highlight = ctx.config.code.label_highlight }
+  if ctx.config.mermaid.enabled and block.open and (block.language or ""):lower() == "mermaid" then
+    local shown, hint = require("rubric.elements.mermaid").draw(ctx, block)
+    if shown == "drawn" then
+      return nil
+    elseif shown == "revealed" then
+      view = { raw = true, label_highlight = view.label_highlight }
+    elseif hint then
+      view = { label = hint, label_highlight = ctx.config.mermaid.hint_highlight }
+    end
+  end
+  return ctx.config.code.enabled and view or nil
 end
 
 ---Draw the code blocks between `ctx.first` and `ctx.last`.
@@ -286,11 +298,13 @@ local function draw(ctx)
     else
       block = read_indented(ctx, node)
     end
-    local label = label_of(ctx, block)
-    local left = vim.fn.strdisplaywidth(ctx:line(block.first):sub(1, block.col))
-    local right = config.width == "block" and block_width(ctx, block, label) or nil
-    for row = math.max(block.first, ctx.first), math.min(block.last, ctx.last - 1) do
-      render_row(ctx, block, row, left, right, label)
+    local view = view_of(ctx, block)
+    if view then
+      local left = vim.fn.strdisplaywidth(ctx:line(block.first):sub(1, block.col))
+      local right = config.width == "block" and block_width(ctx, block, view) or nil
+      for row = math.max(block.first, ctx.first), math.min(block.last, ctx.last - 1) do
+        render_row(ctx, block, row, left, right, view)
+      end
     end
   end
 end
@@ -298,7 +312,8 @@ end
 ---Draw the code blocks between `ctx.first` and `ctx.last`.
 ---@param ctx rubric.render.Context
 function M.render(ctx)
-  if not ctx.config.code.enabled then
+  -- A Mermaid block is a diagram also when code blocks are not rendered.
+  if not ctx.config.code.enabled and not ctx.config.mermaid.enabled then
     return
   end
   if vim.api.nvim_get_current_buf() == ctx.buf then

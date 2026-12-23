@@ -2,8 +2,9 @@
 --- plugin/rubric.lua calls `on_filetype()` for every FileType event; the :Rubric enable, disable
 --- and toggle subcommands call `enable()`, `disable()` and `toggle()`. A rendered buffer is drawn
 --- again when its text changes (after DEBOUNCE_MS), when the cursor moves to another line, when a
---- window showing it scrolls or is resized, and when the current window changes (the cursor line
---- of the current window is the one that shows its original text). See |rubric-activation|.
+--- window showing it scrolls or is resized, when 'wrap' is set, and when the current window
+--- changes (the cursor line of the current window is the one that shows its original text). See
+--- |rubric-activation|.
 --- A rendered buffer also loses the conceals of Neovim's own Markdown highlighting
 --- (lua/rubric/conceals.lua), until it is detached.
 
@@ -240,6 +241,13 @@ local function create_global_autocmds()
   add("ColorScheme", function()
     require("rubric.highlights").setup()
   end)
+  -- What fits a window depends on 'wrap': a Mermaid diagram wider than the window is drawn only
+  -- when lines do not wrap.
+  vim.api.nvim_create_autocmd("OptionSet", {
+    group = global_group,
+    pattern = "wrap",
+    callback = render_visible,
+  })
 end
 
 ---Register the aliases of code block languages and forget which languages have a parser: one

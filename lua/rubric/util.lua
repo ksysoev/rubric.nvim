@@ -1,4 +1,5 @@
----@brief Small helpers shared by rubric's modules: notifications and error lines.
+---@brief Small helpers shared by rubric's modules: notifications, error lines and the width
+--- virtual text may take.
 
 local M = {}
 
@@ -52,6 +53,24 @@ function M.error_line(context, err)
     require("rubric.log").warn("%s: %s", context, full)
   end
   return ("%s: %s"):format(context, line)
+end
+
+---The number of screen columns of the narrowest window that shows `buf` and wraps its lines,
+---or nil when none wraps. Virtual text is wrapped like text: a band padded past that width
+---would take a second screen line, and a diagram wider than it would be torn.
+---@param buf integer
+---@return integer|nil
+function M.wrap_width(buf)
+  ---@type integer|nil
+  local width
+  for _, win in ipairs(vim.fn.win_findbuf(buf)) do
+    if vim.wo[win].wrap then
+      local info = vim.fn.getwininfo(win)[1]
+      local columns = vim.api.nvim_win_get_width(win) - (info and info.textoff or 0)
+      width = math.min(width or columns, columns)
+    end
+  end
+  return width
 end
 
 return M
