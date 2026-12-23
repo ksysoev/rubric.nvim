@@ -6,6 +6,10 @@ local M = {}
 
 local QUERY = "(pipe_table) @table"
 
+-- What may stand right before or after a table and shows that tree-sitter did not read all of it:
+-- another table, a parse error, a row outside any table.
+local AROUND_QUERY = "(pipe_table) @table (pipe_table_row) @row (ERROR) @error"
+
 ---@type table<string, rubric.tables.RowKind>
 local ROW_KINDS = {
   pipe_table_header = "header",
@@ -40,7 +44,7 @@ local ROW_KINDS = {
 ---@field rows rubric.tables.Row[] the header, the delimiter row, then the body rows
 ---@field aligns rubric.tables.Align[] per column, from the delimiter row
 ---@field columns integer the largest number of cells of any row
----@field broken boolean the table has a parse error, or lacks its header or delimiter row
+---@field broken boolean the table has a parse error, lacks its header or delimiter row, or is not all of the table as it is written (see read())
 
 ---@type vim.treesitter.Query|nil
 local query
@@ -50,6 +54,61 @@ local function get_query()
     query = vim.treesitter.query.parse("markdown", QUERY)
   end
   return query
+end
+
+---@type vim.treesitter.Query|nil
+local around_query
+
+local function get_around_query()
+  if not around_query then
+    around_query = vim.treesitter.query.parse("markdown", AROUND_QUERY)
+  end
+  return around_query
+end
+
+---The row of the last row node of a `pipe_table` node, or nil when it has none. Not the node's
+---end: the node ends where the next block starts.
+---@param node TSNode a pipe_table
+---@return integer|nil
+local function last_row_of(node)
+  local last
+  for child in node:iter_children() do
+    if ROW_KINDS[child:type()] then
+      last = (child:range())
+    end
+  end
+  return last
+end
+
+---Whether the rows `first` to `last` are not all of the table of `node` as it is written: its
+---next row is one tree-sitter could not read into it, or another table starts or ends right at
+---it. A row of empty cells after the first body row ends the table in a parse error, and a body
+---row of dashes (`| - | - |`) is read as the delimiter row of a second table, with the row before
+---it as its header.
+---@param buf integer
+---@param node TSNode a pipe_table
+---@param first integer
+---@param last integer
+---@return boolean
+local function is_cut(buf, node, first, last)
+  local captures = get_around_query().captures
+  local root = node:tree():root()
+  for id, other in get_around_query():iter_captures(root, buf, math.max(first - 1, 0), last + 2) do
+    local kind, start_row = captures[id], (other:range())
+    if kind == "error" then
+      if start_row == last + 1 then
+        return true
+      end
+    elseif kind == "row" then
+      local parent = other:parent()
+      if start_row == last + 1 and not (parent and parent:type() == "pipe_table") then
+        return true
+      end
+    elseif not other:equal(node) and (start_row == last + 1 or last_row_of(other) == first - 1) then
+      return true
+    end
+  end
+  return false
 end
 
 ---The cell between the byte columns `from` and `to` of `line`.
@@ -134,7 +193,11 @@ local function read_aligns(node)
   return aligns
 end
 
----Read the table of a `pipe_table` node of `buf`.
+---Read the table of a `pipe_table` node of `buf`. It is `broken` when tree-sitter read only a
+---part of the table as written into the node: when a parse error or a row outside any table
+---starts on the row after its last one, and when another table starts on that row or ends on the
+---row before its first one (GFM has no table right after another: the second one's header and
+---delimiter row are body rows of the first).
 ---@param buf integer
 ---@param node TSNode a pipe_table
 ---@return rubric.tables.Table
@@ -170,6 +233,7 @@ function M.read(buf, node)
     tbl.first = header.row
     tbl.last = tbl.rows[#tbl.rows].row
   end
+  tbl.broken = tbl.broken or is_cut(buf, node, tbl.first, tbl.last)
   for column = #tbl.aligns + 1, tbl.columns do
     tbl.aligns[column] = "none"
   end

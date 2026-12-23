@@ -783,6 +783,148 @@ T["cache"]["measures again when more of a long table is parsed"] = function()
   expect_no_errors()
 end
 
+-- How many marks of the current buffer are a table's: its border lines, and what has one of its
+-- highlight groups.
+local function table_marks()
+  local count = 0
+  for _, mark in ipairs(all_marks()) do
+    if mark:find("virt_lines", 1, true) or mark:find("RubricTable", 1, true) then
+      count = count + 1
+    end
+  end
+  return count
+end
+
+T["malformed"]["leaves a table whose later rows are a parse error as text"] = function()
+  -- A row of empty cells after the first body row: tree-sitter ends the table before that body
+  -- row, and reads the rest as an error. Not half of the table is drawn.
+  local rows = { "| a | b |", "|---|---|", "| 1 | 2 |", "|   |   |", "| 3 | 4 |" }
+  open_lines(rows)
+  eq(helpers.mark_rows(child), {})
+  for _, prefixes in ipairs({ { "> ", "> " }, { "- ", "  " } }) do
+    local nested = {}
+    for index, row in ipairs(rows) do
+      nested[index] = prefixes[index == 1 and 1 or 2] .. row
+    end
+    open_lines(nested)
+    eq({ prefixes[1], table_marks() }, { prefixes[1], 0 })
+  end
+  -- The same row right after the delimiter row is one of the table.
+  open_lines({ "| a | b |", "|---|---|", "|   |   |", "| 3 | 4 |" })
+  eq(helpers.mark_rows(child), { 0, 1, 2, 3 })
+  expect_no_errors()
+end
+
+T["malformed"]["leaves a table with a body row of dashes as text, not as two tables"] = function()
+  -- Tree-sitter reads `| - | - |` as the delimiter row of a second table, whose header is the
+  -- row before it.
+  open_lines({ "| a | b |", "|---|---|", "| 1 | 2 |", "| - | - |", "| 3 | 4 |" })
+  eq(helpers.mark_rows(child), {})
+  open_lines({ "> | a | b |", "> |---|---|", "> | 1 | 2 |", "> | - | - |", "> | 3 | 4 |" })
+  eq(table_marks(), 0)
+  -- Two tables with a line between them are two tables.
+  open_lines({ "| a | b |", "|---|---|", "| 1 | 2 |", "", "| 1 | 2 |", "| - | - |", "| 3 | 4 |" })
+  eq(helpers.mark_rows(child), { 0, 1, 2, 4, 5, 6 })
+  expect_no_errors()
+end
+
+T["options"]["draw tables whatever else the border option holds"] = function()
+  -- An unknown option is warned of, and kept in the options: it is no border character.
+  local warning = { { msg = "[rubric] unknown option(s): tables.border.style", level = vim.log.levels.WARN } }
+  setup({ tables = { border = { style = "rounded" } } })
+  eq(helpers.notifications(child), warning)
+  open(INLINE, 1)
+  eq(screen_rows(3, 5), {
+    "┌─────────────┬────────┐",
+    "│ Kind        │ Shown  │",
+    "├─────────────┼────────┤",
+  })
+  -- One that is no string.
+  setup({ tables = { border = { corners = { "+" } } } })
+  eq(#marks(2) > 0, true)
+  eq(#helpers.notifications(child), 2)
+  eq(child.v.errmsg, "")
+end
+
+T["wrap"]["decides again when the text of the window gets narrower or wider without a resize"] = function()
+  -- 39 columns as drawn, in a window of 40.
+  local count = "#vim.api.nvim_buf_get_extmarks(0, vim.api.nvim_get_namespaces().rubric, 0, -1, {})"
+  child.o.columns = 40
+  open_lines({ "| Column one | Column two | Column 3 |", "|---|---|---|", "| some longer | more text | and more |" })
+  eq(helpers.mark_rows(child), { 0, 1, 2 })
+  -- The line numbers take 4 columns of the window.
+  child.cmd("set number")
+  child.cmd("redraw")
+  helpers.wait(child, count .. " == 0")
+  child.cmd("set nonumber")
+  child.cmd("redraw")
+  helpers.wait(child, count .. " > 0")
+  eq(helpers.mark_rows(child), { 0, 1, 2 })
+  child.cmd("set signcolumn=yes")
+  child.cmd("redraw")
+  helpers.wait(child, count .. " == 0")
+  expect_no_errors()
+end
+
+T["wrap"]["leaves one column for the end of the line that 'list' shows"] = function()
+  -- 39 columns as drawn, in a window of 39: with the character of 'listchars' for the end of a
+  -- line after it, a row would take a second screen line.
+  local count = "#vim.api.nvim_buf_get_extmarks(0, vim.api.nvim_get_namespaces().rubric, 0, -1, {})"
+  child.o.columns = 39
+  open_lines({ "| Column one | Column two | Column 3 |", "|---|---|---|", "| some longer | more text | and more |" })
+  eq(helpers.mark_rows(child), { 0, 1, 2 })
+  child.cmd("set list listchars=tab:>-,eol:$")
+  child.cmd("redraw")
+  helpers.wait(child, count .. " == 0")
+  -- Without an `eol` the line ends where its text does.
+  child.cmd("set listchars=tab:>-,trail:.")
+  child.cmd("redraw")
+  helpers.wait(child, count .. " > 0")
+  child.o.columns = 40
+  child.cmd("set listchars=eol:$")
+  child.cmd("redraw")
+  helpers.wait(child, count .. " > 0")
+  eq(screen_rows(1, 5), {
+    "│ Column one  │ Column two │ Column 3 │$",
+    "├─────────────┼────────────┼──────────┤$",
+    "│ some longer │ more text  │ and more │$",
+    "└─────────────┴────────────┴──────────┘",
+    "$",
+  })
+  expect_no_errors()
+end
+
+T["nesting"]["draws the borders where the rows start, however wide the bar of a quote is"] = function()
+  -- The bar is two columns wide and stands for the one of `>`: the rows start a column further
+  -- right than their text does.
+  setup({ quotes = { glyph = "▌ ", repeat_linebreak = false } })
+  open_lines({ "Quoted:", "", "> | Name | Qty |", "> |---|---|", "> | pear | 3 |" })
+  eq(screen_rows(3, 7), {
+    "   ┌──────┬─────┐",
+    "▌  │ Name │ Qty │",
+    "▌  ├──────┼─────┤",
+    "▌  │ pear │ 3   │",
+    "   └──────┴─────┘",
+  })
+  expect_no_errors()
+end
+
+T["nesting"]["leaves a table as text when a bullet moves its first row out of line"] = function()
+  -- The bullet is two columns wide in place of the one of `-`: the header starts a column
+  -- further right than the rows under it.
+  setup({ bullets = { glyphs = { "🔹" } } })
+  open_lines({ "- | a | b |", "  |---|---|", "  | c | d |" })
+  eq(table_marks(), 0)
+  -- A bullet as wide as its mark leaves the rows in line.
+  setup({ bullets = { glyphs = { "*" } } })
+  eq(table_marks() > 0, true)
+  eq(
+    screen_rows(1, 4),
+    { "* │ a │ b │", "  ├───┼───┤", "  │ c │ d │", "  └───┴───┘" }
+  )
+  expect_no_errors()
+end
+
 T["model"] = MiniTest.new_set()
 
 -- The tables of the current buffer that have a row between `first` and `last` (exclusive,

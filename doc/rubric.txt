@@ -267,10 +267,13 @@ of its text, hidden parts included, and by what is added to it; so a table
 is drawn only when its drawn width, and every row's text with the padding
 and glyphs added to it (a row with a long hidden URL; the bar of a quote and
 the bullet of a list item before the row count too), fit the text width of
-the narrowest window that shows the buffer and wraps. The spaces written
-around a cell are its padding as far as they go, so a table that is aligned
-in the source needs nothing added. The choice is made again when a window is
-resized and when 'wrap' is set. With 'nowrap' a table is always drawn,
+the narrowest window that shows the buffer and wraps. A window that shows
+the ends of its lines ('list' with an `eol` in 'listchars') has one column
+less for it. The spaces written around a cell are its padding as far as
+they go, so a table that is aligned in the source needs nothing added. The
+choice is made again when a window is resized, when 'wrap' is set, and when
+the text of a window gets narrower or wider otherwise ('number',
+'signcolumn', 'foldcolumn', 'list'). With 'nowrap' a table is always drawn,
 however wide, and scrolls sideways with the text; Neovim scrolls a line by
 its text, so a row with hidden text left of the window's edge is then shown
 that much further right than the others.
@@ -283,6 +286,10 @@ stays as written. So does a table tree-sitter cannot read (an empty cell
 written `||`), one whose rows do not all start at the same column, and one
 with a tab inside the text of a cell: a tab is as wide as its place on the
 screen makes it. (Tabs around the text of a cell are padding, and hidden.)
+A table tree-sitter reads only a part of stays as written too, all of it:
+one with a row of nothing but empty cells after its first body row (the rest
+is a parse error), and one with a body row of dashes such as `| - | - |`
+(read as the delimiter row of a second table).
 
 Tables are not drawn in a special buffer ('buftype' set) that is rendered
 because of its filetype, such as the floating windows of LSP hover and of
@@ -293,8 +300,10 @@ tables.
 
 Tables in block quotes and list items are drawn after the quote's bars and
 the item's indentation; the border lines above and below are indented as
-far, and carry no bar. Cell text is never wrapped: a long cell makes a wide
-column.
+far as those are shown, and carry no bar. A bullet or checkbox glyph that is
+wider or narrower than the text it stands for moves the first row of a
+table in a list item out of line with the rows under it: such a table is
+left as text. Cell text is never wrapped: a long cell makes a wide column.
 
 The border characters and the highlights are options, and `enabled = false`
 leaves tables as text: |rubric-config-tables|.

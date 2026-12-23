@@ -58,6 +58,8 @@ end
 ---The number of screen columns of the narrowest window that shows `buf` and wraps its lines,
 ---or nil when none wraps. Virtual text is wrapped like text: what an element adds past that
 ---width (the padding of a code block's band, of a table's cells) would take a second screen line.
+---A window that shows the ends of its lines ('list' with an `eol` in 'listchars') has one column
+---less: the character of the end takes one after the line.
 ---@param buf integer
 ---@return integer|nil
 function M.wrap_width(buf)
@@ -67,6 +69,9 @@ function M.wrap_width(buf)
     if vim.wo[win].wrap then
       local info = vim.fn.getwininfo(win)[1]
       local columns = vim.api.nvim_win_get_width(win) - (info and info.textoff or 0)
+      if vim.wo[win].list and ("," .. vim.wo[win].listchars):find(",eol:", 1, true) then
+        columns = columns - 1
+      end
       width = math.min(width or columns, columns)
     end
   end

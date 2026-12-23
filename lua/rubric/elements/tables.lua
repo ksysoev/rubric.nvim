@@ -338,10 +338,21 @@ local function measure(ctx, tbl, recorder)
     return lines[row.row - tbl.first + 1] or ""
   end
 
+  local shown = shown_on(recorder)
+  ---The screen columns before `row` as they are shown: with the bar of a quote and the bullet of
+  ---a list item, which may be wider or narrower than the marks they stand for.
+  ---@param row rubric.tables.Row
+  ---@return integer
+  local function indent_of(row)
+    local line = line_of(row)
+    local before = { from = 0, to = row.col, col = 0, end_col = row.col, text = line:sub(1, row.col) }
+    return displayed_width(line, before, shown[row.row])
+  end
+
   -- Every row must start at the screen column the header does: the borders are drawn from there.
-  local indent = vim.fn.strdisplaywidth(line_of(tbl.rows[1]):sub(1, tbl.rows[1].col))
+  local indent = indent_of(tbl.rows[1])
   for _, row in ipairs(tbl.rows) do
-    if vim.fn.strdisplaywidth(line_of(row):sub(1, row.col)) ~= indent then
+    if indent_of(row) ~= indent then
       return measured
     end
     -- A tab in a cell's text is as wide as its place on the screen makes it, and the padding
@@ -353,7 +364,6 @@ local function measure(ctx, tbl, recorder)
     end
   end
 
-  local shown = shown_on(recorder)
   ---@param row rubric.tables.Row
   ---@param cell rubric.tables.Cell
   ---@return integer
@@ -452,8 +462,9 @@ end
 ---@param border rubric.config.TableBorder
 ---@return boolean
 local function border_fits(border)
-  for _, part in pairs(border) do
-    if vim.fn.strdisplaywidth(part) ~= 1 then
+  -- The parts by name: the table may hold other keys, which setup() only warns of.
+  for _, name in ipairs(require("rubric.config").TABLE_BORDER_PARTS) do
+    if vim.fn.strdisplaywidth(border[name]) ~= 1 then
       return false
     end
   end
