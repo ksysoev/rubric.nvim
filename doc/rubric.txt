@@ -279,19 +279,74 @@ protocol is used. This block: >markdown
 Supported so far:
 • the diagram types `flowchart` and `graph`, in the directions `TD` and `TB`
   (top-down, also when no direction is given), `BT`, `LR` and `RL`;
-• rectangular nodes: `A` (its id is its text), `A[Text]` and `A["Text"]`;
-  `<br>` in the text starts a new line; a later text for the same id
-  replaces the earlier one;
-• `-->` links, one per statement or chained (`A --> B --> C`), several from
-  or to a node, and cycles (`A --> B --> A`);
+• nodes: `A` (its id is its text, in a rectangle), or its text in the
+  brackets of a shape: a rectangle, a rounded box, a stadium, a subroutine,
+  a cylinder (a database), a circle, a rhombus (a decision) and a hexagon: >
+    A[Text]     A(Text)     A([Text])   A[[Text]]   A[(Text)]
+    ┌──────┐    ╭──────╮    ╭──────╮    ┌┬──────┬┐  ╭──────╮
+    │ Text │    │ Text │    ( Text )    ││ Text ││  ├──────┤
+    └──────┘    ╰──────╯    ╰──────╯    └┴──────┴┘  │ Text │
+                                                    ╰──────╯
+    A((Text))   A{Text}     A{{Text}}
+     ╭────╮     ╱──────╲     ╱────╲
+    ( Text )    < Text >    < Text >
+     ╰────╯     ╲──────╱     ╲────╱
+<  `<br>` in the text starts a new line; a later text or shape for the same
+  id replaces the earlier one. Quoted text (`A["a (b) | c"]`) may hold the
+  brackets and other characters that are syntax outside the quotes. Entity
+  codes are turned into their characters: `#quot;`, `#amp;`, `#lt;`, `#gt;`,
+  `#nbsp;`, `#apos;`, and numbers such as `#9829;` (♥);
+• links, one per statement or chained (`A --> B --> C`), several from or to
+  a node, and cycles (`A --> B --> A`), of each kind: `-->` (a normal line,
+  `│`), `-.->` (dotted, `┆`), `==>` (thick, `┃`); `---`, `-.-` and `===`
+  without a head; `--o` and `--x`, which end in a circle `○` or a cross `×`;
+  `<-->`, `o--o` and `x--x` (also dotted or thick), with a head at both ends.
+  A link one `-`, `.` or `=` longer (`--->`, `-..->`, `===>`, `----`) spans
+  one more rank, as in Mermaid;
+• `&` between nodes: `A & B --> C & D` links each node before the link to
+  each after it, also in a chain (`a --> b & c --> d`);
+• `style`, `classDef`, `class`, `linkStyle` and `click` statements, and the
+  `:::class` after a node, are read and left out: their colors and actions
+  are not applied, a diagram has rubric's own highlights;
 • `;` between statements, and comment lines that start with `%%`.
 
 Lines are read in the direction of the diagram: a line leaves a box, may
-fork and may join other lines, and ends in an arrowhead next to the box it
-points at. Where two lines cross, one passes over the other, which shows as
-a gap in the line below (`─│─`); a `┼` is always a junction of one line. An
-edge that closes a cycle is drawn against the direction, with its arrowhead
-at the box it points at.
+fork and may join other lines, and ends in its head next to the box it
+points at, or joins that box when it has no head. Links of different kinds
+never share a line: each leaves a box from a place of its own. Dotted lines
+have the corners of normal ones, as there are no dotted corners. Where two
+lines cross, one passes over the other, which shows as a gap in the line
+below (`─│─`); a `┼` is always a junction of one line. An edge that closes a
+cycle is drawn against the direction, with its head at the box it points at.
+This block: >markdown
+    ```mermaid
+    flowchart TD
+      A --> B
+      A ==> C
+      A -.-> D
+      B --- E
+      C === E
+      D -.- E
+    ```
+<shows as: >
+           ┌─────┐
+           │  A  │
+           └┬─┬─┬┘
+      ┌─────┘ ┃ └┄┄┄┄┄┐
+      ▼       ▼       ▼
+    ┌───┐   ┌───┐   ┌───┐
+    │ B │   │ C │   │ D │
+    └─┬─┘   └─┬─┘   └─┬─┘
+      └─────┐ ┃ ┌┄┄┄┄┄┘
+            │ ┃ ┆
+           ┌┴─┴─┴┐
+           │  E  │
+           └─────┘
+<and `A <--> B o--o C x==x D` from left to right as: >
+    ┌───┐   ┌───┐   ┌───┐   ┌───┐
+    │ A │◄─►│ B │○─○│ C │×━×│ D │
+    └───┘   └───┘   └───┘   └───┘
+<
 
 With the cursor anywhere in the block, the whole block shows its source, as
 a code block with a band on every line and its fences. Moving out draws the
@@ -309,11 +364,15 @@ Anything rubric cannot draw stays a code block (|rubric-code|), with a short
 reason in place of the label on its opening line, whatever `code.label`
 says, for example `mermaid: line 3: edge labels are not supported yet`. That
 goes for other diagram types (`sequenceDiagram`, ...), a block that does not
-parse, and flowchart syntax that is not supported yet: other node shapes,
-edge labels, links other than `-->`, subgraphs, `direction`, styles and
-classes, `click`, `&`, front matter and self-loops. A diagram is drawn as a
-whole or not at all. The reason is written to the log (|rubric-log|) once
-for each text. With `code.enabled = false` such a block is left as text.
+parse, and flowchart syntax that is not supported yet: edge labels
+(`-->|text|`, `-- text -->`), subgraphs, `direction`, other node shapes
+(`A>Text]`, `A[/Text/]`, `A[\Text\]`, `A(((Text)))`, `A(-Text-)`,
+`A@{ shape: ... }`), invisible links (`~~~`), edge ids (`e1@-->`), markdown
+strings (quoted text in backticks), front matter, self-loops (`A --> A`),
+two links of different kinds between the same two nodes, and a `%%` comment
+after a statement. A diagram is drawn as a whole or not at all. The reason
+is written to the log (|rubric-log|) once for each text. With
+`code.enabled = false` such a block is left as text.
 
 A diagram wider than a window that wraps its lines would be torn apart, so
 it stays a code block there, without a reason. Neovim wraps a line by all of

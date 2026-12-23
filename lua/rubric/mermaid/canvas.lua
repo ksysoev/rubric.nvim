@@ -3,8 +3,10 @@
 --- as the directions each of its cells connects to, so lines that meet, cross or leave a box
 --- become the right corner or junction (`┌ ┬ ┼ …`) whatever the order they were drawn in. Lines
 --- can be told apart by a group: a line drawn across a line of another group does not join it but
---- passes over it, so a `┼` always is a junction. Every cell has a kind ("node", "text" or
---- "edge"), which the editor side maps to a highlight group.
+--- passes over it, so a `┼` always is a junction. A line is normal (`─`), dotted (`┄`) or thick
+--- (`━`). Boxes come in shapes: their straight sides are lines, so a line that leaves a box joins
+--- its border, and their rounded or slanted parts fixed glyphs. Every cell has a kind ("node",
+--- "text" or "edge"), which the editor side maps to a highlight group.
 --- Coordinates are 0-based, x to the right and y down. No diagram type is known here: any text
 --- diagram can draw on a canvas.
 
@@ -12,6 +14,15 @@ local M = {}
 
 ---What a cell belongs to: the border of a box, the text in one, or a line between boxes.
 ---@alias rubric.mermaid.canvas.Kind "node"|"text"|"edge"
+
+---How a line is drawn: as a normal, dotted or thick line.
+---@alias rubric.mermaid.canvas.Style "normal"|"dotted"|"thick"
+
+---What an end of a line has on it: an arrowhead, a circle or a cross.
+---@alias rubric.mermaid.canvas.Head "arrow"|"circle"|"cross"
+
+---The outline of a box (see rubric.mermaid.Shape).
+---@alias rubric.mermaid.canvas.Shape "rect"|"round"|"stadium"|"subroutine"|"cylinder"|"circle"|"rhombus"|"hexagon"
 
 ---A side of a cell, as the bit that stands for it in a cell's mask.
 ---@alias rubric.mermaid.canvas.Side 1|2|4|8
@@ -42,15 +53,66 @@ local LINE_GLYPHS = {
   [15] = "┼",
 }
 
+---The glyph of a cell of a thick line, by the sides it connects to.
+---@type table<integer, string>
+local THICK_GLYPHS = {
+  [1] = "┃",
+  [2] = "┃",
+  [3] = "┃",
+  [4] = "━",
+  [8] = "━",
+  [12] = "━",
+  [10] = "┏",
+  [6] = "┓",
+  [9] = "┗",
+  [5] = "┛",
+  [11] = "┣",
+  [7] = "┫",
+  [14] = "┳",
+  [13] = "┻",
+  [15] = "╋",
+}
+
+---The glyph of a straight cell of a dotted line; its corners and junctions are the ones of a
+---normal line, as there are no dotted ones.
+---@type table<integer, string>
+local DOTTED_GLYPHS = {
+  [1] = "┆",
+  [2] = "┆",
+  [3] = "┆",
+  [4] = "┄",
+  [8] = "┄",
+  [12] = "┄",
+}
+
 ---@type table<string, string>
 local ARROW_GLYPHS = { up = "▲", down = "▼", left = "◄", right = "►" }
+
+---The glyphs of the heads that look the same whichever way they point.
+---@type table<rubric.mermaid.canvas.Head, string>
+local HEAD_GLYPHS = { circle = "○", cross = "×" }
+
+---The fixed glyphs of the shapes of boxes: rounded corners, round and pointed sides, slants.
+---@type table<string, string>
+local SHAPE_GLYPHS = {
+  top_left = "╭",
+  top_right = "╮",
+  bottom_left = "╰",
+  bottom_right = "╯",
+  round_left = "(",
+  round_right = ")",
+  point_left = "<",
+  point_right = ">",
+  rise = "╱",
+  fall = "╲",
+}
 
 ---Whether every glyph a canvas draws lines, corners and arrowheads with takes one screen cell.
 ---They take two with 'ambiwidth' set to "double", and may with |setcellwidths()|: a drawing made
 ---of them would be torn apart.
 ---@return boolean
 function M.single_width()
-  for _, glyphs in ipairs({ LINE_GLYPHS, ARROW_GLYPHS }) do
+  for _, glyphs in ipairs({ LINE_GLYPHS, THICK_GLYPHS, DOTTED_GLYPHS, ARROW_GLYPHS, HEAD_GLYPHS, SHAPE_GLYPHS }) do
     for _, glyph in pairs(glyphs) do
       if vim.api.nvim_strwidth(glyph) ~= 1 then
         return false
@@ -64,7 +126,8 @@ end
 ---@field kind rubric.mermaid.canvas.Kind
 ---@field mask integer the sides a line cell connects to, a sum of UP, DOWN, LEFT and RIGHT
 ---@field group? integer the group of the line drawn there last
----@field glyph? string a fixed glyph: text or an arrowhead; "" for the second cell of a wide character
+---@field style? rubric.mermaid.canvas.Style the style of the line drawn there last; nil for a normal one
+---@field glyph? string a fixed glyph: text, a head or a part of a shape; "" for the second cell of a wide character
 
 ---A run of cells of one kind on a row; the kind is nil for blank cells.
 ---@alias rubric.mermaid.canvas.Chunk { [1]: string, [2]: rubric.mermaid.canvas.Kind? }
@@ -112,13 +175,16 @@ end
 ---@param side rubric.mermaid.canvas.Side
 ---@param kind rubric.mermaid.canvas.Kind
 ---@param group? integer
-function Canvas:connect(x, y, side, kind, group)
+---@param style? rubric.mermaid.canvas.Style
+function Canvas:connect(x, y, side, kind, group, style)
   local cell = self:cell(x, y, kind)
   if group and cell.group and cell.group ~= group then
     -- A line of another group is there: this one passes over it.
     cell.mask = 0
+    cell.kind = kind
   end
   cell.group = group or cell.group
+  cell.style = style ~= "normal" and style or nil
   -- The sides are bits: add the bit unless the mask has it.
   if cell.mask % (side * 2) < side then
     cell.mask = cell.mask + side
@@ -135,31 +201,89 @@ end
 ---@param y2 integer either equal to `y1` (a horizontal line), or `x2` equals `x1` (a vertical one)
 ---@param kind rubric.mermaid.canvas.Kind
 ---@param group? integer the lines this one joins where it meets them
-function Canvas:line(x1, y1, x2, y2, kind, group)
+---@param style? rubric.mermaid.canvas.Style default "normal"; a cell of kind "node" is always drawn normal
+function Canvas:line(x1, y1, x2, y2, kind, group, style)
   if y1 == y2 then
     for x = math.min(x1, x2), math.max(x1, x2) - 1 do
-      self:connect(x, y1, M.RIGHT, kind, group)
-      self:connect(x + 1, y1, M.LEFT, kind, group)
+      self:connect(x, y1, M.RIGHT, kind, group, style)
+      self:connect(x + 1, y1, M.LEFT, kind, group, style)
     end
   elseif x1 == x2 then
     for y = math.min(y1, y2), math.max(y1, y2) - 1 do
-      self:connect(x1, y, M.DOWN, kind, group)
-      self:connect(x1, y + 1, M.UP, kind, group)
+      self:connect(x1, y, M.DOWN, kind, group, style)
+      self:connect(x1, y + 1, M.UP, kind, group, style)
     end
   end
 end
 
----Draw the border of a box whose top left corner is at `x`, `y`.
+---Put the fixed glyph of a shape at `x`, `y`: a part of a box's border that no line changes.
+---@private
 ---@param x integer
 ---@param y integer
----@param width integer in cells, the border included; at least 2
----@param height integer in cells, the border included; at least 2
-function Canvas:box(x, y, width, height)
+---@param name string a key of SHAPE_GLYPHS
+function Canvas:fixed(x, y, name)
+  local cell = self:cell(x, y, "node")
+  cell.kind, cell.glyph = "node", SHAPE_GLYPHS[name]
+end
+
+---Draw the border of a box whose top left corner is at `x`, `y`. Its straight sides are lines, so
+---a line that starts or ends on one joins it (`┬`); its corners and its sides that are not
+---straight are fixed glyphs, which a line that ends on them leaves as they are:
+---
+---    rect      round     stadium   subroutine  cylinder  circle    rhombus   hexagon
+---    ┌───┐     ╭───╮     ╭───╮     ┌┬───┬┐     ╭───╮      ╭─╮      ╱───╲      ╱─╲
+---    │ A │     │ A │     ( A )     ││ A ││     ├───┤     ( A )     < A >     < A >
+---    └───┘     ╰───╯     ╰───╯     └┴───┴┘     │ A │      ╰─╯      ╲───╱      ╲─╱
+---                                              ╰───╯
+---
+---A circle and a hexagon leave their four corner cells blank. A rhombus and a hexagon have their
+---points on the middle row, or the two middle rows, and straight sides above and below them.
+---@param x integer
+---@param y integer
+---@param width integer in cells, the border included; at least 2, at least 5 for a circle or a hexagon
+---@param height integer in cells, the border included; at least 2, at least 3 for a cylinder
+---@param shape? rubric.mermaid.canvas.Shape default "rect"
+function Canvas:box(x, y, width, height, shape)
   local right, bottom = x + width - 1, y + height - 1
-  self:line(x, y, right, y, "node")
-  self:line(x, bottom, right, bottom, "node")
-  self:line(x, y, x, bottom, "node")
-  self:line(right, y, right, bottom, "node")
+  shape = shape or "rect"
+  if shape == "rect" or shape == "subroutine" then
+    self:line(x, y, right, y, "node")
+    self:line(x, bottom, right, bottom, "node")
+    self:line(x, y, x, bottom, "node")
+    self:line(right, y, right, bottom, "node")
+    if shape == "subroutine" then
+      self:line(x + 1, y, x + 1, bottom, "node")
+      self:line(right - 1, y, right - 1, bottom, "node")
+    end
+    return
+  end
+  -- Corners inset by a cell for a circle and a hexagon, whose sides then start a row lower.
+  local inset = (shape == "circle" or shape == "hexagon") and 1 or 0
+  local slanted = shape == "rhombus" or shape == "hexagon"
+  local round_sides = shape == "stadium" or shape == "circle"
+  self:line(x + inset, y, right - inset, y, "node")
+  self:line(x + inset, bottom, right - inset, bottom, "node")
+  if not round_sides then
+    self:line(x, y + inset, x, bottom - inset, "node")
+    self:line(right, y + inset, right, bottom - inset, "node")
+  end
+  if shape == "cylinder" then
+    self:line(x, y + 1, right, y + 1, "node")
+  end
+  self:fixed(x + inset, y, slanted and "rise" or "top_left")
+  self:fixed(right - inset, y, slanted and "fall" or "top_right")
+  self:fixed(x + inset, bottom, slanted and "fall" or "bottom_left")
+  self:fixed(right - inset, bottom, slanted and "rise" or "bottom_right")
+  local middle_first, middle_last = math.floor((height - 1) / 2), math.ceil((height - 1) / 2)
+  for row = 1, height - 2 do
+    if round_sides then
+      self:fixed(x, y + row, "round_left")
+      self:fixed(right, y + row, "round_right")
+    elseif slanted and (row == middle_first or row == middle_last) then
+      self:fixed(x, y + row, "point_left")
+      self:fixed(right, y + row, "point_right")
+    end
+  end
 end
 
 ---Write `text` from `x`, `y` to the right. A character two cells wide takes two cells.
@@ -186,13 +310,29 @@ function Canvas:text(x, y, text, kind)
   end
 end
 
----Draw an arrowhead at `x`, `y`, over the line that ends there.
+---Draw a head at `x`, `y`, over the line that ends there.
 ---@param x integer
 ---@param y integer
----@param direction "up"|"down"|"left"|"right" where the arrow points
-function Canvas:arrow(x, y, direction)
+---@param direction "up"|"down"|"left"|"right" where the head points; a circle and a cross look the same either way
+---@param head? rubric.mermaid.canvas.Head default "arrow"
+function Canvas:arrow(x, y, direction, head)
   local cell = self:cell(x, y, "edge")
-  cell.kind, cell.glyph = "edge", ARROW_GLYPHS[direction]
+  cell.kind = "edge"
+  cell.glyph = HEAD_GLYPHS[head] or ARROW_GLYPHS[direction]
+end
+
+---The glyph of a cell drawn as a line.
+---@param cell rubric.mermaid.canvas.Cell
+---@return string|nil
+local function line_glyph(cell)
+  if cell.kind ~= "node" then
+    if cell.style == "thick" then
+      return THICK_GLYPHS[cell.mask]
+    elseif cell.style == "dotted" and DOTTED_GLYPHS[cell.mask] then
+      return DOTTED_GLYPHS[cell.mask]
+    end
+  end
+  return LINE_GLYPHS[cell.mask]
 end
 
 ---What the cell at `x`, `y` shows.
@@ -205,7 +345,7 @@ function Canvas:get(x, y)
   if not cell then
     return nil, nil
   end
-  return cell.glyph or LINE_GLYPHS[cell.mask] or " ", cell.kind
+  return cell.glyph or line_glyph(cell) or " ", cell.kind
 end
 
 ---The rows of the canvas as runs of cells of one kind, for highlighting. A row has no run after
@@ -231,7 +371,7 @@ function Canvas:chunks()
         glyphs = {}
       end
       kind = cell_kind
-      glyphs[#glyphs + 1] = cell and (cell.glyph or LINE_GLYPHS[cell.mask]) or " "
+      glyphs[#glyphs + 1] = cell and (cell.glyph or line_glyph(cell) or " ") or " "
     end
     if #glyphs > 0 then
       chunks[#chunks + 1] = { table.concat(glyphs), kind }

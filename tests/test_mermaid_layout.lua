@@ -10,6 +10,7 @@ local Graph = require("rubric.mermaid.graph")
 local flowchart = require("rubric.mermaid.flowchart")
 local layout = require("rubric.mermaid.layout")
 local mermaid = require("rubric.mermaid")
+local check = require("tests.mermaid_check")
 
 local eq = MiniTest.expect.equality
 
@@ -527,6 +528,384 @@ T["cycles"]["draw a flowchart with a loop back"] = function()
   })
 end
 
+T["shapes"] = MiniTest.new_set()
+
+T["shapes"]["draws each shape top-down, with its edges joining its straight sides"] = function()
+  expect_drawing({
+    "graph TD",
+    "A(round) --> B([stadium]) --> C[[subroutine]] --> D[(cylinder)]",
+    "D --> E((circle)) --> F{rhombus} --> G{{hexagon}}",
+  }, {
+    "   ╭───────╮",
+    "   │ round │",
+    "   ╰───┬───╯",
+    "       │",
+    "       ▼",
+    "  ╭─────────╮",
+    "  ( stadium )",
+    "  ╰────┬────╯",
+    "       │",
+    "       ▼",
+    "┌┬────────────┬┐",
+    "││ subroutine ││",
+    "└┴─────┬──────┴┘",
+    "       │",
+    "       ▼",
+    "  ╭──────────╮",
+    "  ├──────────┤",
+    "  │ cylinder │",
+    "  ╰────┬─────╯",
+    "       │",
+    "       ▼",
+    "    ╭──────╮",
+    "   ( circle )",
+    "    ╰──┬───╯",
+    "       │",
+    "       ▼",
+    "  ╱─────────╲",
+    "  < rhombus >",
+    "  ╲────┬────╱",
+    "       │",
+    "       ▼",
+    "   ╱───────╲",
+    "  < hexagon >",
+    "   ╲───────╱",
+  })
+end
+
+T["shapes"]["draws each shape left to right, with its edges ending on its sides"] = function()
+  expect_drawing({
+    "graph LR",
+    "A(round) --> B([stadium]) --> C[[subroutine]] --> D[(cylinder)]",
+    "D --> E((circle)) --> F{rhombus} --> G{{hexagon}}",
+  }, {
+    "                                             ╭──────────╮",
+    "╭───────╮   ╭─────────╮   ┌┬────────────┬┐   ├──────────┤    ╭──────╮    ╱─────────╲    ╱───────╲",
+    "│ round ├──►( stadium )──►││ subroutine │├──►│ cylinder ├──►( circle )──►< rhombus >──►< hexagon >",
+    "╰───────╯   ╰─────────╯   └┴────────────┴┘   │          │    ╰──────╯    ╲─────────╱    ╲───────╱",
+    "                                             ╰──────────╯",
+  })
+end
+
+T["shapes"]["point a rhombus and a hexagon in their middle row, and round a circle on every row"] = function()
+  expect_drawing({
+    "graph TD",
+    "A{one<br>two<br>three} --> B{{one<br>two<br>three}} --> C((one<br>two<br>three))",
+  }, {
+    "╱───────╲",
+    "│  one  │",
+    "<  two  >",
+    "│ three │",
+    "╲───┬───╱",
+    "    │",
+    "    ▼",
+    " ╱─────╲",
+    "│  one  │",
+    "<  two  >",
+    "│ three │",
+    " ╲──┬──╱",
+    "    │",
+    "    ▼",
+    " ╭─────╮",
+    "(  one  )",
+    "(  two  )",
+    "( three )",
+    " ╰─────╯",
+  })
+end
+
+T["shapes"]["point them left to right"] = function()
+  expect_drawing({
+    "graph LR",
+    "A{one<br>two<br>three} --> B{{one<br>two<br>three}} --> C((one<br>two<br>three))",
+  }, {
+    "╱───────╲    ╱─────╲     ╭─────╮",
+    "│  one  │   │  one  │   (  one  )",
+    "<  two  >──►<  two  >──►(  two  )",
+    "│ three │   │ three │   ( three )",
+    "╲───────╱    ╲─────╱     ╰─────╯",
+  })
+end
+
+T["shapes"]["keep the ports of a circle off its corners"] = function()
+  expect_drawing({
+    "graph TD",
+    "A((A)) --> B",
+    "A --> C",
+    "A --> D",
+    "E --> F((F))",
+    "G --> F",
+  }, {
+    "         ╭─╮        ┌───┐   ┌───┐",
+    "        ( A )       │ E │   │ G │",
+    "         ╰┬╯        └─┬─┘   └─┬─┘",
+    "  ┌───────┼───────┐   └───┬───┘",
+    "  ▼       ▼       ▼       ▼",
+    "┌───┐   ┌───┐   ┌───┐    ╭─╮",
+    "│ B │   │ C │   │ D │   ( F )",
+    "└───┘   └───┘   └───┘    ╰─╯",
+  })
+end
+
+T["shapes"]["keep the ports of a cylinder and a subroutine off their inner lines"] = function()
+  expect_drawing({
+    "graph LR",
+    "A[(DB)] --> B",
+    "A --> C",
+    "A --> D",
+    "C[[sub]] --> E",
+    "D[[sub]] --> E",
+  }, {
+    "           ┌───┐",
+    "       ┌──►│ B │",
+    "       │   └───┘",
+    "╭────╮ │",
+    "├────┤ │ ┌┬─────┬┐",
+    "│ DB ├─┼►││ sub │├─┐",
+    "│    │ │ └┴─────┴┘ │ ┌───┐",
+    "╰────╯ │           ├►│ E │",
+    "       │ ┌┬─────┬┐ │ └───┘",
+    "       └►││ sub │├─┘",
+    "         └┴─────┴┘",
+  })
+end
+
+T["links"] = MiniTest.new_set()
+
+T["links"]["draw thick and dotted lines"] = function()
+  expect_drawing({
+    "graph TD",
+    "A ==> B",
+    "A -.-> C",
+    "B ==> D",
+    "C -.-> D",
+  }, {
+    "┌─────┐",
+    "│  A  │",
+    "└──┬─┬┘",
+    "   ┃ └┄┄┄┄┄┐",
+    "   ▼       ▼",
+    " ┌───┐   ┌───┐",
+    " │ B │   │ C │",
+    " └─┬─┘   └─┬─┘",
+    "   ┗━━┓ ┌┄┄┘",
+    "      ▼ ▼",
+    "   ┌─────┐",
+    "   │  D  │",
+    "   └─────┘",
+  })
+end
+
+T["links"]["draw thick and dotted lines left to right"] = function()
+  expect_drawing({
+    "graph LR",
+    "A ==> B",
+    "A -.-> C",
+    "B ==> D",
+    "C -.-> D",
+  }, {
+    "┌───┐   ┌───┐",
+    "│ A ├━━►│ B ├━┓  ┌───┐",
+    "│   ├┄┐ └───┘ ┗━►│ D │",
+    "└───┘ ┆        ┌►│   │",
+    "      ┆ ┌───┐  ┆ └───┘",
+    "      └►│ C ├┄┄┘",
+    "        └───┘",
+  })
+end
+
+T["links"]["join both boxes without heads"] = function()
+  expect_drawing({
+    "graph TD",
+    "A --- B",
+    "A === C",
+    "A -.- D",
+  }, {
+    "       ┌─────┐",
+    "       │  A  │",
+    "       └┬─┬─┬┘",
+    "  ┌─────┘ ┃ └┄┄┄┄┄┐",
+    "  │       ┃       ┆",
+    "┌─┴─┐   ┌─┴─┐   ┌─┴─┐",
+    "│ B │   │ C │   │ D │",
+    "└───┘   └───┘   └───┘",
+  })
+end
+
+T["links"]["join both boxes without heads left to right"] = function()
+  expect_drawing({
+    "graph LR",
+    "A --- B --- C",
+  }, {
+    "┌───┐   ┌───┐   ┌───┐",
+    "│ A ├───┤ B ├───┤ C │",
+    "└───┘   └───┘   └───┘",
+  })
+end
+
+T["links"]["end in circles and crosses"] = function()
+  expect_drawing({
+    "graph TD",
+    "A --o B",
+    "A --x C",
+    "A ==o D",
+  }, {
+    "       ┌─────┐",
+    "       │  A  │",
+    "       └┬─┬─┬┘",
+    "  ┌─────┘ │ ┗━━━━━┓",
+    "  ○       ×       ○",
+    "┌───┐   ┌───┐   ┌───┐",
+    "│ B │   │ C │   │ D │",
+    "└───┘   └───┘   └───┘",
+  })
+end
+
+T["links"]["have heads at both ends, a line between them"] = function()
+  expect_drawing({
+    "graph TD",
+    "A <--> B",
+    "B o--o C",
+    "C x--x D",
+  }, {
+    "┌───┐",
+    "│ A │",
+    "└───┘",
+    "  ▲",
+    "  │",
+    "  ▼",
+    "┌───┐",
+    "│ B │",
+    "└───┘",
+    "  ○",
+    "  │",
+    "  ○",
+    "┌───┐",
+    "│ C │",
+    "└───┘",
+    "  ×",
+    "  │",
+    "  ×",
+    "┌───┐",
+    "│ D │",
+    "└───┘",
+  })
+end
+
+T["links"]["have heads at both ends left to right"] = function()
+  expect_drawing({
+    "graph LR",
+    "A <--> B",
+    "B o--o C",
+    "C x==x D",
+  }, {
+    "┌───┐   ┌───┐   ┌───┐   ┌───┐",
+    "│ A │◄─►│ B │○─○│ C │×━×│ D │",
+    "└───┘   └───┘   └───┘   └───┘",
+  })
+end
+
+T["links"]["keep their looks apart: one port for each"] = function()
+  expect_drawing({
+    "graph TD",
+    "A --> B",
+    "A ==> C",
+    "A -.-> D",
+    "B --- E",
+    "C === E",
+    "D -.- E",
+  }, {
+    "       ┌─────┐",
+    "       │  A  │",
+    "       └┬─┬─┬┘",
+    "  ┌─────┘ ┃ └┄┄┄┄┄┐",
+    "  ▼       ▼       ▼",
+    "┌───┐   ┌───┐   ┌───┐",
+    "│ B │   │ C │   │ D │",
+    "└─┬─┘   └─┬─┘   └─┬─┘",
+    "  └─────┐ ┃ ┌┄┄┄┄┄┘",
+    "        │ ┃ ┆",
+    "       ┌┴─┴─┴┐",
+    "       │  E  │",
+    "       └─────┘",
+  })
+end
+
+T["links"]["span more ranks when they are longer"] = function()
+  expect_drawing({
+    "graph TD",
+    "A ---> B",
+    "C --> D",
+  }, {
+    "┌───┐   ┌───┐",
+    "│ A │   │ C │",
+    "└─┬─┘   └─┬─┘",
+    "  │       │",
+    "  │       ▼",
+    "  │     ┌───┐",
+    "  │     │ D │",
+    "  │     └───┘",
+    "  │",
+    "  ▼",
+    "┌───┐",
+    "│ B │",
+    "└───┘",
+  })
+end
+
+T["links"]["span more ranks left to right"] = function()
+  expect_drawing({
+    "graph LR",
+    "A --> B ---> C",
+    "A ----> C",
+  }, {
+    "┌───┐   ┌───┐",
+    "│ A ├─┬►│ B ├─────┐ ┌───┐",
+    "└───┘ │ └───┘     ├►│ C │",
+    "      │           │ └───┘",
+    "      └───────────┘",
+  })
+end
+
+T["links"]["draw a head at the start of a cycle's edge"] = function()
+  expect_drawing({
+    "graph TD",
+    "A --> B ==> C --o A",
+  }, {
+    "┌─────┐",
+    "│  A  │",
+    "└──┬──┘",
+    "   │ ○",
+    "   │ └──┐",
+    "   ▼    │",
+    " ┌───┐  │",
+    " │ B │  │",
+    " └─┬─┘  │",
+    "   ┃    │",
+    "   ┃ ┌──┘",
+    "   ▼ │",
+    "┌────┴┐",
+    "│  C  │",
+    "└─────┘",
+  })
+end
+
+T["links"]["join each of a group to each of the next with &"] = function()
+  expect_drawing({
+    "graph TD",
+    "A & B --> C & D",
+  }, {
+    "┌───┐   ┌───┐",
+    "│ A │   │ B │",
+    "└─┬─┘   └─┬─┘",
+    "  ├───────┤",
+    "  ▼       ▼",
+    "┌───┐   ┌───┐",
+    "│ C │   │ D │",
+    "└───┘   └───┘",
+  })
+end
+
 T["canvas"] = MiniTest.new_set()
 
 T["canvas"]["reads its rows as runs of one kind, and as text from them"] = function()
@@ -633,6 +1012,80 @@ T["canvas"]["returns rows as runs of one kind, without trailing spaces"] = funct
   eq(canvas:lines(), { " ┌───┐", " │ A │", " └─┬─┘", "   ▼" })
 end
 
+T["canvas"]["draws thick and dotted lines, dotted ones with normal corners"] = function()
+  local canvas = Canvas.new()
+  canvas:line(0, 0, 4, 0, "edge", 1, "thick")
+  canvas:line(2, 0, 2, 2, "edge", 1, "thick")
+  canvas:line(0, 3, 4, 3, "edge", 2, "dotted")
+  canvas:line(4, 3, 4, 5, "edge", 2, "dotted")
+  eq(canvas:lines(), {
+    "━━┳━━",
+    "  ┃",
+    "  ┃",
+    "┄┄┄┄┐",
+    "    ┆",
+    "    ┆",
+  })
+end
+
+T["canvas"]["draws a line that passes over another in its own style"] = function()
+  local canvas = Canvas.new()
+  canvas:line(0, 1, 4, 1, "edge", 1)
+  canvas:line(1, 0, 1, 2, "edge", 2, "thick")
+  canvas:line(3, 0, 3, 2, "edge", 3, "dotted")
+  eq(canvas:lines(), {
+    " ┃ ┆",
+    "─┃─┆─",
+    " ┃ ┆",
+  })
+end
+
+T["canvas"]["draws a line that starts on a box in the box's style"] = function()
+  local canvas = Canvas.new()
+  canvas:box(0, 0, 5, 3)
+  canvas:line(2, 2, 2, 4, "edge", 1, "thick")
+  eq(canvas:lines(), { "┌───┐", "│   │", "└─┬─┘", "  ┃", "  ┃" })
+  eq({ canvas:get(2, 2) }, { "┬", "node" })
+  eq({ canvas:get(2, 3) }, { "┃", "edge" })
+end
+
+T["canvas"]["draws circles and crosses, which point no way"] = function()
+  local canvas = Canvas.new()
+  canvas:line(0, 0, 4, 0, "edge")
+  canvas:arrow(0, 0, "left", "circle")
+  canvas:arrow(4, 0, "right", "cross")
+  canvas:arrow(2, 0, "up", "arrow")
+  eq(canvas:lines(), { "○─▲─×" })
+  eq({ canvas:get(0, 0) }, { "○", "edge" })
+end
+
+T["canvas"]["draws the shapes of boxes"] = function()
+  local canvas = Canvas.new()
+  local shapes = { "rect", "round", "stadium", "subroutine", "cylinder", "circle", "rhombus", "hexagon" }
+  for index, shape in ipairs(shapes) do
+    canvas:box((index - 1) * 8, 0, 7, 5, shape)
+  end
+  eq(canvas:lines(), {
+    "┌─────┐ ╭─────╮ ╭─────╮ ┌┬───┬┐ ╭─────╮  ╭───╮  ╱─────╲  ╱───╲",
+    "│     │ │     │ (     ) ││   ││ ├─────┤ (     ) │     │ │     │",
+    "│     │ │     │ (     ) ││   ││ │     │ (     ) <     > <     >",
+    "│     │ │     │ (     ) ││   ││ │     │ (     ) │     │ │     │",
+    "└─────┘ ╰─────╯ ╰─────╯ └┴───┴┘ ╰─────╯  ╰───╯  ╲─────╱  ╲───╱",
+  })
+  -- The fixed glyphs are part of the box.
+  eq({ canvas:get(48, 2) }, { "<", "node" })
+  eq({ canvas:get(41, 0) }, { "╭", "node" })
+  eq({ canvas:get(40, 0) }, {})
+end
+
+T["canvas"]["joins a line to the straight sides of a shape and keeps its fixed glyphs"] = function()
+  local canvas = Canvas.new()
+  canvas:box(0, 0, 5, 3, "rhombus")
+  canvas:line(2, 2, 2, 3, "edge")
+  canvas:line(4, 1, 6, 1, "edge")
+  eq(canvas:lines(), { "╱───╲", "<   >──", "╲─┬─╱", "  │" })
+end
+
 T["canvas"]["is empty until something is drawn"] = function()
   local canvas = Canvas.new()
   eq(canvas:lines(), {})
@@ -660,181 +1113,26 @@ T["kinds"]["tell boxes, text and edges apart"] = function()
   })
 end
 
+T["kinds"]["count the fixed glyphs of a shape as the box's"] = function()
+  local canvas = draw("graph LR\nA((A)) --> B")
+  eq(canvas:chunks()[2], {
+    { "(", "node" },
+    { " " },
+    { "A", "text" },
+    { " " },
+    { ")", "node" },
+    { "──►", "edge" },
+    { "│", "node" },
+    { " " },
+    { "B", "text" },
+    { " " },
+    { "│", "node" },
+  })
+end
+
 T["invariants"] = MiniTest.new_set()
 
--- What a line glyph connects to, to read a drawing back.
-local SIDES = {
-  ["│"] = { "up", "down" },
-  ["─"] = { "left", "right" },
-  ["┌"] = { "down", "right" },
-  ["┐"] = { "down", "left" },
-  ["└"] = { "up", "right" },
-  ["┘"] = { "up", "left" },
-  ["├"] = { "up", "down", "right" },
-  ["┤"] = { "up", "down", "left" },
-  ["┬"] = { "down", "left", "right" },
-  ["┴"] = { "up", "left", "right" },
-  ["┼"] = { "up", "down", "left", "right" },
-}
-local ARROWS = { ["▲"] = "up", ["▼"] = "down", ["◄"] = "left", ["►"] = "right" }
-local STEP = { up = { 0, -1 }, down = { 0, 1 }, left = { -1, 0 }, right = { 1, 0 } }
-local BACK = { up = "down", down = "up", left = "right", right = "left" }
-
-local function connects(glyph, side)
-  return SIDES[glyph] ~= nil and vim.tbl_contains(SIDES[glyph], side)
-end
-
-local function box_at(boxes, x, y)
-  for _, box in ipairs(boxes) do
-    if x >= box.x and x < box.x + box.width and y >= box.y and y < box.y + box.height then
-      return box
-    end
-  end
-  return nil
-end
-
--- The edges a reader finds in a drawing, as a sorted list of "from>to". A line is followed from
--- each place it leaves the border of a box: along the line, through its junctions but never back
--- towards the side of the box it left, over the lines of other edges it crosses, to the boxes its
--- arrowheads point at. An end that is neither is reported as an edge to "?".
-local function read_edges(canvas, boxes)
-  local found = {}
-  local function follow(x, y, side, out, seen, targets)
-    local glyph, kind = canvas:get(x, y)
-    if kind == "node" then
-      -- The line of another box that joins this one.
-      return
-    end
-    if ARROWS[glyph] then
-      local step = STEP[ARROWS[glyph]]
-      local box = box_at(boxes, x + step[1], y + step[2])
-      targets[box and box.id or "?"] = true
-      return
-    end
-    if not connects(glyph, BACK[side]) then
-      if kind ~= "edge" then
-        targets["?"] = true
-        return
-      end
-      -- A line of another edge: this one passes over it.
-      return follow(x + STEP[side][1], y + STEP[side][2], side, out, seen, targets)
-    end
-    if seen[x .. "," .. y] then
-      return
-    end
-    seen[x .. "," .. y] = true
-    for _, next_side in ipairs(SIDES[glyph]) do
-      if next_side ~= BACK[side] and next_side ~= BACK[out] then
-        follow(x + STEP[next_side][1], y + STEP[next_side][2], next_side, out, seen, targets)
-      end
-    end
-  end
-  for _, box in ipairs(boxes) do
-    for y = box.y, box.y + box.height - 1 do
-      for x = box.x, box.x + box.width - 1 do
-        for side, step in pairs(STEP) do
-          if not box_at(boxes, x + step[1], y + step[2]) and connects(canvas:get(x, y), side) then
-            local targets = {}
-            follow(x + step[1], y + step[2], side, side, {}, targets)
-            for to in pairs(targets) do
-              found[box.id .. ">" .. to] = true
-            end
-          end
-        end
-      end
-    end
-  end
-  local edges = vim.tbl_keys(found)
-  table.sort(edges)
-  return edges
-end
-
--- The drawing of `canvas` as it is shown: its cells read back from the rows it gives out, not
--- from the cells the layout drew. A cell the rows leave out (one drawn before the first row or
--- column) is not there.
-local function printed(canvas)
-  local grid = {}
-  for y, chunks in ipairs(canvas:chunks()) do
-    local row, x = {}, 0
-    for _, chunk in ipairs(chunks) do
-      for _, glyph in ipairs(vim.fn.split(chunk[1], "\\zs")) do
-        if chunk[2] then
-          row[x] = { glyph, chunk[2] }
-        end
-        x = x + 1
-        if vim.api.nvim_strwidth(glyph) == 2 then
-          row[x] = { "", chunk[2] }
-          x = x + 1
-        end
-      end
-    end
-    grid[y - 1] = row
-  end
-  return {
-    get = function(_, x, y)
-      local cell = grid[y] and grid[y][x]
-      if cell then
-        return cell[1], cell[2]
-      end
-      return nil, nil
-    end,
-  }
-end
-
--- What is wrong with the drawing of `graph`, or nil: two boxes that overlap, a box whose border
--- is broken or that has a line through it, a label outside its box, a row wider than the width
--- the canvas reports, or edges other than the graph's. All of it is read from the drawing as it
--- is shown.
-local function problem(graph)
-  local drawn, boxes = layout.draw(graph)
-  local canvas = printed(drawn)
-  for index, box in ipairs(boxes) do
-    for other = index + 1, #boxes do
-      local b = boxes[other]
-      if box.x < b.x + b.width and b.x < box.x + box.width and box.y < b.y + b.height and b.y < box.y + box.height then
-        return ("%s and %s overlap"):format(box.id, b.id)
-      end
-    end
-    for y = box.y, box.y + box.height - 1 do
-      for x = box.x, box.x + box.width - 1 do
-        local border = y == box.y or y == box.y + box.height - 1 or x == box.x or x == box.x + box.width - 1
-        local _, kind = canvas:get(x, y)
-        if border and kind ~= "node" then
-          return ("the border of %s is broken"):format(box.id)
-        elseif not border and kind ~= nil and kind ~= "text" then
-          return ("a line runs through %s"):format(box.id)
-        end
-      end
-    end
-    local inside = {}
-    for y = box.y + 1, box.y + box.height - 2 do
-      local row = {}
-      for x = box.x + 1, box.x + box.width - 2 do
-        row[#row + 1] = canvas:get(x, y) or " "
-      end
-      inside[#inside + 1] = vim.trim(table.concat(row))
-    end
-    local label = table.concat(graph:node(box.id).label, "\n")
-    if vim.trim(table.concat(inside, "\n")) ~= label then
-      return ("the label of %s is not in its box"):format(box.id)
-    end
-  end
-  for _, line in ipairs(drawn:lines()) do
-    if vim.api.nvim_strwidth(line) > drawn:width() or line:find(" $") then
-      return ("the row %q is wider than the canvas says, or ends in a space"):format(line)
-    end
-  end
-  local edges = {}
-  for index, edge in ipairs(graph.edges) do
-    edges[index] = edge.from .. ">" .. edge.to
-  end
-  table.sort(edges)
-  local read = read_edges(canvas, boxes)
-  if not vim.deep_equal(read, edges) then
-    return ("the drawing has the edges %s, the graph %s"):format(table.concat(read, " "), table.concat(edges, " "))
-  end
-  return nil
-end
+local read_edges, problem = check.read_edges, check.problem
 
 -- A graph of up to 10 nodes with edges picked by `random`, some labels long, wide or of two lines.
 local function random_graph(random, direction)
@@ -914,6 +1212,77 @@ for _, direction in ipairs({ "LR", "RL" }) do
   end
 end
 
+local SHAPES = { "rect", "round", "stadium", "subroutine", "cylinder", "circle", "rhombus", "hexagon" }
+local LOOKS = {
+  { line = "normal", head = "arrow" },
+  { line = "thick", head = "arrow" },
+  { line = "dotted", head = "arrow" },
+  { line = "normal" },
+  { line = "thick" },
+  { line = "dotted" },
+  { line = "normal", head = "circle" },
+  { line = "dotted", head = "cross" },
+  { line = "normal", head = "arrow", tail = "arrow" },
+  { line = "thick", head = "circle", tail = "circle" },
+  { line = "dotted", head = "cross", tail = "cross" },
+}
+
+-- A graph like random_graph()'s with nodes of every shape and edges of every look, some longer.
+local function styled_graph(random, direction)
+  local graph = Graph.new(direction)
+  local count = random(2, 10)
+  local labels = { { "A longer label" }, { "日本語", "two" }, { "x", "y", "z" } }
+  for index = 1, count do
+    graph:add_node("N" .. index, labels[random(1, 8)], SHAPES[random(1, #SHAPES)])
+  end
+  for _ = 1, random(1, 2 * count) do
+    local from, to = random(1, count), random(1, count)
+    if from ~= to then
+      local look = LOOKS[random(1, #LOOKS)]
+      local length = random(1, 4) == 1 and random(2, 3) or 1
+      -- Another look between the same two nodes is not added.
+      graph:add_edge("N" .. from, "N" .. to, { line = look.line, head = look.head, tail = look.tail, length = length })
+    end
+  end
+  return graph
+end
+
+local function describe_styled(graph)
+  local edges = {}
+  for index, edge in ipairs(graph.edges) do
+    edges[index] = ("%s %s%s-%s(%d) %s"):format(
+      edge.from,
+      edge.tail or "",
+      edge.line,
+      edge.head or "",
+      edge.length,
+      edge.to
+    )
+  end
+  local shapes = {}
+  for index, node in ipairs(graph.nodes) do
+    shapes[index] = node.shape
+  end
+  return ("%s with nodes %s: %s"):format(graph.direction, table.concat(shapes, " "), table.concat(edges, "; "))
+end
+
+for _, direction in ipairs({ "TB", "BT", "LR", "RL" }) do
+  T["invariants"]["hold for generated graphs of every shape and link drawn " .. direction] = function()
+    local seed = 20261225
+    local function random(low, high)
+      seed = (seed * 1103515245 + 12345) % 2147483648
+      return low + math.floor(seed / 65536) % (high - low + 1)
+    end
+    for _ = 1, 150 do
+      local graph = styled_graph(random, direction)
+      local found = problem(graph)
+      if found then
+        error(("%s (%s)\n%s"):format(found, describe_styled(graph), table.concat(layout.draw(graph):lines(), "\n")), 0)
+      end
+    end
+  end
+end
+
 T["invariants"]["hold for a line that is led around the others"] = function()
   local source = "flowchart LR\nN1 --> N5\nN1 --> N4\nN4 --> N5\nN3 --> N1\nN5 --> N3\nN2 --> N4"
   for _, direction in ipairs({ "LR", "RL", "TB", "BT" }) do
@@ -937,6 +1306,12 @@ T["invariants"]["hold for the diagrams of the other cases"] = function()
     "graph BT\nA --> B --> C\nA --> C",
     "graph RL\nA --> D\nB --> C\nA --> X\nB --> Y\nX --> C\nY --> D",
     "graph TD\nA --> B\nC --> D\nA --> D\nC --> B\nA --> E",
+    "graph TD\nA(round) --> B([stadium]) --> C[[subroutine]] --> D[(cylinder)]\nD --> E((c)) --> F{r} --> G{{h}}",
+    "graph LR\nA(round) --> B([stadium]) --> C[[subroutine]] --> D[(cylinder)]\nD --> E((c)) --> F{r} --> G{{h}}",
+    "graph TD\nA --> B\nA ==> C\nA -.-> D\nB --- E\nC === E\nD -.- E",
+    "graph LR\nA <--> B\nB o--o C\nC x==x D\nD --o A",
+    "graph RL\nA --> B ---> C\nA ----> C",
+    "graph BT\nA & B --> C & D",
   }
   for _, source in ipairs(sources) do
     local graph = assert(flowchart.parse(vim.split(source, "\n", { plain = true })))
@@ -959,6 +1334,12 @@ T["invariants"]["read the edges from the drawing itself"] = function()
   canvas:box(0, 0, 5, 3)
   canvas:line(2, 2, 2, 4, "edge")
   eq(read_edges(canvas, { { id = "A", x = 0, y = 0, width = 5, height = 3 } }), { "A>?" })
+  -- Lines without heads, heads at both ends, circles and crosses, and the style of each line.
+  canvas, boxes = draw("graph TD\nA --- B\nA <==> C\nA -.-o D\nE x--x A")
+  eq(read_edges(canvas, boxes), { "A-B", "A-oD dotted", "A<>C thick", "Ax-xE" })
+  -- From and to shapes whose sides are fixed glyphs.
+  canvas, boxes = draw("graph LR\nA([a]) --- B((b)) --> C{c}")
+  eq(read_edges(canvas, boxes), { "A-B", "B>C" })
 end
 
 T["layout"] = MiniTest.new_set()

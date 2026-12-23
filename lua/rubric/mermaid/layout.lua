@@ -11,6 +11,9 @@
 --- grouped into nets, a net being a set of boxes that all point at the same boxes. A net is one
 --- connected set of lines with a single place (a port) on each of its boxes, and two nets never
 --- share a line: they only cross, one passing over the other, so a `┼` is always a junction.
+--- The edges of a net look alike: the same line (normal, dotted or thick) and the same heads.
+--- An edge without a head at an end joins the box there, as a line leaving it does; one with a
+--- head at both ends has none of its ends joined.
 
 local Canvas = require("rubric.mermaid.canvas")
 
@@ -20,6 +23,7 @@ local M = {}
 ---@class rubric.mermaid.layout.Vertex
 ---@field id integer its index in the list of vertices
 ---@field node? rubric.mermaid.Node nil for a point of a long edge
+---@field line? rubric.mermaid.Line the line of the edge a point is on
 ---@field rank integer from 1
 ---@field order integer its position in its rank, from 1
 ---@field up rubric.mermaid.layout.Port[] the ports on the side that faces the rank before
@@ -34,19 +38,29 @@ local M = {}
 ---@field from integer id of the vertex in the lower rank
 ---@field to integer id of the vertex in the higher rank
 ---@field reversed boolean the edge points from `to` to `from`
+---@field line rubric.mermaid.Line
+---@field upper_head? rubric.mermaid.Head the head at `from`
+---@field lower_head? rubric.mermaid.Head the head at `to`
+---@field length integer the least number of ranks between `from` and `to`
 
 ---The part of an edge between two neighbouring ranks.
 ---@class rubric.mermaid.layout.Segment
 ---@field upper rubric.mermaid.layout.Vertex the end in the lower rank
 ---@field lower rubric.mermaid.layout.Vertex the end in the higher rank
 ---@field reversed boolean it points at `upper`
+---@field line rubric.mermaid.Line
+---@field upper_head? rubric.mermaid.Head the head of its edge at the upper end, drawn when that end is a node
+---@field lower_head? rubric.mermaid.Head the head of its edge at the lower end, drawn when that end is a node
 
 ---The lines between two neighbouring ranks that join every vertex of `uppers` to every vertex of
 ---`lowers`.
 ---@class rubric.mermaid.layout.Net
 ---@field index integer its position among the nets of its gap
 ---@field group integer its number among all the nets: the canvas group of its lines
----@field reversed boolean its arrowheads are at the upper ends
+---@field reversed boolean its edges point at the upper ends
+---@field line rubric.mermaid.Line
+---@field upper_head? rubric.mermaid.Head the head at its upper ends that are nodes
+---@field lower_head? rubric.mermaid.Head the head at its lower ends that are nodes
 ---@field uppers rubric.mermaid.layout.Port[]
 ---@field lowers rubric.mermaid.layout.Port[]
 
@@ -89,6 +103,29 @@ local M = {}
 local ORDER_ROUNDS = 6
 local PLACE_ROUNDS = 8
 
+---What a shape adds to a box: cells across and down for its extra lines, and how far from the
+---ends of a side a port must stay, on the top and bottom sides and on the left and right ones,
+---so it does not land on a corner or a part of the border that is no straight line.
+---@class rubric.mermaid.layout.ShapeMetrics
+---@field width integer
+---@field height integer
+---@field across integer the margin on the top and the bottom side
+---@field down integer the margin on the left and the right side
+
+---@type table<rubric.mermaid.Shape, rubric.mermaid.layout.ShapeMetrics>
+local SHAPES = {
+  rect = { width = 0, height = 0, across = 1, down = 1 },
+  round = { width = 0, height = 0, across = 1, down = 1 },
+  stadium = { width = 0, height = 0, across = 1, down = 1 },
+  rhombus = { width = 0, height = 0, across = 1, down = 1 },
+  -- The inner sides of a subroutine, and the line under the top of a cylinder.
+  subroutine = { width = 2, height = 0, across = 2, down = 1 },
+  cylinder = { width = 0, height = 1, across = 1, down = 2 },
+  -- The corners are inset by a cell.
+  circle = { width = 0, height = 0, across = 2, down = 1 },
+  hexagon = { width = 0, height = 0, across = 2, down = 1 },
+}
+
 ---@type rubric.mermaid.layout.Metrics
 local VERTICAL = { horizontal = false, port_step = 2, node_gap = 3, line_gap = 2, min_gap = 2, lead = 0 }
 ---@type rubric.mermaid.layout.Metrics
@@ -121,7 +158,15 @@ local function orient(graph)
   ---@type table<integer, rubric.mermaid.layout.Edge[]>
   local leaving = {}
   for index, edge in ipairs(graph.edges) do
-    edges[index] = { from = ids[edge.from], to = ids[edge.to], reversed = false }
+    edges[index] = {
+      from = ids[edge.from],
+      to = ids[edge.to],
+      reversed = false,
+      line = edge.line,
+      upper_head = edge.tail,
+      lower_head = edge.head,
+      length = edge.length,
+    }
     leaving[ids[edge.from]] = leaving[ids[edge.from]] or {}
     table.insert(leaving[ids[edge.from]], edges[index])
   end
@@ -146,24 +191,28 @@ local function orient(graph)
   for _, edge in ipairs(edges) do
     if edge.reversed then
       edge.from, edge.to = edge.to, edge.from
+      edge.upper_head, edge.lower_head = edge.lower_head, edge.upper_head
     end
   end
   return vertices, edges
 end
 
----Give every vertex its rank: one more than the highest rank that points at it. A vertex nothing
----points at then moves next to the first one it points at, so its edges are short.
+---Give every vertex its rank: the highest rank that points at it plus the length of that edge,
+---one for most edges. A vertex nothing points at then moves next to the first one it points at,
+---so its edges are short.
 ---@param vertices rubric.mermaid.layout.Vertex[]
 ---@param edges rubric.mermaid.layout.Edge[] without cycles
 local function assign_ranks(vertices, edges)
-  local waiting, leaving, entering = {}, {}, {}
+  local waiting, entering = {}, {}
+  ---@type table<integer, rubric.mermaid.layout.Edge[]>
+  local leaving = {}
   for id = 1, #vertices do
     waiting[id], leaving[id], entering[id] = 0, {}, 0
   end
   for _, edge in ipairs(edges) do
     waiting[edge.to] = waiting[edge.to] + 1
     entering[edge.to] = entering[edge.to] + 1
-    table.insert(leaving[edge.from], edge.to)
+    table.insert(leaving[edge.from], edge)
   end
   local ready = {}
   for id = 1, #vertices do
@@ -175,8 +224,9 @@ local function assign_ranks(vertices, edges)
   while done < #ready do
     done = done + 1
     local id = ready[done]
-    for _, to in ipairs(leaving[id]) do
-      vertices[to].rank = math.max(vertices[to].rank, vertices[id].rank + 1)
+    for _, edge in ipairs(leaving[id]) do
+      local to = edge.to
+      vertices[to].rank = math.max(vertices[to].rank, vertices[id].rank + edge.length)
       waiting[to] = waiting[to] - 1
       if waiting[to] == 0 then
         ready[#ready + 1] = to
@@ -186,10 +236,10 @@ local function assign_ranks(vertices, edges)
   for id, vertex in ipairs(vertices) do
     if entering[id] == 0 and #leaving[id] > 0 then
       local nearest = math.huge
-      for _, to in ipairs(leaving[id]) do
-        nearest = math.min(nearest, vertices[to].rank)
+      for _, edge in ipairs(leaving[id]) do
+        nearest = math.min(nearest, vertices[edge.to].rank - edge.length)
       end
-      vertex.rank = nearest - 1
+      vertex.rank = nearest
     end
   end
 end
@@ -211,14 +261,26 @@ local function split_edges(vertices, edges)
   end
   for _, edge in ipairs(edges) do
     local upper, last = vertices[edge.from], vertices[edge.to]
+    ---@param lower rubric.mermaid.layout.Vertex
+    local function add(lower)
+      table.insert(gaps[lower.rank - 1], {
+        upper = upper,
+        lower = lower,
+        reversed = edge.reversed,
+        line = edge.line,
+        upper_head = edge.upper_head,
+        lower_head = edge.lower_head,
+      })
+    end
     for rank = upper.rank + 1, last.rank - 1 do
       local point = new_vertex(nil, #vertices + 1)
       point.rank = rank
+      point.line = edge.line
       vertices[#vertices + 1] = point
-      table.insert(gaps[rank - 1], { upper = upper, lower = point, reversed = edge.reversed })
+      add(point)
       upper = point
     end
-    table.insert(gaps[last.rank - 1], { upper = upper, lower = last, reversed = edge.reversed })
+    add(last)
   end
   return gaps
 end
@@ -325,47 +387,73 @@ local function order_ranks(ranks, gaps)
   end
 end
 
+---What the edges of a segment look like, as a key: the segments of a net all have the same.
+---@param segment rubric.mermaid.layout.Segment
+---@return string
+local function look(segment)
+  return ("%s,%s,%s"):format(segment.line, segment.upper_head or "", segment.lower_head or "")
+end
+
+---A start of the flows of a gap: a vertex and the look of the segments that leave it.
+---@class rubric.mermaid.layout.Start
+---@field vertex rubric.mermaid.layout.Vertex
+---@field segment rubric.mermaid.layout.Segment the first of its segments, for its look
+---@field ends rubric.mermaid.layout.Vertex[]
+
 ---Group the segments of a gap that point one way into nets. The segments are grouped by the
----vertex their flow starts at, and groups that end at the same vertices are one net: a net joins
----each of its starts to each of its ends, and every start is in one net only.
+---vertex their flow starts at and by their look, and groups of one look that end at the same
+---vertices are one net: a net joins each of its starts to each of its ends, and every start is in
+---one net only.
 ---@param segments rubric.mermaid.layout.Segment[]
 ---@param reversed boolean which segments to group
 ---@param nets rubric.mermaid.layout.Net[] the nets are added to it
 local function group_segments(segments, reversed, nets)
   local from, to = reversed and "lower" or "upper", reversed and "upper" or "lower"
-  ---@type rubric.mermaid.layout.Vertex[]
+  ---@type rubric.mermaid.layout.Start[]
   local starts = {}
-  ---@type table<integer, rubric.mermaid.layout.Vertex[]>
-  local ends = {}
+  ---@type table<string, rubric.mermaid.layout.Start>
+  local by_start = {}
   for _, segment in ipairs(segments) do
     if segment.reversed == reversed then
-      local start = segment[from]
-      if not ends[start.id] then
-        ends[start.id] = {}
+      local key = segment[from].id .. ";" .. look(segment)
+      local start = by_start[key]
+      if not start then
+        start = { vertex = segment[from], segment = segment, ends = {} }
+        by_start[key] = start
         starts[#starts + 1] = start
       end
-      table.insert(ends[start.id], segment[to])
+      table.insert(start.ends, segment[to])
     end
   end
   ---@type table<string, rubric.mermaid.layout.Net>
   local by_ends = {}
   for _, start in ipairs(starts) do
     local ids = {}
-    for index, vertex in ipairs(ends[start.id]) do
+    for index, vertex in ipairs(start.ends) do
       ids[index] = vertex.id
     end
     table.sort(ids)
-    local key = table.concat(ids, ",")
+    local key = table.concat(ids, ",") .. ";" .. look(start.segment)
     local net = by_ends[key]
     if not net then
-      net = { index = #nets + 1, group = 0, reversed = reversed, uppers = {}, lowers = {} }
+      local segment = start.segment
+      net = {
+        index = #nets + 1,
+        group = 0,
+        reversed = reversed,
+        line = segment.line,
+        upper_head = segment.upper_head,
+        lower_head = segment.lower_head,
+        uppers = {},
+        lowers = {},
+      }
       by_ends[key] = net
       nets[#nets + 1] = net
-      for _, vertex in ipairs(ends[start.id]) do
+      for _, vertex in ipairs(start.ends) do
         table.insert(reversed and net.uppers or net.lowers, { vertex = vertex, net = net, key = 0, offset = 0 })
       end
     end
-    table.insert(reversed and net.lowers or net.uppers, { vertex = start, net = net, key = 0, offset = 0 })
+    table.insert(reversed and net.lowers or net.uppers, { vertex = start.vertex, net = net, key = 0, offset = 0 })
   end
 end
 
@@ -442,25 +530,28 @@ local function first_port(csize, count, step)
 end
 
 ---Give every vertex its size and its ports their place. A box is its label with a space on
----either side and a border; it grows when its ports need more room than that.
+---either side and a border, and the extra lines of its shape; it grows when its ports need more
+---room than that.
 ---@param vertices rubric.mermaid.layout.Vertex[]
 ---@param metrics rubric.mermaid.layout.Metrics
 local function size_vertices(vertices, metrics)
   for _, vertex in ipairs(vertices) do
     local count = math.max(#vertex.up, #vertex.down)
     if vertex.node then
+      local shape = SHAPES[vertex.node.shape] or SHAPES.rect
       local width = 0
       for _, line in ipairs(vertex.node.label) do
         width = math.max(width, vim.api.nvim_strwidth(line))
       end
-      width = width + 4
-      local height = #vertex.node.label + 2
+      width = width + 4 + shape.width
+      local height = #vertex.node.label + 2 + shape.height
       vertex.csize = metrics.horizontal and height or width
       vertex.msize = metrics.horizontal and width or height
-      -- No port on a corner.
+      -- No port on a corner, or on a part of the border that is no straight line.
+      local margin = metrics.horizontal and shape.down or shape.across
       while count > 0 do
         local first = first_port(vertex.csize, count, metrics.port_step)
-        if first >= 1 and first + metrics.port_step * (count - 1) <= vertex.csize - 2 then
+        if first >= margin and first + metrics.port_step * (count - 1) <= vertex.csize - 1 - margin then
           break
         end
         -- Two cells at a time, so the label stays in the middle.
@@ -1049,6 +1140,8 @@ local function place_main(ranks, nets, metrics)
     for _, vertex in ipairs(rank) do
       size = math.max(size, vertex.msize)
     end
+    -- A rank that only long edges pass, which a longer link makes: a cell of each of their lines.
+    size = math.max(size, 1)
     for _, vertex in ipairs(rank) do
       -- The point of a long edge is a line through the whole rank.
       vertex.msize = vertex.node and vertex.msize or size
@@ -1058,12 +1151,15 @@ local function place_main(ranks, nets, metrics)
     if nets[index] then
       local parts, tracks = assign_tracks(nets[index])
       local lead = metrics.lead
+      -- A line with a head at both ends needs a cell between them, on a track or not.
+      local least = tracks
       for _, net in ipairs(nets[index]) do
-        -- An arrowhead next to the upper rank takes the first row.
-        lead = net.reversed and 1 or lead
+        -- A head next to the upper rank takes the first row.
+        lead = net.upper_head and 1 or lead
+        least = (net.upper_head and net.lower_head) and math.max(least, 1) or least
       end
       gaps[index] = { parts = parts, first_track = start + lead }
-      start = start + math.max(metrics.min_gap, lead + tracks + 1)
+      start = start + math.max(metrics.min_gap, lead + least + 1)
     end
   end
   return gaps, start
@@ -1108,21 +1204,23 @@ end
 ---@param m2 integer
 ---@param c2 integer
 ---@param net? rubric.mermaid.layout.Net the net the line is part of; nil for the point of a long edge
-function Pen:line(m1, c1, m2, c2, net)
+---@param line? rubric.mermaid.Line the line of the point of a long edge; a net's lines are drawn with its own
+function Pen:line(m1, c1, m2, c2, net, line)
   local x1, y1 = self:cell(m1, c1)
   local x2, y2 = self:cell(m2, c2)
-  self.canvas:line(x1, y1, x2, y2, "edge", net and net.group)
+  self.canvas:line(x1, y1, x2, y2, "edge", net and net.group, net and net.line or line)
 end
 
 ---@param m integer
 ---@param c integer
----@param reversed boolean the arrowhead of a reversed edge
-function Pen:arrow(m, c, reversed)
+---@param upward boolean the head points at the upper rank
+---@param head rubric.mermaid.Head
+function Pen:arrow(m, c, upward, head)
   local x, y = self:cell(m, c)
-  self.canvas:arrow(x, y, ARROWS[self.direction][reversed and 2 or 1])
+  self.canvas:arrow(x, y, ARROWS[self.direction][upward and 2 or 1], head)
 end
 
----Draw the box of `vertex` with its label, each line in the middle.
+---Draw the box of `vertex` with its label, each line in the middle of the room its shape leaves.
 ---@param vertex rubric.mermaid.layout.Vertex
 ---@return rubric.mermaid.layout.Box
 function Pen:box(vertex)
@@ -1130,23 +1228,28 @@ function Pen:box(vertex)
   local x2, y2 = self:cell(vertex.m + vertex.msize - 1, vertex.c + vertex.csize - 1)
   local x, y = math.min(x1, x2), math.min(y1, y2)
   local width, height = math.abs(x2 - x1) + 1, math.abs(y2 - y1) + 1
-  self.canvas:box(x, y, width, height)
+  local shape = vertex.node.shape
+  self.canvas:box(x, y, width, height, shape)
+  local extra = SHAPES[shape] or SHAPES.rect
+  -- The extra lines of a shape are on its top and on its sides.
+  local inner_x, inner_y = x + 1 + math.floor(extra.width / 2), y + 1 + extra.height
+  local inner_width, inner_height = width - 2 - extra.width, height - 2 - extra.height
   local label = vertex.node.label
-  local top = y + 1 + math.floor((height - 2 - #label) / 2)
+  local top = inner_y + math.floor((inner_height - #label) / 2)
   for index, line in ipairs(label) do
-    local left = x + 1 + math.floor((width - 2 - vim.api.nvim_strwidth(line)) / 2)
+    local left = inner_x + math.floor((inner_width - vim.api.nvim_strwidth(line)) / 2)
     self.canvas:text(left, top + index - 1, line, "text")
   end
   return { id = vertex.node.id, x = x, y = y, width = width, height = height }
 end
 
 ---Where the stub of an upper port starts on the main axis: on the border of its box, which the
----line joins, or next to the box when the stub ends in an arrowhead.
+---line joins, or next to the box when the stub ends in a head.
 ---@param port rubric.mermaid.layout.Port
 ---@return integer
 local function upper_end(port)
   local vertex = port.vertex
-  local head = port.net.reversed and vertex.node ~= nil
+  local head = port.net.upper_head ~= nil and vertex.node ~= nil
   return vertex.m + vertex.msize - (head and 0 or 1)
 end
 
@@ -1155,7 +1258,7 @@ end
 ---@return integer
 local function lower_end(port)
   local vertex = port.vertex
-  local head = not port.net.reversed and vertex.node ~= nil
+  local head = port.net.lower_head ~= nil and vertex.node ~= nil
   return vertex.m - (head and 1 or 0)
 end
 
@@ -1192,13 +1295,17 @@ function Pen:stubs(part, gap)
   end
 end
 
----Draw the arrowheads of a net: next to the boxes its edges point at.
+---Draw the heads of a net: next to the boxes at its ends that have one.
 ---@param net rubric.mermaid.layout.Net
 function Pen:arrows(net)
-  for _, port in ipairs(net.reversed and net.uppers or net.lowers) do
+  for _, port in ipairs(net.upper_head and net.uppers or {}) do
     if port.vertex.node then
-      local m = net.reversed and upper_end(port) or lower_end(port)
-      self:arrow(m, column(port), net.reversed)
+      self:arrow(upper_end(port), column(port), true, net.upper_head)
+    end
+  end
+  for _, port in ipairs(net.lower_head and net.lowers or {}) do
+    if port.vertex.node then
+      self:arrow(lower_end(port), column(port), false, net.lower_head)
     end
   end
 end
@@ -1228,7 +1335,7 @@ function M.draw(graph)
     if vertex.node then
       boxes[#boxes + 1] = pen:box(vertex)
     else
-      pen:line(vertex.m, vertex.c, vertex.m + vertex.msize - 1, vertex.c)
+      pen:line(vertex.m, vertex.c, vertex.m + vertex.msize - 1, vertex.c, nil, vertex.line)
     end
   end
   for _, gap in ipairs(gaps) do

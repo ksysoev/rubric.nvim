@@ -11,7 +11,29 @@ local eq = MiniTest.expect.equality
 
 local T = MiniTest.new_set()
 
--- Parse `source` (its lines joined by "\n") and return the graph as plain data.
+-- What an edge looks like where it is not a `-->` link: "line=thick head=none tail=circle
+-- length=2", only the fields that differ; "" for a `-->` link.
+local function look(edge)
+  local parts = {}
+  if edge.line ~= "normal" then
+    parts[#parts + 1] = "line=" .. edge.line
+  end
+  if edge.head ~= "arrow" then
+    parts[#parts + 1] = "head=" .. (edge.head or "none")
+  end
+  if edge.tail then
+    parts[#parts + 1] = "tail=" .. edge.tail
+  end
+  if edge.length ~= 1 then
+    parts[#parts + 1] = "length=" .. edge.length
+  end
+  return table.concat(parts, " ")
+end
+
+-- Parse `source` (its lines joined by "\n") and return the graph as plain data: a node as
+-- "id=label" with its lines joined by "|" and its shape after it when it is not a rectangle
+-- ("id=label (round)"), an edge as "from>to" and how it looks (see look()) after it when it is no
+-- `-->` link.
 local function parse(source)
   local graph, err = flowchart.parse(vim.split(source, "\n", { plain = true }))
   if not graph then
@@ -20,9 +42,13 @@ local function parse(source)
   local nodes, edges = {}, {}
   for index, node in ipairs(graph.nodes) do
     nodes[index] = node.id .. "=" .. table.concat(node.label, "|")
+    if node.shape ~= "rect" then
+      nodes[index] = nodes[index] .. " (" .. node.shape .. ")"
+    end
   end
   for index, edge in ipairs(graph.edges) do
-    edges[index] = edge.from .. ">" .. edge.to
+    local kind = look(edge)
+    edges[index] = edge.from .. ">" .. edge.to .. (kind ~= "" and " " .. kind or "")
   end
   return { direction = graph.direction, nodes = nodes, edges = edges }
 end
@@ -101,6 +127,72 @@ T["nodes"]["need text in their label"] = function()
   eq(err_of("graph TD\nA[open"), 'line 2: cannot parse "[open"')
 end
 
+T["nodes"]["have a shape by their brackets"] = function()
+  eq(
+    parse(
+      "graph TD\na[rect]\nb(round)\nc([stadium])\nd[[subroutine]]\ne[(cylinder)]\nf((circle))\ng{rhombus}\nh{{hexagon}}"
+    ).nodes,
+    {
+      "a=rect",
+      "b=round (round)",
+      "c=stadium (stadium)",
+      "d=subroutine (subroutine)",
+      "e=cylinder (cylinder)",
+      "f=circle (circle)",
+      "g=rhombus (rhombus)",
+      "h=hexagon (hexagon)",
+    }
+  )
+end
+
+T["nodes"]["take the last shape given"] = function()
+  eq(parse("graph TD\nA(One) --> B\nA{Two}\nA").nodes, { "A=Two (rhombus)", "B=B" })
+end
+
+T["nodes"]["have quoted text with brackets, bars and quotes of another kind in any shape"] = function()
+  eq(parse('graph TD\nA["a (b) | c"] --> B("x [y] {z}")\nC{"it\'s"}\nD(("(1)"))').nodes, {
+    "A=a (b) | c",
+    "B=x [y] {z} (round)",
+    "C=it's (rhombus)",
+    "D=(1) (circle)",
+  })
+end
+
+T["nodes"]["have no brackets in unquoted text"] = function()
+  eq(err_of("graph TD\nA[a (b) c]"), 'line 2: cannot parse "[a (b) c]"')
+  eq(err_of("graph TD\nA(a [b] c)"), 'line 2: cannot parse "(a [b] c)"')
+  eq(err_of("graph TD\nA(open"), 'line 2: cannot parse "(open"')
+  eq(err_of("graph TD\nA[(open]"), 'line 2: cannot parse "[(open]"')
+  eq(err_of('graph TD\nA["open]'), 'line 2: cannot parse "["open]"')
+  eq(err_of('graph TD\nA["a"b]'), 'line 2: cannot parse "["a"b]"')
+  eq(err_of("graph TD\nA(())"), "line 2: a node has an empty label")
+end
+
+T["nodes"]["turn entity codes into characters"] = function()
+  eq(parse('graph TD\nA["A double quote:#quot;"] --> B["A dec char:#9829;"]').nodes, {
+    'A=A double quote:"',
+    "B=A dec char:♥",
+  })
+  eq(parse("graph TD\nA[#amp; #lt;b#gt; #35;1 #apos;x#apos; a#nbsp;b]").nodes, { "A=& <b> #1 'x' a b" })
+  -- Read after the lines are split: `#lt;br>` is text.
+  eq(parse("graph TD\nA[a #lt;br> b]").nodes, { "A=a <br> b" })
+end
+
+T["nodes"]["keep codes that stand for no character as written"] = function()
+  eq(parse("graph TD\nA[#unknown; #0; #10; #55296; #1114112; # ; #;]").nodes, {
+    "A=#unknown; #0; #10; #55296; #1114112; # ; #;",
+  })
+end
+
+T["nodes"]["skip a class after them"] = function()
+  eq(parse("graph TD\nA:::warn --> B(b):::ok-2 & C:::x_y"), {
+    direction = "TB",
+    nodes = { "A=A", "B=b (round)", "C=C" },
+    edges = { "A>B", "A>C" },
+  })
+  eq(err_of("graph TD\nA::: --> B"), 'line 2: cannot parse "::: --> B"')
+end
+
 T["nodes"]["may be named like a keyword when a link follows"] = function()
   eq(parse("graph TD\nstyle --> B").edges, { "style>B" })
   eq(parse("graph TD\nending --> classy").nodes, { "ending=ending", "classy=classy" })
@@ -128,9 +220,108 @@ T["edges"]["are kept once"] = function()
   eq(parse("graph TD\nA --> B\nA --> B\nB --> A\nA --> B").edges, { "A>B", "B>A" })
 end
 
+T["edges"]["have a line, heads and a length by the way they are written"] = function()
+  local links = {
+    { "-->", "A>B" },
+    { "---", "A>B head=none" },
+    { "-.->", "A>B line=dotted" },
+    { "-.-", "A>B line=dotted head=none" },
+    { "==>", "A>B line=thick" },
+    { "===", "A>B line=thick head=none" },
+    { "--o", "A>B head=circle" },
+    { "--x", "A>B head=cross" },
+    { "-.-o", "A>B line=dotted head=circle" },
+    { "==x", "A>B line=thick head=cross" },
+    { "<-->", "A>B tail=arrow" },
+    { "o--o", "A>B head=circle tail=circle" },
+    { "x--x", "A>B head=cross tail=cross" },
+    { "<-.->", "A>B line=dotted tail=arrow" },
+    { "<==>", "A>B line=thick tail=arrow" },
+    { "--->", "A>B length=2" },
+    { "---->", "A>B length=3" },
+    { "----", "A>B head=none length=2" },
+    { "-..->", "A>B line=dotted length=2" },
+    { "-...-", "A>B line=dotted head=none length=3" },
+    { "===>", "A>B line=thick length=2" },
+    { "====", "A>B line=thick head=none length=2" },
+    { "<---->", "A>B tail=arrow length=3" },
+  }
+  for _, case in ipairs(links) do
+    eq({ case[1], parse("graph TD\nA " .. case[1] .. " B").edges }, { case[1], { case[2] } })
+    -- Without spaces too, but for a head of `o` or `x` at the start: that would be part of the id.
+    if not case[1]:match("^[ox]") then
+      eq({ case[1], parse("graph TD\nA" .. case[1] .. "B").edges }, { case[1], { case[2] } })
+    end
+  end
+end
+
+T["edges"]["take o and x before a line as a node when a space follows"] = function()
+  eq(parse("graph TD\no --> x\nx --o o").edges, { "o>x", "x>o head=circle" })
+end
+
+T["edges"]["need the same head at both ends, or one at the end only"] = function()
+  eq(err_of("graph TD\nA <-- B"), 'line 2: cannot parse "<-- B"')
+  eq(err_of("graph TD\nA <--o B"), 'line 2: cannot parse "<--o B"')
+  eq(err_of("graph TD\nA o--x B"), 'line 2: cannot parse "o--x B"')
+  eq(err_of("graph TD\nA o-- B"), 'line 2: cannot parse "o-- B"')
+end
+
+T["edges"]["are no other dashes or signs"] = function()
+  eq(err_of("graph TD\nA - B"), 'line 2: cannot parse "- B"')
+  eq(err_of("graph TD\nA -> B"), 'line 2: cannot parse "-> B"')
+  eq(err_of("graph TD\nA => B"), 'line 2: cannot parse "=> B"')
+  eq(err_of("graph TD\nA -.. B"), 'line 2: cannot parse "-.. B"')
+end
+
+T["edges"]["join every node of a group with & to every node of the next"] = function()
+  eq(parse("graph TB\nA & B--> C & D"), {
+    direction = "TB",
+    nodes = { "A=A", "B=B", "C=C", "D=D" },
+    edges = { "A>C", "A>D", "B>C", "B>D" },
+  })
+  eq(parse("graph LR\na --> b & c--> d").edges, { "a>b", "a>c", "b>d", "c>d" })
+  eq(parse("graph LR\nA[a] & B(b) ==> C").edges, { "A>C line=thick", "B>C line=thick" })
+  eq(parse("graph LR\nA & B").nodes, { "A=A", "B=B" })
+  eq(err_of("graph LR\nA & --> B"), 'line 2: cannot parse "--> B"')
+  eq(err_of("graph LR\nA --> B &"), "line 2: `&` has no node after it")
+  eq(err_of("graph LR\nA & B --> B"), "line 2: self-loops are not supported yet")
+end
+
+T["edges"]["are one between two nodes"] = function()
+  eq(parse("graph TD\nA --- B\nA --- B\nB ==> A").edges, { "A>B head=none", "B>A line=thick" })
+  eq(err_of("graph TD\nA --> B\nA --- B"), "line 3: parallel edges are not supported yet")
+  eq(err_of("graph TD\nA --> B\nA ---> B"), "line 3: parallel edges are not supported yet")
+  eq(err_of("graph TD\nA & B --> C\nB -.-> C"), "line 3: parallel edges are not supported yet")
+end
+
 T["edges"]["need a node on both ends"] = function()
   eq(err_of("graph TD\nA -->"), "line 2: a link has no node after it")
   eq(err_of("graph TD\n--> B"), 'line 2: cannot parse "--> B"')
+end
+
+T["styles"] = MiniTest.new_set()
+
+T["styles"]["are read and left out, with the rest of their line"] = function()
+  local source = table.concat({
+    "graph LR",
+    "id1(Start)-->id2(Stop)",
+    "style id1 fill:#f9f,stroke:#333,stroke-width:4px",
+    "style id2 fill:#bbf,stroke:#f66,stroke-width:2px,color:#fff,stroke-dasharray: 5 5",
+    "classDef someclass fill:#f96;",
+    "classDef foo,bar stroke:#f00",
+    "class id1,id2 someclass",
+    "linkStyle 0 stroke:#ff3,stroke-width:4px,color:red;",
+    "linkStyle default interpolate cardinal",
+    'click id1 callback "Tooltip for a callback"',
+    'click id2 href "https://www.github.com" "Open this in a new tab" _blank',
+    "A --> B; style A fill:#f00; B --> C",
+    "classDef",
+  }, "\n")
+  eq(parse(source), {
+    direction = "LR",
+    nodes = { "id1=Start (round)", "id2=Stop (round)", "A=A", "B=B" },
+    edges = { "id1>id2", "A>B" },
+  })
 end
 
 T["comments"] = MiniTest.new_set()
@@ -147,41 +338,32 @@ T["unsupported syntax"] = MiniTest.new_set()
 
 -- Every construct rubric does not draw yet is an error that names its line, never a guess.
 local UNSUPPORTED = {
-  { "a round node", "A(text)", "line 2: node shapes are not supported yet" },
-  { "a circle", "A((text))", "line 2: node shapes are not supported yet" },
-  { "a rhombus", "A{text}", "line 2: node shapes are not supported yet" },
-  { "a subroutine", "A[[text]]", "line 2: node shapes are not supported yet" },
-  { "a cylinder", "A[(text)]", "line 2: node shapes are not supported yet" },
+  { "a double circle", "A(((text)))", "line 2: node shapes are not supported yet" },
+  { "an ellipse", "A(-text-)", "line 2: node shapes are not supported yet" },
   { "a parallelogram", "A[/text/]", "line 2: node shapes are not supported yet" },
   { "a trapezoid", "A[\\text/]", "line 2: node shapes are not supported yet" },
   { "a flag", "A>text]", "line 2: node shapes are not supported yet" },
   { "a shape object", "A@{ shape: rect }", "line 2: node shapes are not supported yet" },
-  { "a shape after a link", "A --> B{text}", "line 2: node shapes are not supported yet" },
+  { "a shape after a link", "A --> B[/text/]", "line 2: node shapes are not supported yet" },
+  { "a markdown string", 'A["`**bold**`"]', "line 2: markdown strings are not supported yet" },
   { "a label in bars", "A -->|yes| B", "line 2: edge labels are not supported yet" },
+  { "a quoted label in bars", 'A -->|"a | b"| B', "line 2: edge labels are not supported yet" },
   { "a label in the link", "A -- yes --> B", "line 2: edge labels are not supported yet" },
+  { "a label in a longer link", "A -- No ----> E", "line 2: edge labels are not supported yet" },
+  { "a label in an open link", "A-- This is the text! ---B", "line 2: edge labels are not supported yet" },
   { "a label in a dotted link", "A -. yes .-> B", "line 2: edge labels are not supported yet" },
   { "a label in a thick link", "A == yes ==> B", "line 2: edge labels are not supported yet" },
   { "a label on an open link", "A ---|yes| B", "line 2: edge labels are not supported yet" },
-  { "an open link", "A --- B", "line 2: only `-->` links are supported" },
-  { "a dotted link", "A -.-> B", "line 2: only `-->` links are supported" },
-  { "a thick link", "A ==> B", "line 2: only `-->` links are supported" },
-  { "a circle end", "A --o B", "line 2: only `-->` links are supported" },
-  { "a cross end", "A --x B", "line 2: only `-->` links are supported" },
-  { "two arrowheads", "A <--> B", "line 2: only `-->` links are supported" },
-  { "a longer link", "A ---> B", "line 2: only `-->` links are supported" },
-  { "an invisible link", "A ~~~ B", "line 2: only `-->` links are supported" },
-  { "a list of sources", "A & B --> C", "line 2: `&` is not supported yet" },
-  { "a list of targets", "A --> B & C", "line 2: `&` is not supported yet" },
-  { "a class on a node", "A:::warn --> B", "line 2: styles are not supported yet" },
+  { "a label later in a chain", "A --> B -- yes --> C", "line 2: edge labels are not supported yet" },
+  { "a label without the end of its link", "A -- yes B", 'line 2: cannot parse "-- yes B"' },
+  { "a label in bars without the closing bar", "A -->|yes B", 'line 2: cannot parse "-->|yes B"' },
+  { "an invisible link", "A ~~~ B", "line 2: invisible links are not supported yet" },
+  { "an edge id", "A e1@--> B", "line 2: edge ids are not supported yet" },
   { "a subgraph", "subgraph one", "line 2: subgraphs are not supported yet" },
   { "the end of a subgraph", "end", "line 2: subgraphs are not supported yet" },
   { "a direction statement", "direction LR", "line 2: direction statements are not supported yet" },
-  { "a style", "style A fill:#f9f", "line 2: styles are not supported yet" },
-  { "a class definition", "classDef warn fill:#f9f", "line 2: styles are not supported yet" },
-  { "a class", "class A warn", "line 2: styles are not supported yet" },
-  { "a link style", "linkStyle 0 stroke:red", "line 2: styles are not supported yet" },
-  { "a click action", "click A callback", "line 2: click actions are not supported yet" },
   { "a self-loop", "A --> A", "line 2: self-loops are not supported yet" },
+  { "a self-loop of another kind", "A o--o A", "line 2: self-loops are not supported yet" },
   { "text after a node", "A B", 'line 2: cannot parse "B"' },
   { "text after a label", "A[a]b", 'line 2: cannot parse "b"' },
   { "other text", "?", 'line 2: cannot parse "?"' },
@@ -225,14 +407,43 @@ T["graph"] = MiniTest.new_set()
 
 T["graph"]["adds the nodes of an edge and keeps an edge once"] = function()
   local graph = Graph.new("LR")
-  graph:add_edge("a", "b")
-  graph:add_edge("a", "b")
+  eq(graph:add_edge("a", "b"), true)
+  eq(graph:add_edge("a", "b"), true)
   graph:add_node("a", { "First", "node" })
   eq(graph.direction, "LR")
-  eq(graph.nodes, { { id = "a", label = { "First", "node" } }, { id = "b", label = { "b" } } })
-  eq(graph.edges, { { from = "a", to = "b" } })
-  eq(graph:node("b"), { id = "b", label = { "b" } })
+  eq(graph.nodes, {
+    { id = "a", label = { "First", "node" }, shape = "rect" },
+    { id = "b", label = { "b" }, shape = "rect" },
+  })
+  eq(graph.edges, { { from = "a", to = "b", line = "normal", head = "arrow", length = 1 } })
+  eq(graph:node("b"), { id = "b", label = { "b" }, shape = "rect" })
   eq(graph:node("c"), nil)
+end
+
+T["graph"]["gives a node a new label or shape and keeps the other"] = function()
+  local graph = Graph.new()
+  graph:add_node("a", nil, "circle")
+  graph:add_node("a", { "A" })
+  eq(graph:node("a"), { id = "a", label = { "A" }, shape = "circle" })
+  graph:add_node("a", nil, "hexagon")
+  eq(graph:node("a"), { id = "a", label = { "A" }, shape = "hexagon" })
+end
+
+T["graph"]["adds an edge as it looks, and no other one between the same nodes"] = function()
+  local graph = Graph.new()
+  eq(graph:add_edge("a", "b", { line = "thick", tail = "circle", head = "circle", length = 2 }), true)
+  -- Options without a head: an end without one.
+  eq(graph:add_edge("b", "c", {}), true)
+  eq(graph.edges, {
+    { from = "a", to = "b", line = "thick", head = "circle", tail = "circle", length = 2 },
+    { from = "b", to = "c", line = "normal", length = 1 },
+  })
+  eq(graph:add_edge("a", "b", { line = "thick", tail = "circle", head = "circle", length = 2 }), true)
+  eq({ graph:add_edge("a", "b") }, { nil, "parallel edges are not supported yet" })
+  eq({ graph:add_edge("b", "c", { label = { "x" } }) }, { nil, "parallel edges are not supported yet" })
+  -- The other way round is another edge.
+  eq(graph:add_edge("b", "a"), true)
+  eq(#graph.edges, 3)
 end
 
 T["graph"]["is top-down by default"] = function()
