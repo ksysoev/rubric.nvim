@@ -240,10 +240,12 @@ local block_insert = false
 
 -- Insert or Replace mode was left for Normal mode: align the table the cursor is in
 -- (lua/rubric/align.lua). ModeChanged, and not InsertLeave: that one also comes with `<C-o>`,
--- which goes to the mode `niI` and is no end of the insert.
+-- which goes to the mode `niI` and is no end of the insert. The insert can end from that mode
+-- too (`<C-o>:stopinsert`), so the event is taken from there as well.
 -- After an insert from Visual block mode Neovim still has to repeat what was typed on the other
 -- lines of the block, and it reads that from how much the first line grew: aligning now would be
--- repeated with it. That alignment waits until the command is over.
+-- repeated with it. That alignment waits until the command is over, and is made for the row the
+-- insert ended on: the cursor may be elsewhere by then (a macro, keys typed ahead).
 local function on_insert_leave()
   local buf = vim.api.nvim_get_current_buf()
   local block = block_insert
@@ -256,9 +258,13 @@ local function on_insert_leave()
     return
   end
   local state = attached[buf]
+  local row = vim.api.nvim_win_get_cursor(0)[1] - 1
   vim.schedule(function()
+    -- Only in Normal mode: while another insert from Visual block mode is being made, a change
+    -- of its first line would be repeated on the other lines, as above. The next time insert
+    -- mode is left aligns then.
     if attached[buf] == state and vim.api.nvim_get_current_buf() == buf and vim.api.nvim_get_mode().mode == "n" then
-      require("rubric.align").on_insert_leave(buf)
+      require("rubric.align").on_insert_leave(buf, row)
     end
   end)
 end
@@ -346,7 +352,9 @@ local function create_global_autocmds()
   })
   vim.api.nvim_create_autocmd("ModeChanged", {
     group = global_group,
-    pattern = { "i*:n", "R*:n" },
+    -- `niI`, `niR` and `niV` are the modes of a `<C-o>` command in Insert, Replace and Virtual
+    -- Replace mode: from them Normal mode is reached when the command ends the insert.
+    pattern = { "i*:n", "R*:n", "niI:n", "niR:n", "niV:n" },
     callback = function()
       on_insert_leave()
     end,

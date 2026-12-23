@@ -470,7 +470,9 @@ The rules:
   body rows, and one column at least. The width of a cell is the display
   width of its text as it is written: a wide character (CJK, most emoji)
   counts as two columns, an escaped pipe (`\|`) is part of its cell. As in
-  GFM, a pipe in inline code separates two cells unless it is escaped.
+  GFM, a pipe in inline code separates two cells unless it is escaped. A
+  tab inside a cell's text is measured as if the cell started at the left
+  edge of the screen, so a table with one may not line up.
 • Markup counts as written, since the pipes are to line up in the source.
   So a cell with a link or emphasis is wider in the source than it is
   drawn (|rubric-tables|), and its column is drawn narrower than written.
@@ -489,8 +491,9 @@ The rules:
 
 Leaving insert mode means reaching Normal mode, with <Esc> or otherwise,
 from Insert or Replace mode. CTRL-O, which runs one Normal mode command and
-goes on inserting (|i_CTRL-O|), does not align. Only the table on the
-cursor line is aligned, and only in the buffers rubric renders.
+goes on inserting (|i_CTRL-O|), does not align, unless that command ends
+the insert (|:stopinsert|). Only the table on the cursor line is aligned,
+and only in the buffers rubric renders.
 
 A table tree-sitter cannot read whole is left alone, as it is left
 undrawn: one with a row of empty cells (`| | |`) after its first body row,

@@ -312,14 +312,16 @@ function M.align(buf, first, last)
   return count --[[@as integer]]
 end
 
----Align the table on the cursor line of `buf`, if it has one and it is not aligned yet.
+---Align the table that has the row `row` of `buf`, if there is one and it is not aligned yet.
 ---@param buf integer the current buffer
-local function align_at_cursor(buf)
+---@param row? integer 0-based; default: the cursor's row
+local function align_at(buf, row)
   local win = vim.api.nvim_get_current_win()
   if not vim.bo[buf].modifiable or vim.api.nvim_win_get_buf(win) ~= buf then
     return
   end
-  local row = vim.api.nvim_win_get_cursor(win)[1] - 1
+  row = row or vim.api.nvim_win_get_cursor(win)[1] - 1
+  -- A row given by the caller may be gone by now: it then has no line, and so no pipe.
   local line = vim.api.nvim_buf_get_lines(buf, row, row + 1, false)[1] or ""
   -- Every row of a pipe table has a pipe: most lines are done here, before anything is parsed.
   if not line:find("|", 1, true) then
@@ -342,14 +344,16 @@ local function align_at_cursor(buf)
 end
 
 ---Insert (or Replace) mode was left for Normal mode in `buf`, the current buffer: align the table
----the cursor is in, when `tables.auto_align` is set. It never reports an error: a failure goes to
----the log.
+---the cursor is in, when `tables.auto_align` is set. With `row`, the table that has that row:
+---for a caller that aligns later, when the cursor may have left the table. It never reports an
+---error: a failure goes to the log.
 ---@param buf integer
-function M.on_insert_leave(buf)
+---@param row? integer 0-based; default: the cursor's row
+function M.on_insert_leave(buf, row)
   if not require("rubric.config").get().tables.auto_align then
     return
   end
-  local ok, err = pcall(align_at_cursor, buf)
+  local ok, err = pcall(align_at, buf, row)
   if not ok then
     require("rubric.log").error("align: buffer %d: %s", buf, tostring(err))
   end

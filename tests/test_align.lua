@@ -167,6 +167,41 @@ T["leaving insert mode"]["aligns after an insert from Visual block mode, on ever
   eq(helpers.notifications(child), {})
 end
 
+T["leaving insert mode"]["aligns the table of a Visual block insert when the cursor has left it"] = function()
+  open({ "| a | b |", "|-|-|", "| c | d |", "| e | f |", "", "text" })
+  -- Typed ahead, as a macro does: the cursor is on the last line before the alignment is made.
+  child.api.nvim_input("3G0l<C-v>jIXX<Esc>6G")
+  helpers.wait(child, [[vim.api.nvim_buf_get_lines(0, 0, 1, false)[1] ~= "| a | b |"]])
+  eq(lines(), { "| a    | b |", "|------|---|", "| XX c | d |", "| XX e | f |", "", "text" })
+  -- `6G` keeps the column: the alignment did not move the cursor.
+  eq(cursor(), { 6, 1 })
+  eq(helpers.notifications(child), {})
+end
+
+T["leaving insert mode"]["aligns when a <C-o> command ends the insert"] = function()
+  open(RAW)
+  child.type_keys("A", " ", "<C-o>:stopinsert<CR>")
+  eq(mode(), "n")
+  eq(lines(), ALIGNED)
+  -- From Replace and Virtual Replace mode too.
+  for _, key in ipairs({ "R", "gR" }) do
+    open(RAW)
+    child.api.nvim_win_set_cursor(0, { 3, 2 })
+    child.type_keys(key, "x", "<C-o>:stopinsert<CR>")
+    eq({ key, mode(), lines() }, { key, "n", { "| a    | bbb |", "|:-----|----:|", "| xccc |   d |" } })
+  end
+  -- An insert from Visual block mode ended that way is not remembered as one for the next insert.
+  open({ "| a | bbb |", "|:-|-:|", "| cccc | d |", "| e | f |" })
+  child.api.nvim_win_set_cursor(0, { 3, 2 })
+  child.type_keys("<C-v>", "j", "I", "XX", "<C-o>:stopinsert<CR>")
+  helpers.wait(child, [[vim.api.nvim_buf_get_lines(0, 0, 1, false)[1] ~= "| a | bbb |"]])
+  eq(lines(), { "| a      | bbb |", "|:-------|----:|", "| XXcccc |   d |", "| XXe    |   f |" })
+  child.api.nvim_win_set_cursor(0, { 4, 4 })
+  child.type_keys("a", "YY", "<Esc>")
+  eq(lines(), { "| a      | bbb |", "|:-------|----:|", "| XXcccc |   d |", "| XXeYY  |   f |" })
+  eq(helpers.notifications(child), {})
+end
+
 T["leaving insert mode"]["leaves the tables the cursor is not in"] = function()
   local text = { "| a | bbb |", "|-|-|", "", "text", "", "| c |", "|-|", "| ddd |" }
   open(text)
