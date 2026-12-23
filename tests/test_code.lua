@@ -626,12 +626,16 @@ T["language icons"] = MiniTest.new_set()
 -- Icon plugins in the child. `plugins.mini` and `plugins.devicons` are each: a table of the
 -- plugin's icons, `{ <filetype> = { <icon>, <highlight group> } }`; "throws", for a plugin whose
 -- lookup fails; or nil, for a plugin that is not installed: its module then fails to load,
--- whatever is installed on this machine. The lookups are recorded in `_G.icon_lookups`.
+-- whatever is installed on this machine. mini.icons is set up (the `MiniIcons` global, which its
+-- `setup()` defines) unless `plugins.mini_set_up` is false. The lookups are recorded in
+-- `_G.icon_lookups`, the failed loads of a module that is not installed in `_G.icon_load_failures`.
 local function icon_plugins(plugins)
   child.lua(
     [[
       local plugins = ...
       _G.icon_lookups = {}
+      _G.icon_load_failures = 0
+      _G.MiniIcons = plugins.mini ~= nil and plugins.mini_set_up ~= false and {} or nil
       local function find(plugin, icons, filetype)
         table.insert(_G.icon_lookups, plugin .. ":" .. filetype)
         if icons == "throws" then
@@ -642,6 +646,10 @@ local function icon_plugins(plugins)
       local function preload(name, icons, module)
         package.preload[name] = function()
           if icons == nil then
+            _G.icon_load_failures = _G.icon_load_failures + 1
+            -- As for a module no loader is found for: nothing is left of the attempt, where a
+            -- loader that fails leaves a mark that makes the next require() fail without it.
+            package.loaded[name] = nil
             error("module '" .. name .. "' not found")
           end
           return module
@@ -748,6 +756,75 @@ T["language icons"]["come from mini.icons when both plugins are installed"] = fu
   for _, lookup in ipairs(child.lua_get("_G.icon_lookups")) do
     eq(vim.startswith(lookup, "mini:"), true)
   end
+end
+
+T["language icons"]["come from nvim-web-devicons when mini.icons is not set up"] = function()
+  icon_plugins({ mini = MINI, mini_set_up = false, devicons = DEVICONS })
+  setup({ preset = "nerd" })
+  open(CODE, 2)
+  eq(label_chunks(2), { { "D ", { "RubricCode", "DevIconLua" } }, { "lua", LABEL_HL } })
+  eq(child.lua_get("_G.icon_lookups[1]"), "devicons:lua")
+  expect_no_errors()
+end
+
+T["language icons"]["are left out when mini.icons is not set up and it is the only plugin"] = function()
+  icon_plugins({ mini = MINI, mini_set_up = false })
+  setup({ preset = "nerd" })
+  open(CODE, 2)
+  eq(label_chunks(2), NAME_ONLY)
+  eq(child.lua_get("_G.icon_lookups"), {})
+  -- Its setup() running later is seen at the next drawing.
+  child.lua("_G.MiniIcons = {}")
+  setup({ preset = "nerd" })
+  eq(label_chunks(2), { { "M ", { "RubricCode", "MiniIconsAzure" } }, { "lua", LABEL_HL } })
+  expect_no_errors()
+end
+
+T["language icons"]["are shown once a plugin reaches the runtimepath after the first drawing"] = function()
+  icon_plugins({})
+  setup({ preset = "nerd" })
+  open(CODE, 2)
+  eq(label_chunks(2), NAME_ONLY)
+  -- As a plugin manager that adds the plugin later does.
+  icon_plugins({ devicons = DEVICONS })
+  child.lua([[vim.opt.runtimepath:append(vim.fn.tempname())]])
+  setup({ preset = "nerd" })
+  eq(label_chunks(2), { { "D ", { "RubricCode", "DevIconLua" } }, { "lua", LABEL_HL } })
+  expect_no_errors()
+end
+
+T["language icons"]["are shown once a plugin is loaded, with the runtimepath unchanged"] = function()
+  icon_plugins({})
+  setup({ preset = "nerd" })
+  open(CODE, 2)
+  eq(label_chunks(2), NAME_ONLY)
+  icon_plugins({ devicons = DEVICONS })
+  child.lua([[require("nvim-web-devicons")]])
+  setup({ preset = "nerd" })
+  eq(label_chunks(2), { { "D ", { "RubricCode", "DevIconLua" } }, { "lua", LABEL_HL } })
+  expect_no_errors()
+end
+
+T["language icons"]["do not look for a plugin again while the runtimepath is unchanged"] = function()
+  icon_plugins({})
+  setup({ preset = "nerd" })
+  open(CODE, 2)
+  eq(label_chunks(2), NAME_ONLY)
+  -- One attempt for each plugin, at the first drawing.
+  eq(child.lua_get("_G.icon_load_failures"), 2)
+  setup({ preset = "nerd" })
+  child.cmd("normal! 4G")
+  child.cmd("redraw")
+  child.cmd("normal! 2G")
+  child.cmd("redraw")
+  eq(label_chunks(2), NAME_ONLY)
+  eq(child.lua_get("_G.icon_load_failures"), 2)
+  -- And one more for each when the runtimepath changed.
+  child.lua([[vim.opt.runtimepath:append(vim.fn.tempname())]])
+  setup({ preset = "nerd" })
+  eq(label_chunks(2), NAME_ONLY)
+  eq(child.lua_get("_G.icon_load_failures"), 4)
+  expect_no_errors()
 end
 
 T["language icons"]["are left out for a language the plugin has no icon of its own for"] = function()

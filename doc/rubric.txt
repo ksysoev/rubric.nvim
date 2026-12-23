@@ -150,7 +150,7 @@ of a parser (`sh`, `js`, `yml`) are mapped to one by |rubric-code-aliases|.
 
 With `code.label_icon`, which the "nerd" preset sets, the label starts with
 the icon of the language, in its color, when mini.icons or nvim-web-devicons
-is installed (|rubric-language-icons|).
+is available (|rubric-language-icons|).
 
 With `width = "block"` the band is made of spaces after each line. They are
 never wider than a window that wraps its lines, so a block with a line
@@ -502,19 +502,27 @@ to `true`, the label of a code block shows the icon of its language before
 the language's name, in the highlight group the icon plugin gives for it.
 The icons come from one of two plugins, and rubric requires neither:
 • mini.icons (https://github.com/nvim-mini/mini.icons), used when it is
-  installed. Its `setup()` defines the highlight groups of its icons.
+  set up: its `setup()` defines the highlight groups of its icons. Installed
+  without `setup()` called (as a part of mini.nvim, say), it is not used.
 • nvim-web-devicons (https://github.com/nvim-tree/nvim-web-devicons), used
-  when mini.icons is not installed.
-With neither installed the label shows the language's name only, and
+  when mini.icons is not set up.
+With neither available the label shows the language's name only, and
 nothing fails. The same goes for a language the plugin has no icon of its
 own for: its default icon is not shown.
 
-The plugin is looked for once per Neovim session, with `require()`, the
-first time a code block with a label is drawn with `code.label_icon` set; a
-plugin manager that loads plugins on `require()` loads it then. The icon is
-looked up by filetype: the name of the language's parser, then the filetypes
-registered to that parser (`cs` for `c_sharp`), then the language as
-written. `:checkhealth rubric` shows which plugin is used (|rubric-health|).
+The plugin is looked for with `require()` the first time a code block with a
+label is drawn with `code.label_icon` set; a plugin manager that loads
+plugins on `require()` loads it then. While no plugin is found, it is looked
+for again at each drawing among the modules already loaded, and with
+`require()` only when 'runtimepath' changed, so a plugin that is added or
+set up later in the session is found. The plugin found is kept for the
+session: when nvim-web-devicons was found first, setting up mini.icons
+later does not switch to it.
+
+The icon is looked up by filetype: the name of the language's parser, then
+the filetypes registered to that parser (`cs` for `c_sharp`), then the
+language as written. `:checkhealth rubric` shows which plugin is used
+(|rubric-health|).
 
                                                     *rubric-config-log_level*
 log_level ~
@@ -628,7 +636,7 @@ code ~
     • `label`: show the language on the opening line (boolean, default
       `true`). With `false` that line is an empty row of the band.
     • `label_icon`: show the icon of the language before the label, when
-      mini.icons or nvim-web-devicons is installed (boolean, default
+      mini.icons or nvim-web-devicons is available (boolean, default
       `false`; the "nerd" preset sets it to `true`). Without `label` there
       is no icon either. See |rubric-language-icons|.
     • `highlight`: the highlight group of the band. Its background is what
@@ -772,7 +780,7 @@ is drawn in the highlight group of its icon plugin, over the band too.
 `:checkhealth rubric` checks the Neovim version, the tree-sitter parsers and
 the config, and shows the log file and the version. It also shows the
 preset in use (|rubric-presets|) and where the language icons of code blocks
-come from: mini.icons, nvim-web-devicons, no plugin (neither is installed),
+come from: mini.icons, nvim-web-devicons, no plugin (neither is available),
 or off when `code.label_icon` is `false` (|rubric-language-icons|).
 
 ==============================================================================

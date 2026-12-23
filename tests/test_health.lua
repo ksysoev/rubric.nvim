@@ -50,11 +50,13 @@ T["reports unknown options"] = function()
 end
 
 -- Icon plugins in the child: each of `installed` is a module that loads, the other one fails to
--- load as a plugin that is not installed does (whatever is installed on this machine).
-local function icon_plugins(installed)
+-- load as a plugin that is not installed does (whatever is installed on this machine). mini.icons
+-- is set up (the `MiniIcons` global, which its `setup()` defines) unless `mini_set_up` is false.
+local function icon_plugins(installed, mini_set_up)
   child.lua(
     [[
-      local installed = ...
+      local installed, mini_set_up = ...
+      _G.MiniIcons = vim.tbl_contains(installed, "mini.icons") and mini_set_up ~= false and {} or nil
       local fakes = {
         ["mini.icons"] = { get = function() end },
         ["nvim-web-devicons"] = { get_icon_by_filetype = function() end },
@@ -68,11 +70,11 @@ local function icon_plugins(installed)
         end
       end
     ]],
-    { installed }
+    { installed, mini_set_up }
   )
 end
 
-local NO_ICON_PLUGIN = "language icons: none (neither mini.icons nor nvim-web-devicons is installed),"
+local NO_ICON_PLUGIN = "language icons: none (mini.icons is not set up, nvim-web-devicons is not installed),"
   .. " code block labels show the language name only"
 
 T["reports the unicode preset and no language icons by default"] = function()
@@ -102,6 +104,18 @@ T["reports mini.icons when both icon plugins are installed"] = function()
   local report = checkhealth()
   expect_line(report, "", "preset: unicode")
   expect_line(report, "OK", "language icons: from mini.icons")
+end
+
+T["reports nvim-web-devicons when mini.icons is not set up"] = function()
+  icon_plugins({ "mini.icons", "nvim-web-devicons" }, false)
+  child.lua([[require("rubric").setup({ preset = "nerd" })]])
+  expect_line(checkhealth(), "OK", "language icons: from nvim-web-devicons")
+end
+
+T["reports no icon plugin when mini.icons is not set up and it is the only one"] = function()
+  icon_plugins({ "mini.icons" }, false)
+  child.lua([[require("rubric").setup({ preset = "nerd" })]])
+  expect_line(checkhealth(), "", NO_ICON_PLUGIN)
 end
 
 T["reports that no icon plugin is installed"] = function()

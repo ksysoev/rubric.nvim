@@ -1,20 +1,39 @@
----@brief Language icons, from mini.icons or nvim-web-devicons when one is installed.
---- Neither plugin is required: without one there is no icon, and nothing fails. The plugin is
---- looked for once per session, the first time an icon is needed: a `require` that fails
---- searches the runtimepath, which is too slow to repeat on every redraw. mini.icons is
---- preferred when both are installed. See |rubric-presets|.
+---@brief Language icons, from mini.icons or nvim-web-devicons when one is available.
+--- Neither plugin is required: without one there is no icon, and nothing fails. mini.icons
+--- counts only once its `setup()` ran (it defines the `MiniIcons` global, and the highlight
+--- groups of the icons); it is preferred when both plugins are available. A plugin found stays
+--- for the session: when nvim-web-devicons was found first, a later setup of mini.icons does
+--- not switch. While none is found it is looked for again each time an icon is needed, by what
+--- is already loaded; a `require` that fails searches the runtimepath, which is too slow to
+--- repeat on every redraw, so it is tried again only when the runtimepath changed. See
+--- |rubric-presets|.
 
 local M = {}
 
 ---@alias rubric.icons.Provider "mini.icons"|"nvim-web-devicons"
 
----The icon plugin found (false: none), or nil before the first lookup.
----@type rubric.icons.Provider|false|nil
+---The icon plugin found, or nil while none is.
+---@type rubric.icons.Provider|nil
 local found
 
 ---The module of the icon plugin found.
 ---@type any
 local module
+
+---The runtimepath at the last `require` of the plugins that found none.
+---@type string|nil
+local searched
+
+---`mod` when it is a module with the function `fn`.
+---@param mod any
+---@param fn string
+---@return any|nil
+local function usable(mod, fn)
+  if type(mod) == "table" and type(mod[fn]) == "function" then
+    return mod
+  end
+  return nil
+end
 
 ---Load the module `name` when it is installed and has the function `fn`.
 ---@param name string
@@ -23,26 +42,41 @@ local module
 local function load(name, fn)
   ---@type boolean, any
   local ok, mod = pcall(require, name)
-  if ok and type(mod) == "table" and type(mod[fn]) == "function" then
-    return mod
-  end
-  return nil
+  return ok and usable(mod, fn) or nil
 end
 
----The icon plugin the icons come from, or nil when none is installed.
+---Whether the `setup()` of mini.icons ran: it defines the `MiniIcons` global.
+---@return boolean
+local function mini_is_set_up()
+  -- The global of another plugin is the only sign of its setup: read, never set.
+  -- selene: allow(global_usage)
+  return rawget(_G, "MiniIcons") ~= nil
+end
+
+---The icon plugin the icons come from, or nil when none is available.
 ---@return rubric.icons.Provider|nil
 function M.provider()
-  if found == nil then
-    found = false
-    local mini = load("mini.icons", "get")
-    local devicons = not mini and load("nvim-web-devicons", "get_icon_by_filetype") or nil
-    if mini then
-      found, module = "mini.icons", mini
-    elseif devicons then
-      found, module = "nvim-web-devicons", devicons
+  if found then
+    return found
+  end
+  -- What is already loaded: no search, so it is cheap enough for every call.
+  local mini = mini_is_set_up() and usable(package.loaded["mini.icons"], "get")
+  local devicons = not mini and usable(package.loaded["nvim-web-devicons"], "get_icon_by_filetype")
+  local runtimepath = vim.o.runtimepath
+  if not mini and not devicons and searched ~= runtimepath then
+    mini = load("mini.icons", "get")
+    mini = mini_is_set_up() and mini or nil
+    devicons = not mini and load("nvim-web-devicons", "get_icon_by_filetype")
+    if not mini and not devicons then
+      searched = runtimepath
     end
   end
-  return found or nil
+  if mini then
+    found, module = "mini.icons", mini
+  elseif devicons then
+    found, module = "nvim-web-devicons", devicons
+  end
+  return found
 end
 
 ---The icon of `filetype` and its highlight group, as the plugin gives them; nil for a filetype

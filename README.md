@@ -27,7 +27,7 @@ text, in every mode. Rendering only adds extmarks: the text is never changed.
   `yml` are mapped to their parsers by an alias table. Indented code blocks get the band too.
 - The glyphs are plain Unicode by default, so any font shows them. The `nerd` [preset](#presets) takes Nerd Font
   icons instead, and adds the language's icon to the label of a code block when mini.icons or nvim-web-devicons is
-  installed. Neither plugin is required.
+  available. Neither plugin is required.
 - Inline elements hide their markers:
 
   | Markdown                                              | Shown as                                         |
@@ -168,9 +168,9 @@ require("rubric").setup({
 
 With `code.label_icon`, which the `nerd` preset turns on, the label of a code block starts with the icon of its
 language, in the icon's own color. The icons come from [mini.icons](https://github.com/nvim-mini/mini.icons) when it
-is installed, else from [nvim-web-devicons](https://github.com/nvim-tree/nvim-web-devicons). Neither is required:
-without one the label shows the language's name only. `:checkhealth rubric` shows the preset and the icon plugin in
-use.
+is set up (its `setup()` was called), else from [nvim-web-devicons](https://github.com/nvim-tree/nvim-web-devicons).
+Neither is required: without one the label shows the language's name only. `:checkhealth rubric` shows the preset and
+the icon plugin in use.
 
 Highlight groups, each linked to a standard group by default, so colorschemes apply:
 

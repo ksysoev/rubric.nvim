@@ -86,7 +86,7 @@ local function check_core()
       vim.health.ok("language icons: from " .. provider)
     else
       vim.health.info(
-        "language icons: none (neither mini.icons nor nvim-web-devicons is installed),"
+        "language icons: none (mini.icons is not set up, nvim-web-devicons is not installed),"
           .. " code block labels show the language name only"
       )
     end
