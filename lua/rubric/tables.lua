@@ -1,0 +1,305 @@
+---@brief The model of a pipe table: its rows, cells, column alignment and column widths, read
+--- from the `markdown` tree. It draws nothing and knows nothing of extmarks: the renderer
+--- (lua/rubric/elements/tables.lua) and anything that edits a table read the same model.
+
+local M = {}
+
+local QUERY = "(pipe_table) @table"
+
+-- What may stand right before or after a table and shows that tree-sitter did not read all of it:
+-- another table, a parse error, a row outside any table.
+local AROUND_QUERY = "(pipe_table) @table (pipe_table_row) @row (ERROR) @error"
+
+---@type table<string, rubric.tables.RowKind>
+local ROW_KINDS = {
+  pipe_table_header = "header",
+  pipe_table_delimiter_row = "delimiter",
+  pipe_table_row = "row",
+}
+
+---@alias rubric.tables.RowKind "header"|"delimiter"|"row"
+---@alias rubric.tables.Align "left"|"center"|"right"|"none"
+
+---A cell: the text between two separators, without the whitespace around it.
+---@class rubric.tables.Cell
+---@field from integer byte column after the separator before the cell (the row's start without one)
+---@field to integer byte column of the separator after the cell (the row's end without one)
+---@field col integer byte column the content starts at (`from` for an empty cell)
+---@field end_col integer byte column after the content (`col` for an empty cell)
+---@field text string the content
+
+---@class rubric.tables.Row
+---@field row integer buffer row, 0-based
+---@field kind rubric.tables.RowKind
+---@field col integer byte column the row starts at: its first non-blank character, after the indentation of a list and the marks of a quote
+---@field end_col integer byte column after the row's last non-blank character
+---@field pipes integer[] byte columns of the `|` separators, as tree-sitter reads them (`\|` is not one)
+---@field cells rubric.tables.Cell[]
+---@field leading boolean the row starts with a separator
+---@field trailing boolean the row ends with a separator
+
+---@class rubric.tables.Table
+---@field first integer first row, 0-based
+---@field last integer last row, inclusive
+---@field rows rubric.tables.Row[] the header, the delimiter row, then the body rows
+---@field aligns rubric.tables.Align[] per column, from the delimiter row
+---@field columns integer the largest number of cells of any row
+---@field broken boolean the table has a parse error, lacks its header or delimiter row, or is not all of the table as it is written (see read())
+
+---@type vim.treesitter.Query|nil
+local query
+
+local function get_query()
+  if not query then
+    query = vim.treesitter.query.parse("markdown", QUERY)
+  end
+  return query
+end
+
+---@type vim.treesitter.Query|nil
+local around_query
+
+local function get_around_query()
+  if not around_query then
+    around_query = vim.treesitter.query.parse("markdown", AROUND_QUERY)
+  end
+  return around_query
+end
+
+---The row of the last row node of a `pipe_table` node, or nil when it has none. Not the node's
+---end: the node ends where the next block starts.
+---@param node TSNode a pipe_table
+---@return integer|nil
+local function last_row_of(node)
+  local last
+  for child in node:iter_children() do
+    if ROW_KINDS[child:type()] then
+      last = (child:range())
+    end
+  end
+  return last
+end
+
+---Whether the rows `first` to `last` are not all of the table of `node` as it is written: its
+---next row is one tree-sitter could not read into it, or another table starts or ends right at
+---it. A row of empty cells after the first body row ends the table in a parse error, and a body
+---row of dashes (`| - | - |`) is read as the delimiter row of a second table, with the row before
+---it as its header.
+---@param buf integer
+---@param node TSNode a pipe_table
+---@param first integer
+---@param last integer
+---@return boolean
+local function is_cut(buf, node, first, last)
+  local captures = get_around_query().captures
+  local root = node:tree():root()
+  for id, other in get_around_query():iter_captures(root, buf, math.max(first - 1, 0), last + 2) do
+    local kind, start_row = captures[id], (other:range())
+    if kind == "error" then
+      if start_row == last + 1 then
+        return true
+      end
+    elseif kind == "row" then
+      local parent = other:parent()
+      if start_row == last + 1 and not (parent and parent:type() == "pipe_table") then
+        return true
+      end
+    elseif not other:equal(node) and (start_row == last + 1 or last_row_of(other) == first - 1) then
+      -- Tables next to each other in different containers (two list items, a quote and the text
+      -- after it) are whole tables.
+      local parent, other_parent = node:parent(), other:parent()
+      if not (parent and other_parent) or parent:equal(other_parent) then
+        return true
+      end
+    end
+  end
+  return false
+end
+
+---The cell between the byte columns `from` and `to` of `line`.
+---@param line string
+---@param from integer
+---@param to integer
+---@return rubric.tables.Cell
+local function read_cell(line, from, to)
+  to = math.max(from, to)
+  local region = line:sub(from + 1, to)
+  local text = vim.trim(region)
+  if text == "" then
+    return { from = from, to = to, col = from, end_col = from, text = "" }
+  end
+  local col = from + #region:match("^%s*")
+  return { from = from, to = to, col = col, end_col = col + #text, text = text }
+end
+
+---Read a row node. The cells are the text between the separators tree-sitter found, taken from
+---the line: the range of a cell node holds some of the whitespace around the content.
+---@param buf integer
+---@param node TSNode a pipe_table_header, pipe_table_delimiter_row or pipe_table_row
+---@param kind rubric.tables.RowKind
+---@return rubric.tables.Row
+local function read_row(buf, node, kind)
+  local row, start_col = node:range()
+  local line = vim.api.nvim_buf_get_lines(buf, row, row + 1, false)[1] or ""
+  local end_col = #line - #line:match("%s*$")
+  local col = math.min((line:find("%S", start_col + 1) or #line + 1) - 1, end_col)
+
+  local pipes = {}
+  for child in node:iter_children() do
+    if not child:named() and child:type() == "|" then
+      local _, pipe_col = child:range()
+      pipes[#pipes + 1] = pipe_col
+    end
+  end
+
+  local leading = pipes[1] == col
+  -- A row that is one separator and nothing else (`|`) has it as its leading one.
+  local trailing = #pipes > 0 and pipes[#pipes] + 1 == end_col and not (leading and #pipes == 1)
+  local cells = {}
+  local from = col
+  for index, pipe in ipairs(pipes) do
+    if not (index == 1 and leading) then
+      cells[#cells + 1] = read_cell(line, from, pipe)
+    end
+    from = pipe + 1
+  end
+  if not trailing then
+    cells[#cells + 1] = read_cell(line, from, end_col)
+  end
+
+  ---@type rubric.tables.Row
+  return {
+    row = row,
+    kind = kind,
+    col = col,
+    end_col = end_col,
+    pipes = pipes,
+    cells = cells,
+    leading = leading,
+    trailing = trailing,
+  }
+end
+
+---The alignment of each column, from the cells of a delimiter row (`:--`, `:-:`, `--:`, `---`).
+---@param node TSNode a pipe_table_delimiter_row
+---@return rubric.tables.Align[]
+local function read_aligns(node)
+  local aligns = {}
+  for cell in node:iter_children() do
+    if cell:type() == "pipe_table_delimiter_cell" then
+      local left, right = false, false
+      for part in cell:iter_children() do
+        left = left or part:type() == "pipe_table_align_left"
+        right = right or part:type() == "pipe_table_align_right"
+      end
+      aligns[#aligns + 1] = (left and right and "center") or (left and "left") or (right and "right") or "none"
+    end
+  end
+  return aligns
+end
+
+---Read the table of a `pipe_table` node of `buf`. It is `broken` when tree-sitter read only a
+---part of the table as written into the node: when a parse error or a row outside any table
+---starts on the row after its last one, and when another table starts on that row or ends on the
+---row before its first one (GFM has no table right after another: the second one's header and
+---delimiter row are body rows of the first).
+---@param buf integer
+---@param node TSNode a pipe_table
+---@return rubric.tables.Table
+function M.read(buf, node)
+  local start_row = node:range()
+  ---@type rubric.tables.Table
+  local tbl = {
+    first = start_row,
+    last = start_row,
+    rows = {},
+    aligns = {},
+    columns = 0,
+    broken = node:has_error(),
+  }
+  -- The rows, and not the node's range: the node ends where the next block starts. Between the
+  -- rows of a table in a list or a quote are block_continuation nodes.
+  for child in node:iter_children() do
+    local kind = ROW_KINDS[child:type()]
+    if kind then
+      local row = read_row(buf, child, kind)
+      tbl.rows[#tbl.rows + 1] = row
+      tbl.columns = math.max(tbl.columns, #row.cells)
+      if kind == "delimiter" then
+        tbl.aligns = read_aligns(child)
+      end
+    end
+  end
+  local header, delimiter = tbl.rows[1], tbl.rows[2]
+  if not (header and header.kind == "header" and delimiter and delimiter.kind == "delimiter") then
+    tbl.broken = true
+  end
+  if header then
+    tbl.first = header.row
+    tbl.last = tbl.rows[#tbl.rows].row
+  end
+  tbl.broken = tbl.broken or is_cut(buf, node, tbl.first, tbl.last)
+  for column = #tbl.aligns + 1, tbl.columns do
+    tbl.aligns[column] = "none"
+  end
+  return tbl
+end
+
+---The `pipe_table` nodes of `buf` between the rows `first` and `last` (exclusive), in buffer
+---order: each is read with read(). A node may reach past its table's last row, so the table of
+---one may have no row in the range (find() leaves those out).
+---@param root TSNode root of the `markdown` tree of `buf`
+---@param buf integer
+---@param first integer 0-based
+---@param last integer 0-based, exclusive
+---@return TSNode[]
+function M.nodes(root, buf, first, last)
+  local nodes = {}
+  for _, node in get_query():iter_captures(root, buf, first, last) do
+    nodes[#nodes + 1] = node
+  end
+  return nodes
+end
+
+---The tables of `buf` that have a row between the rows `first` and `last` (exclusive), in buffer
+---order.
+---@param root TSNode root of the `markdown` tree of `buf`
+---@param buf integer
+---@param first integer 0-based
+---@param last integer 0-based, exclusive
+---@return rubric.tables.Table[]
+function M.find(root, buf, first, last)
+  local found = {}
+  for _, node in ipairs(M.nodes(root, buf, first, last)) do
+    local tbl = M.read(buf, node)
+    if tbl.first < last and tbl.last >= first then
+      found[#found + 1] = tbl
+    end
+  end
+  return found
+end
+
+---The width of each column of `tbl`: that of its widest cell in the header and the body rows
+---(the delimiter row is not content), and 1 at least.
+---@param tbl rubric.tables.Table
+---@param measure? fun(row: rubric.tables.Row, cell: rubric.tables.Cell): integer the width of a cell; default: the display width of its text
+---@return integer[]
+function M.widths(tbl, measure)
+  measure = measure or function(_, cell)
+    return vim.fn.strdisplaywidth(cell.text)
+  end
+  local widths = {}
+  for column = 1, tbl.columns do
+    widths[column] = 1
+  end
+  for _, row in ipairs(tbl.rows) do
+    if row.kind ~= "delimiter" then
+      for column, cell in ipairs(row.cells) do
+        widths[column] = math.max(widths[column], measure(row, cell))
+      end
+    end
+  end
+  return widths
+end
+
+return M

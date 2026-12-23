@@ -31,6 +31,8 @@ M.LINKS = {
   RubricInlineCode = "ColorColumn",
   RubricLink = "@markup.link.label",
   RubricImage = "@markup.link.label",
+  RubricTableBorder = "@punctuation.special",
+  RubricTableHeader = "@markup.heading",
 }
 
 ---Define the default links of rubric's groups.

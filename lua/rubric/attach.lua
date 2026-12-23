@@ -2,9 +2,10 @@
 --- plugin/rubric.lua calls `on_filetype()` for every FileType event; the :Rubric enable, disable
 --- and toggle subcommands call `enable()`, `disable()` and `toggle()`. A rendered buffer is drawn
 --- again when its text changes (after DEBOUNCE_MS), when the cursor moves to another line, when a
---- window showing it scrolls or is resized, and when the current window changes or shows the
---- buffer anew (the cursor line of the current window is the one that shows its original text).
---- See |rubric-activation|.
+--- window showing it scrolls or is resized, when 'wrap' is set or the width its lines wrap at
+--- changes otherwise (a table is drawn or not by it), and when the current window changes or
+--- shows the buffer anew (the cursor line of the current window is the one that shows its original
+--- text). See |rubric-activation|.
 --- A rendered buffer also loses the conceals of Neovim's own Markdown highlighting
 --- (lua/rubric/conceals.lua), until it is detached.
 
@@ -18,6 +19,8 @@ M.DEBOUNCE_MS = 100
 ---@field reveal? integer|false row revealed by the last draw (false: none)
 ---@field auto boolean enabled because of its filetype, rather than by :Rubric enable
 ---@field conceals_pending? boolean a `conceals.apply()` is scheduled
+---@field limit? integer|false the width the buffer's lines wrap at (`util.wrap_width()`) at the last draw (false: no window wraps them)
+---@field limit_pending? boolean a draw for another such width is scheduled
 ---@field reveal_pending? boolean a look at the cursor line is scheduled (on_win_enter())
 
 ---Rendered buffers.
@@ -67,11 +70,12 @@ local function render(buf)
   end
   -- Before every draw: tree-sitter highlighting may have started, or started again, since.
   strip_conceals(buf, state)
+  state.limit = require("rubric.util").wrap_width(buf) or false
   require("rubric.render").render(buf, function()
     return attached[buf] == state
   end, function(reveal)
     state.reveal = reveal or false
-  end)
+  end, not owns_conceals(buf, state))
 end
 
 local function stop_timer(state)
@@ -177,13 +181,40 @@ local function on_win_enter()
   end
 end
 
+-- The width the lines of a buffer wrap at changes without an event when the text of a window
+-- gets narrower or wider at the same window width ('number', 'signcolumn', 'foldcolumn', the
+-- first sign, 'list'). A table is drawn or not by that width: draw again when it is another one
+-- than at the last draw. Checked whenever a window showing the buffer is drawn, so kept cheap;
+-- the draw records the width it was made with, so it does not ask for a next one.
+---@param buf integer
+---@param state rubric.attach.State
+local function watch_limit(buf, state)
+  if state.limit_pending or state.limit == nil then
+    return
+  end
+  if (require("rubric.util").wrap_width(buf) or false) == state.limit then
+    return
+  end
+  state.limit_pending = true
+  vim.schedule(function()
+    state.limit_pending = nil
+    if attached[buf] == state and vim.api.nvim_buf_is_loaded(buf) then
+      render(buf)
+    end
+  end)
+end
+
 -- Tree-sitter highlighting started on a rendered buffer after it was enabled (a later
 -- `vim.treesitter.start()`) is noticed when a window showing the buffer is drawn. The highlighter
--- cannot be replaced while Neovim draws, so that is scheduled.
+-- cannot be replaced while Neovim draws, so that is scheduled. So is a draw for another width of
+-- the text (watch_limit()).
 local function watch_highlighters()
   vim.api.nvim_set_decoration_provider(require("rubric.render").ns, {
     on_win = function(_, _, buf)
       local state = attached[buf]
+      if state then
+        watch_limit(buf, state)
+      end
       if
         not state
         or state.conceals_pending
@@ -255,6 +286,24 @@ local function create_global_autocmds()
       parsed_generation[args.buf] = nil
     end,
   })
+  -- A table is drawn only where it fits a window that wraps its lines: decide again. Later, not
+  -- now: while the option of another window is set, that window is the current one, and the
+  -- cursor line of the real current window would be drawn as any other.
+  vim.api.nvim_create_autocmd("OptionSet", {
+    group = global_group,
+    pattern = "wrap",
+    callback = function()
+      -- The window whose option is set is the current one, unless only the global value is.
+      local win = vim.v.option_command ~= "setglobal" and vim.api.nvim_get_current_win() or nil
+      vim.schedule(function()
+        if not win then
+          render_visible()
+        elseif vim.api.nvim_win_is_valid(win) then
+          render(vim.api.nvim_win_get_buf(win))
+        end
+      end)
+    end,
+  })
   add("ColorScheme", function()
     require("rubric.highlights").setup()
   end)
@@ -321,6 +370,7 @@ function M.detach(buf, unloading)
   stop_timer(state)
   pcall(vim.api.nvim_del_augroup_by_name, buffer_group(buf))
   require("rubric.render").clear(buf)
+  require("rubric.elements.tables").forget(buf)
   require("rubric.keymaps").remove(buf)
   if unloading then
     require("rubric.conceals").forget(buf)
@@ -353,9 +403,15 @@ function M.enable(buf, auto)
     user_enabled[buf] = true
   end
   if attached[buf] then
-    attached[buf].auto = attached[buf].auto and auto == true
-    -- A special buffer the user now enabled loses Neovim's conceals (owns_conceals()).
-    strip_conceals(buf, attached[buf])
+    local state = attached[buf]
+    local owned = owns_conceals(buf, state)
+    state.auto = state.auto and auto == true
+    -- A special buffer the user now enabled loses Neovim's conceals (owns_conceals()), and gets
+    -- what is not drawn while it keeps them (tables).
+    strip_conceals(buf, state)
+    if owns_conceals(buf, state) ~= owned then
+      render(buf)
+    end
     return true
   end
   local ok, err = require("rubric.render").parsers_ok()

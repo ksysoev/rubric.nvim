@@ -4,7 +4,7 @@ Render Markdown in Neovim, in place: the most complete Markdown support, with ex
 syntax-highlighted code blocks.
 
 > Early development: it renders headings, lists, checkboxes, block quotes, callouts, horizontal rules, code blocks,
-> emphasis, inline code, links and images so far. The design and roadmap are in
+> tables, emphasis, inline code, links and images so far. The design and roadmap are in
 > [issue #1](https://github.com/ksysoev/rubric.nvim/issues/1).
 
 Requires Neovim 0.11 or later, with its bundled `markdown` and `markdown_inline` tree-sitter parsers.
@@ -27,6 +27,10 @@ text, in every mode. Rendering only adds extmarks: the text is never changed.
   mapped to their parsers by an alias table. A block whose language has no parser is colored with Vim's regex syntax
   for the language (`syntax/python.vim`), so most languages are colored with no parser installed. Indented code
   blocks get the band too.
+- Tables show with borders and aligned columns, whatever the alignment of the source, with the delimiter row as the
+  line under the header and its `:---`, `:---:` and `---:` applied. A column is as wide as its cells are shown: hidden
+  markup is not counted, wide characters count as two. A table that would not fit a window with `wrap` on is left as
+  text (its rows would wrap); with `nowrap` it is always drawn, and scrolls sideways.
 - The glyphs are plain Unicode by default, so any font shows them. The `nerd` [preset](#presets) takes Nerd Font
   icons instead, and adds the language's icon to the label of a code block when mini.icons or nvim-web-devicons is
   available. Neither plugin is required.
@@ -121,6 +125,17 @@ require("rubric").setup({
   inline_code = { enabled = true, highlight = "RubricInlineCode" },
   links = { enabled = true, glyph = "↗ ", highlight = "RubricLink" }, -- reference links and autolinks too
   images = { enabled = true, glyph = "▨ ", highlight = "RubricImage" },
+  tables = {
+    enabled = true,
+    border = { -- each is one character; tables stay text while one is not one screen column wide
+      top_left = "┌", top = "─", top_mid = "┬", top_right = "┐",
+      left = "├", horizontal = "─", mid = "┼", right = "┤", -- the line under the header
+      bottom_left = "└", bottom = "─", bottom_mid = "┴", bottom_right = "┘",
+      vertical = "│",
+    },
+    highlight = "RubricTableBorder",
+    header_highlight = "RubricTableHeader", -- the header's text
+  },
   -- The keys of the editing helpers, set in rendered buffers: a key, or false for no key.
   keymaps = { checkbox = "<C-Space>" },
 })
@@ -187,6 +202,7 @@ Highlight groups, each linked to a standard group by default, so colorschemes ap
 - `RubricItalic`, `RubricBold`, `RubricStrikethrough`: `@markup.italic`, `@markup.strong`, `@markup.strikethrough`.
 - `RubricInlineCode`: `ColorColumn`, for its background.
 - `RubricLink`, `RubricImage`: `@markup.link.label`.
+- `RubricTableBorder`: `@punctuation.special`. `RubricTableHeader`: `@markup.heading`.
 
 See `:help rubric` for the details.
 

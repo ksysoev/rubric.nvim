@@ -254,24 +254,6 @@ local function label_width(config, label)
   return width
 end
 
----The number of screen columns of the narrowest window that shows `buf` and wraps its lines,
----or nil when none wraps. Virtual text is wrapped like text: a band padded past that width
----would take a second screen line.
----@param buf integer
----@return integer|nil
-local function wrap_width(buf)
-  ---@type integer|nil
-  local width
-  for _, win in ipairs(vim.fn.win_findbuf(buf)) do
-    if vim.wo[win].wrap then
-      local info = vim.fn.getwininfo(win)[1]
-      local columns = vim.api.nvim_win_get_width(win) - (info and info.textoff or 0)
-      width = math.min(width or columns, columns)
-    end
-  end
-  return width
-end
-
 ---The screen column the band of `block` ends at with `width = "block"`: the end of its longest
 ---row as it is drawn, a fence row being its prefix and the label.
 ---@param ctx rubric.render.Context
@@ -295,7 +277,7 @@ local function block_width(ctx, block, label)
     end
     width = math.max(width, columns)
   end
-  local limit = wrap_width(ctx.buf)
+  local limit = require("rubric.util").wrap_width(ctx.buf)
   return limit and math.min(width, limit) or width
 end
 
@@ -342,7 +324,7 @@ local function render_row(ctx, block, row, left, right, label)
   end
   if right and columns < right then
     local count = right - columns
-    local limit = fence and wrap_width(ctx.buf)
+    local limit = fence and require("rubric.util").wrap_width(ctx.buf)
     if limit then
       -- Neovim wraps a line by all of its text, the hidden fence and info string included: padding
       -- that takes the row past the window's width would give it a second, empty screen line.
