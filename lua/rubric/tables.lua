@@ -141,21 +141,46 @@ local function has_empty_cells(line, col)
   return line:find("^[|%s]*|[|%s]*$", col + 1) ~= nil
 end
 
----The lines of a buffer with some text in every cell of the rows of empty cells: tree-sitter
----reads such a row after the first body row of a table as a parse error, and the table without
----it. A tree of the lines returned has all rows of the table, each on its row and starting at its
----column. Read the table from the buffer with find(): it takes the cells from the buffer's lines.
+---The lines of a buffer with other text in the body rows tree-sitter cannot read: a row of empty
+---cells after the first body row is a parse error, and a row of dashes (`| - | - |`) is read as the
+---delimiter row of another table. A tree of the lines returned has all rows of the table, each on
+---its row and starting at its column. Read the table from the buffer with find(): it takes the
+---cells from the buffer's lines.
 ---@param lines string[]
----@return string[]|nil filled nil when there is no row of empty cells
-function M.fill_empty_rows(lines)
+---@return string[]|nil filled nil when there is no such row
+function M.fill_rows(lines)
   local filled
+  -- The lines with a pipe right above, in the same quote and list item: how many, and whether a
+  -- delimiter row is among them.
+  local above, delimiter, depth = 0, false, 0
   for index, line in ipairs(lines) do
-    local prefix, cells = line:match("^([%s>]*)(|[|%s]*)$")
-    if prefix then
-      filled = filled or vim.list_slice(lines)
-      local _, pipes = cells:gsub("|", "")
-      filled[index] = prefix .. "|" .. ("x|"):rep(math.max(pipes - 1, 1))
+    local prefix, text = line:match("^([%s>]*)(.*)$")
+    local _, quotes = prefix:gsub(">", "")
+    if not text:find("|", 1, true) then
+      above, delimiter = 0, false
+    else
+      if quotes ~= depth or text:find("^[-*+]%s") or text:find("^%d+[.)]%s") then
+        above, delimiter = 0, false
+      end
+      local new
+      if text:find("^|[|%s]*$") then
+        local _, pipes = text:gsub("|", "")
+        new = "|" .. ("x|"):rep(math.max(pipes - 1, 1))
+      elseif above > 0 and text:find("-", 1, true) and text:find("^[|:%-%s]*$") then
+        -- The first one below a line is the delimiter row, any other one a body row.
+        if delimiter then
+          -- As long as the row, so that its pipes stay in place.
+          new = text:gsub("[:%-]", "x")
+        end
+        delimiter = true
+      end
+      if new then
+        filled = filled or vim.list_slice(lines)
+        filled[index] = prefix .. new
+      end
+      above = above + 1
     end
+    depth = quotes
   end
   return filled
 end
@@ -179,7 +204,7 @@ local function read_row(buf, node, kind)
       pipes[#pipes + 1] = pipe_col
     end
   end
-  -- The tree may be one of other text for such a row (fill_empty_rows()).
+  -- The tree may be one of other text for such a row (fill_rows()).
   if has_empty_cells(line, col) then
     pipes = {}
     for pipe in line:gmatch("()|") do

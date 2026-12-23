@@ -197,6 +197,23 @@ T["cells"]["a new row ends in the carriage return the others end in"] = function
   eq(lines(), { "| a |\r", "|---|\r", "| b |\r", "|   |\r" })
 end
 
+T["cells"]["rows of dashes are rows, in every table of the buffer"] = function()
+  open(with({ "- | a |", "  |---|", "- | b |", "  |---|", "" }, "| a | b |", "|:-:|---|", "| 1 | 2 |"))
+  put_cursor(8, 6)
+  child.type_keys("i", "<Tab>", "-", "<Tab>", "-", "<Tab>", "-")
+  eq(vim.list_slice(lines(), 6), {
+    "| a | b |",
+    "|:-:|---|",
+    "| 1 | 2 |",
+    "| - | - |",
+    "| -  |   |",
+  })
+  child.type_keys("<Esc>")
+  put_cursor(4, 4)
+  child.type_keys("<S-Tab>")
+  eq(cursor(), { 3, 4 })
+end
+
 T["undo"] = MiniTest.new_set()
 
 T["undo"]["takes back a move and its new row in one step"] = function()
@@ -281,6 +298,37 @@ T["elsewhere"]["runs a global mapping of the key, in each mode"] = function()
   end
 end
 
+T["elsewhere"]["a recursive expression mapping that returns its key runs once"] = function()
+  child.cmd([[
+    function! Expr(keys)
+      let g:runs = get(g:, 'runs', 0) + 1
+      return a:keys
+    endfunction
+    imap <expr> <Tab> Expr("\<Tab>")
+    imap <expr> <S-Tab> Expr("\<S-Tab>x")
+  ]])
+  open({ "text" })
+  child.bo.expandtab = false
+  child.type_keys("i", "<Tab>", "<S-Tab>")
+  eq({ lines()[1], child.g.runs }, { "\t\txtext", 2 })
+  child.lua([[
+    vim.keymap.set("i", "<Tab>", function()
+      vim.g.runs = vim.g.runs + 1
+      return "<Tab>"
+    end, { expr = true, remap = true })
+  ]])
+  child.type_keys("<Tab>")
+  eq({ lines()[1], child.g.runs }, { "\t\tx\ttext", 3 })
+end
+
+T["elsewhere"]["an insert from Visual block mode has no moves"] = function()
+  open({ "| a | b |", "|---|---|", "| c | d |", "| e | f |" })
+  child.bo.expandtab = false
+  put_cursor(3, 2)
+  child.type_keys("<C-v>", "j", "I", "xy", "<Tab>", "Q", "<Esc>")
+  eq(vim.list_slice(lines(), 3), { "| xy\tQc | d |", "| xy\tQe | f |" })
+end
+
 T["elsewhere"]["a buffer-local mapping is used instead of rubric's"] = function()
   child.cmd("autocmd FileType markdown inoremap <buffer> <Tab> mine")
   open(ALIGNED)
@@ -329,6 +377,44 @@ T["other plugins"]["without one, Tab closes the popup menu and moves"] = functio
   eq(lines(), with(ALIGNED, "", "ccccd"))
 end
 
+T["other plugins"]["Tab does not insert an entry that is only selected"] = function()
+  child.o.completeopt = "menu,menuone,noinsert"
+  open(with(ALIGNED, "", "ccccd"))
+  put_cursor(3, 6)
+  child.type_keys("i", "<C-n>")
+  eq(child.fn.complete_info({ "selected" }).selected, 0)
+  child.type_keys("<Tab>")
+  eq(cursor(), { 3, 11 })
+  eq(lines(), with(ALIGNED, "", "ccccd"))
+end
+
+T["other plugins"]["Tab keeps an entry that was inserted"] = function()
+  child.o.completeopt = "menu,menuone"
+  open(with(ALIGNED, "", "ccccd"))
+  put_cursor(3, 6)
+  child.type_keys("i", "<C-n>", "<Tab>")
+  eq(lines()[3], "| ccccd |   d |")
+  eq(cursor(), { 3, 12 })
+end
+
+T["other plugins"]["Tab ends a completion that shows no menu"] = function()
+  child.o.completeopt = "menu"
+  for _, word in ipairs({ "ccccd", "zzz" }) do
+    open(with(ALIGNED, "", word))
+    put_cursor(3, 6)
+    child.type_keys("i", "<C-n>")
+    eq({ mode(), child.fn.pumvisible() }, { "ic", 0 })
+    child.type_keys("<Tab>")
+    eq(mode(), "i")
+    local moved = lines()[3]
+    child.type_keys("<C-e>")
+    -- CTRL-E inserts what is below the cursor again, and is no longer the completion's.
+    eq(#lines()[3] - #moved <= 1, true)
+    eq(#lines(), 5)
+    child.type_keys("<Esc>")
+  end
+end
+
 T["other plugins"]["a global mapping gets the key while the menu of nvim-cmp or blink.cmp is open"] = function()
   map_global("<Tab>")
   for index, plugin in ipairs({ { "cmp", "visible" }, { "blink.cmp", "is_visible" } }) do
@@ -372,6 +458,14 @@ T["other plugins"]["an active snippet of LuaSnip gets the key, in the direction 
   eq(runs(), 1)
   child.type_keys("<S-Tab>")
   eq(cursor(), { 1, 9 })
+end
+
+T["other plugins"]["an active snippet of LuaSnip does not stop the moves when no mapping handles it"] = function()
+  child.lua([[package.loaded.luasnip = { locally_jumpable = function() return true end }]])
+  open(ALIGNED)
+  put_cursor(3, 2)
+  child.type_keys("i", "<Tab>")
+  eq(cursor(), { 3, 11 })
 end
 
 T["abbreviation"] = function()

@@ -253,7 +253,7 @@ end
 ---renders has a parser, which only parses what changed. Any other buffer is parsed from its text:
 ---a buffer parser made for it here would stay with the buffer, with nothing to drop it.
 ---@param buf integer
----@param lines? string[] the text to parse in place of the buffer's (tables.fill_empty_rows())
+---@param lines? string[] the text to parse in place of the buffer's (tables.fill_rows())
 ---@return TSNode|nil root
 ---@return string|nil err
 function M.root(buf, lines)

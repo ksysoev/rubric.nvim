@@ -3,7 +3,8 @@
 --- cell, row by row and past the delimiter row, and aligns the table (lua/rubric/align.lua). Next
 --- from the last cell adds a row of empty cells. Outside a table the keys do what they do without
 --- rubric (`require("rubric.keymaps").fallback()`), and so they do while a completion menu or a
---- snippet that another mapping of the key handles is active. See |rubric-table-navigation|.
+--- snippet that another mapping of the key handles is active, and in an insert from Visual block
+--- mode. See |rubric-table-navigation|.
 
 local M = {}
 
@@ -13,8 +14,9 @@ local M = {}
 ---@type table<rubric.navigate.Step, string>
 local HELPERS = { [1] = "table_next", [-1] = "table_prev" }
 
----The table of `buf` that has the row `row`, in a tree parsed now. When the buffer has rows of
----empty cells, which tree-sitter cannot read, the tree is that of a text with them filled.
+---The table of `buf` that has the row `row`, in a tree parsed now. When the buffer has body rows
+---tree-sitter cannot read (of empty cells, or of dashes), the tree is that of a text with other
+---ones in their place.
 ---@param buf integer
 ---@param row integer 0-based
 ---@return rubric.tables.Table|nil tbl nil when there is none, or not all of it could be read
@@ -26,7 +28,7 @@ local function table_at(buf, row)
   if not line:find("|", 1, true) then
     return nil, 0
   end
-  local filled = tables.fill_empty_rows(vim.api.nvim_buf_get_lines(buf, 0, -1, false))
+  local filled = tables.fill_rows(vim.api.nvim_buf_get_lines(buf, 0, -1, false))
   local root = require("rubric.align").root(buf, filled)
   if not root then
     return nil, 0
@@ -135,13 +137,10 @@ function M.move(step)
   return true
 end
 
----Whether a snippet is active that can jump by `step`: one of Neovim's or of LuaSnip.
+---Whether a snippet of LuaSnip is active that can jump by `step`.
 ---@param step rubric.navigate.Step
 ---@return boolean
-local function in_snippet(step)
-  if vim.snippet.active({ direction = step }) then
-    return true
-  end
+local function in_luasnip(step)
   local luasnip = package.loaded["luasnip"]
   local ok, jumpable = pcall(function()
     return luasnip.locally_jumpable(step)
@@ -169,7 +168,7 @@ end
 
 ---Whether the key of `step` is left to another mapping of it, in Insert mode: a global one, while
 ---a completion menu is open or a snippet is active. Neovim's own mapping of Tab only jumps in a
----snippet, so with a menu it does not count. (A buffer-local one is there instead of rubric's.)
+---snippet of Neovim's, so it counts for nothing else. (A buffer-local one is there instead of rubric's.)
 ---@param step rubric.navigate.Step
 ---@return boolean
 local function yields(step)
@@ -178,15 +177,36 @@ local function yields(step)
     return false
   end
   local default = vim.startswith(map.desc or "", "vim.snippet.jump")
-  return in_snippet(step) or (not default and menu_open())
+  return vim.snippet.active({ direction = step }) or (not default and (in_luasnip(step) or menu_open()))
+end
+
+---The keys that end the completion being made and keep the text as it is.
+---@return string
+local function end_completion()
+  if vim.fn.pumvisible() == 0 then
+    -- CTRL-Y and CTRL-E are for the menu: without one they insert text. CTRL-G is in no completion,
+    -- so it ends one.
+    return "<C-g>u"
+  end
+  local info = vim.fn.complete_info({ "selected", "items" })
+  local entry = info.items and info.items[(info.selected or -1) + 1]
+  if entry then
+    -- An entry may be selected and not inserted ('completeopt' with "noinsert", <Down>): CTRL-Y
+    -- would insert it.
+    local col = vim.api.nvim_win_get_cursor(0)[2]
+    if not vim.endswith(vim.api.nvim_get_current_line():sub(1, col), entry.word or "") then
+      return "<C-e>"
+    end
+  end
+  return "<C-y>"
 end
 
 ---The right side of the `<Plug>` mappings: move by `step`, or do what the key does without
 ---rubric where there is no table, outside Normal and Insert mode (Replace mode has the mappings
----of Insert mode), after CTRL-X, in a prompt buffer, and when another mapping is to handle a
+---of Insert mode), after CTRL-X, in an insert from Visual block mode, in a prompt buffer, and when another mapping is to handle a
 ---completion menu or a snippet.
 ---@param step rubric.navigate.Step
----@param prepared? boolean a later run, which press() feeds itself: the popup menu was closed, or
+---@param prepared? boolean a later run, which press() feeds itself: the completion was ended, or
 ---the abbreviation before the cursor expanded
 function M.press(step, prepared)
   local keymaps = require("rubric.keymaps")
@@ -197,6 +217,7 @@ function M.press(step, prepared)
   local handled = (insert or mode:sub(1, 1) == "n")
     and vim.bo[buf].modifiable
     and vim.bo[buf].buftype ~= "prompt"
+    and not (insert and require("rubric.attach").in_block_insert())
     and not (insert and not prepared and yields(step))
   local cursor = vim.api.nvim_win_get_cursor(0)
   if not handled or not table_at(buf, cursor[1] - 1) then
@@ -204,13 +225,13 @@ function M.press(step, prepared)
     return
   end
   if insert and not prepared then
-    -- CTRL-Y closes the popup menu and keeps the text. A typed Tab expands the abbreviation
-    -- before the cursor, a mapping of it does not: CTRL-] does. Then run again, as the text may
-    -- have changed.
+    -- A completion left active would take the text around the new place of the cursor for its own.
+    -- A typed Tab expands the abbreviation before the cursor, a mapping of it does not: CTRL-]
+    -- does. Then run again, as the text may have changed.
     local first
-    if vim.fn.pumvisible() == 1 then
-      first = "<C-y>"
-    elseif mode == "i" and require("rubric.continue").abbreviated(vim.api.nvim_get_current_line(), cursor[2]) then
+    if mode == "ic" then
+      first = end_completion()
+    elseif require("rubric.continue").abbreviated(vim.api.nvim_get_current_line(), cursor[2]) then
       first = "<C-]>"
     end
     if first then

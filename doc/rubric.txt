@@ -726,13 +726,15 @@ The rules:
 
 A new row has only empty cells, which tree-sitter cannot read as a row of the
 table. The moves work in it, but until text is typed in the row the table is
-not drawn, and leaving insert mode does not align it.
+not drawn, and leaving insert mode does not align it. The same goes for a row
+of dashes only (`| - | - |`).
 
 Everywhere else the keys do what they do without rubric: outside tables, in
-fenced code blocks, in Replace mode, after CTRL-X, in a prompt buffer and in a
-buffer that is not modifiable. A global mapping of the key runs there. So do
-they in a table tree-sitter cannot read whole for another reason than its
-empty cells: one with a body row of dashes only, for instance.
+fenced code blocks, in Replace mode, after CTRL-X, in an insert from Visual
+block mode, in a prompt buffer and in a buffer that is not modifiable. A
+global mapping of the key runs there. So do they in a table tree-sitter cannot
+read whole: one with no space in an empty cell next to a cell with text
+(`| a ||`), for instance.
 
 In Normal mode <Tab> is the same key as CTRL-I in many terminals. CTRL-I then
 moves to the next cell in a table too, and goes on in the jump list

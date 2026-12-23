@@ -116,22 +116,43 @@ local function fallback_plug(name)
   return ("<Plug>(rubric-fallback-%s)"):format(name)
 end
 
----Where the key of the mapping `map` ends at the start of its own right side, as in
----`imap <CR> <CR>!`: Vim does not map that key again, the rest it does.
----@param map table<string, any> a mapping as maparg() gives it
----@return integer|nil len the length of the key in the right side; nil when it does not start with it
-local function own_key_end(map)
-  -- What an expression or a Lua function returns is not known before it runs.
-  if map.noremap ~= 0 or map.expr ~= 0 or map.callback or not map.rhs then
-    return nil
-  end
-  -- The right side is spelled as it was typed (`<CR>`), the key is compared as Neovim reads it.
-  for len = 1, #map.rhs do
-    if termcodes(map.rhs:sub(1, len)) == map.lhsraw then
+---The private `<Plug>` mapping for the key itself in a copied mapping, see copy_map().
+---@param name string the helper's key in the `keymaps` option
+---@return string
+local function key_plug(name)
+  return ("<Plug>(rubric-key-%s)"):format(name)
+end
+
+---Where the key `raw` ends at the start of `keys`, as in `imap <CR> <CR>!`: Vim does not map that
+---key again, the rest it does.
+---@param keys string spelled as in a mapping (`<CR>`)
+---@param raw string the key as Neovim reads it
+---@return integer|nil len the length of the key in `keys`; nil when they do not start with it
+local function own_key_end(keys, raw)
+  for len = 1, #keys do
+    if termcodes(keys:sub(1, len)) == raw then
       return len
     end
   end
   return nil
+end
+
+---What a copied expression mapping returned, with its own key at the start, which Vim does not
+---map again, replaced by the private `<Plug>` mapping for it. Called by the copy (copy_map()).
+---@param name string the helper's key in the `keymaps` option
+---@param raw string the key as Neovim reads it
+---@param spelled boolean the keys are spelled as in a mapping; else they are as Neovim reads them
+---@param keys any what the mapping returned
+---@return any
+function M.own_key(name, raw, spelled, keys)
+  if type(keys) ~= "string" then
+    return keys
+  end
+  if spelled then
+    local len = own_key_end(keys, raw)
+    return len and key_plug(name) .. keys:sub(len + 1) or keys
+  end
+  return vim.startswith(keys, raw) and termcodes(key_plug(name)) .. keys:sub(#raw + 1) or keys
 end
 
 ---Set a copy of the global mapping `map` on the key `lhs`, in `mode` only. The copy does all
@@ -144,14 +165,30 @@ end
 ---@return boolean ok
 local function copy_map(map, lhs, mode, name)
   local copy = vim.deepcopy(map)
-  local len = own_key_end(map)
-  if len then
+  if map.noremap == 0 then
     -- Under another key the right side would be mapped from its start, back to rubric's key.
-    local key = ("<Plug>(rubric-key-%s)"):format(name)
-    if not pcall(vim.api.nvim_set_keymap, mode, key, map.lhs, { noremap = true }) then
+    if not pcall(vim.api.nvim_set_keymap, mode, key_plug(name), map.lhs, { noremap = true }) then
       return false
     end
-    copy.rhs = key .. map.rhs:sub(len + 1)
+    local spelled = map.replace_keycodes == 1
+    if map.expr == 1 and map.callback then
+      copy.callback = function()
+        return M.own_key(name, map.lhsraw, spelled, map.callback())
+      end
+    elseif map.expr == 1 then
+      -- Still an expression of the script that made the mapping, with its `s:` functions.
+      copy.rhs = ("v:lua.require'rubric.keymaps'.own_key('%s', \"%s\", v:%s, (%s))"):format(
+        name,
+        map.lhsraw:gsub(".", function(char)
+          return ("\\x%02x"):format(char:byte())
+        end),
+        spelled and "true" or "false",
+        map.rhs
+      )
+    elseif map.rhs then
+      local len = own_key_end(map.rhs, map.lhsraw)
+      copy.rhs = len and key_plug(name) .. map.rhs:sub(len + 1) or map.rhs
+    end
   end
   copy.lhs = lhs
   copy.lhsraw = termcodes(lhs)
