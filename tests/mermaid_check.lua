@@ -71,8 +71,9 @@ end
 
 -- How an edge reads: "A>B" for an arrow from A to B, "A-oB" and "A-xB" for a circle and a cross
 -- at B, "A-B" for no head, "A<>B", "Ao-oB" and "Ax-xB" for a head at both ends (whose nodes are
--- then in sorted order, as for no head), and " thick" or " dotted" after it for those lines.
-function M.edge_key(from, to, tail, head, line)
+-- then in sorted order, as for no head), " thick" or " dotted" after it for those lines, and its
+-- label in quotes after that, its lines joined by "<br>": 'A>B "yes"'.
+function M.edge_key(from, to, tail, head, line, label)
   if (tail == nil) == (head == nil) and from > to then
     from, to = to, from
   end
@@ -86,40 +87,100 @@ function M.edge_key(from, to, tail, head, line)
   if line and line ~= "normal" then
     key = key .. " " .. line
   end
+  if label then
+    key = key .. (' "%s"'):format(type(label) == "table" and table.concat(label, "<br>") or label)
+  end
   return key
+end
+
+-- The cells of the label that has a cell at `x`, `y`: the cells of kind "text" that touch it, or
+-- touch one that does, also at a corner. The lines of a label are next to each other, and two
+-- labels never are.
+local function label_cells(canvas, x, y)
+  local cells, queue = {}, { { x, y } }
+  cells[x .. "," .. y] = { x, y }
+  while #queue > 0 do
+    local cell = table.remove(queue)
+    for dx = -1, 1 do
+      for dy = -1, 1 do
+        local nx, ny = cell[1] + dx, cell[2] + dy
+        local key = nx .. "," .. ny
+        if not cells[key] and select(2, canvas:get(nx, ny)) == "text" then
+          cells[key] = { nx, ny }
+          queue[#queue + 1] = { nx, ny }
+        end
+      end
+    end
+  end
+  return cells
+end
+
+-- The text of a label as its cells show it: its rows, top to bottom, each trimmed, joined by "<br>".
+local function label_text(canvas, cells)
+  local rows = {}
+  for _, cell in pairs(cells) do
+    local row = rows[cell[2]] or { first = cell[1], last = cell[1] }
+    row.first, row.last = math.min(row.first, cell[1]), math.max(row.last, cell[1])
+    rows[cell[2]] = row
+  end
+  local ys = vim.tbl_keys(rows)
+  table.sort(ys)
+  local lines = {}
+  for index, y in ipairs(ys) do
+    local glyphs = {}
+    for x = rows[y].first, rows[y].last do
+      glyphs[#glyphs + 1] = canvas:get(x, y) or " "
+    end
+    lines[index] = vim.trim(table.concat(glyphs))
+  end
+  return table.concat(lines, "<br>")
 end
 
 -- The edges a reader finds in a drawing, as a sorted list of edge keys (see edge_key()). A line
 -- is followed from each place it leaves the border of a box, and from each head next to a box:
 -- along the line, through its junctions but never back towards the side of the box it left,
--- over the lines of other edges it crosses, to the heads it ends in and the borders of the boxes
--- it joins. The style is that of the glyphs passed: "corners" for a line that is only corners and
--- junctions. An end that is neither is reported as an edge to "?".
+-- over the lines of other edges it crosses, through the text of a label it runs into, to the
+-- heads it ends in and the borders of the boxes it joins. The style is that of the glyphs passed:
+-- "corners" for a line that is only corners and junctions. The label is the one the way to an end
+-- passed through. An end that is neither a head nor a border is reported as an edge to "?", and
+-- so is a way through two labels.
 function M.read_edges(canvas, boxes)
   local found = {}
-  local function follow(x, y, side, out, walk)
+  local function follow(x, y, side, out, walk, label)
     local glyph, kind = canvas:get(x, y)
     if kind == "node" then
       -- The border of the box at the other end of a line without a head there.
       local box = box_at(boxes, x, y)
-      walk.joins[box and box.id or "?"] = true
+      walk.ends[#walk.ends + 1] = { box and box.id or "?", nil, label }
       return
+    end
+    if kind == "text" then
+      if label then
+        walk.ends[#walk.ends + 1] = { "?", nil, label }
+        return
+      end
+      -- A label on the line: the line goes on after its text, on the same row or column.
+      local text = label_text(canvas, label_cells(canvas, x, y))
+      repeat
+        x, y = x + STEP[side][1], y + STEP[side][2]
+      until select(2, canvas:get(x, y)) ~= "text"
+      return follow(x, y, side, out, walk, text)
     end
     if HEADS[glyph] then
       local box = box_at(boxes, x + STEP[side][1], y + STEP[side][2])
       if ARROWS[glyph] and ARROWS[glyph] ~= side then
         box = nil
       end
-      walk.heads[box and box.id or "?"] = HEADS[glyph]
+      walk.ends[#walk.ends + 1] = { box and box.id or "?", HEADS[glyph], label }
       return
     end
     if not connects(glyph, BACK[side]) then
       if kind ~= "edge" then
-        walk.joins["?"] = true
+        walk.ends[#walk.ends + 1] = { "?", nil, label }
         return
       end
       -- A line of another edge: this one passes over it.
-      return follow(x + STEP[side][1], y + STEP[side][2], side, out, walk)
+      return follow(x + STEP[side][1], y + STEP[side][2], side, out, walk, label)
     end
     if walk.seen[x .. "," .. y] then
       return
@@ -130,33 +191,30 @@ function M.read_edges(canvas, boxes)
     end
     for _, next_side in ipairs(SIDES[glyph]) do
       if next_side ~= BACK[side] and next_side ~= BACK[out] then
-        follow(x + STEP[next_side][1], y + STEP[next_side][2], next_side, out, walk)
+        follow(x + STEP[next_side][1], y + STEP[next_side][2], next_side, out, walk, label)
       end
     end
   end
   -- Follow the line that starts next to `box` on `side` and record what it leads to; `tail` is the
   -- head the line has at `box`.
   local function walk_from(box, x, y, side, tail)
-    local walk = { joins = {}, heads = {}, seen = {}, styles = {} }
+    local walk = { ends = {}, seen = {}, styles = {} }
     follow(x, y, side, side, walk)
     local styles = vim.tbl_keys(walk.styles)
     -- A line of corners only: normal or dotted, as there are no dotted corners.
     local line = #styles == 0 and "corners" or #styles == 1 and styles[1] or "mixed"
-    local function add(to, head)
+    for _, item in ipairs(walk.ends) do
+      local to, head, label = item[1], item[2], item[3]
       if to == "?" then
         found[box.id .. ">?"] = true
       elseif tail then
         -- From a head: what joins the box at the other end points at this one.
-        found[head and M.edge_key(box.id, to, tail, head, line) or M.edge_key(to, box.id, nil, tail, line)] = true
+        local key = head and M.edge_key(box.id, to, tail, head, line, label)
+          or M.edge_key(to, box.id, nil, tail, line, label)
+        found[key] = true
       else
-        found[M.edge_key(box.id, to, nil, head, line)] = true
+        found[M.edge_key(box.id, to, nil, head, line, label)] = true
       end
-    end
-    for to in pairs(walk.joins) do
-      add(to, nil)
-    end
-    for to, head in pairs(walk.heads) do
-      add(to, head)
     end
   end
   for _, box in ipairs(boxes) do
@@ -241,10 +299,30 @@ local function outline(box, shape)
   return cell, { box.x + 1 + extra_x, box.y + 1 + extra_y, right - 1 - extra_x, bottom - 1 }
 end
 
+-- The labels of edges in a drawing: the text outside the boxes, each label as label_text() reads
+-- it, sorted.
+local function edge_labels(canvas, boxes, width, height)
+  local labels, seen = {}, {}
+  for y = 0, height - 1 do
+    for x = 0, width - 1 do
+      if not seen[x .. "," .. y] and select(2, canvas:get(x, y)) == "text" and not box_at(boxes, x, y) then
+        local cells = label_cells(canvas, x, y)
+        for key in pairs(cells) do
+          seen[key] = true
+        end
+        labels[#labels + 1] = label_text(canvas, cells)
+      end
+    end
+  end
+  table.sort(labels)
+  return labels
+end
+
 -- What is wrong with the drawing of `graph`, or nil: two boxes that overlap, a box whose border
 -- is broken, not of its shape, or that has a line through it, a label outside its box, a row
--- wider than the width the canvas reports, or edges other than the graph's, with other heads or
--- lines. All of it is read from the drawing as it is shown.
+-- wider than the width the canvas reports, text outside the boxes other than the labels of the
+-- edges (a label on a box or on another label), or edges other than the graph's, with other
+-- heads, lines or labels. All of it is read from the drawing as it is shown.
 function M.problem(graph)
   local drawn, boxes = layout.draw(graph)
   local canvas = M.printed(drawn)
@@ -292,21 +370,32 @@ function M.problem(graph)
       return ("the row %q is wider than the canvas says, or ends in a space"):format(line)
     end
   end
-  local edges, seen = {}, {}
+  local edges, seen, labels = {}, {}, {}
   for _, edge in ipairs(graph.edges) do
-    local key = M.edge_key(edge.from, edge.to, edge.tail, edge.head, edge.line)
+    local key = M.edge_key(edge.from, edge.to, edge.tail, edge.head, edge.line, edge.label)
     if not seen[key] then
       seen[key] = true
       edges[#edges + 1] = key
     end
+    if edge.label then
+      labels[#labels + 1] = table.concat(edge.label, "<br>")
+    end
   end
   table.sort(edges)
+  table.sort(labels)
+  local drawn_labels = edge_labels(canvas, boxes, drawn:width(), drawn:height())
+  if not vim.deep_equal(drawn_labels, labels) then
+    return ("the text outside the boxes is %s, the labels of the graph %s"):format(
+      vim.inspect(drawn_labels),
+      vim.inspect(labels)
+    )
+  end
   local read = M.read_edges(canvas, boxes)
   local known = {}
   for _, key in ipairs(read) do
-    local base = key:match("^(.*) corners$")
+    local base, rest = key:match("^(%S+) corners(.*)$")
     if base then
-      key = seen[base .. " dotted"] and base .. " dotted" or base
+      key = seen[base .. " dotted" .. rest] and base .. " dotted" .. rest or base .. rest
     end
     known[key] = true
   end

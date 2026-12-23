@@ -2,8 +2,8 @@
 -- MIT) that use only syntax rubric draws: each must be drawn, not left as its source, and its
 -- drawing must hold the invariants of tests/mermaid_check.lua. They are copied as they are on the
 -- page, numbered in the page's order, without the indentation of the page's code block. The
--- examples with edge labels or subgraphs are not here yet. The modules touch no buffer: the cases
--- run in the runner, without a child Neovim.
+-- examples with subgraphs are not here yet. The modules touch no buffer: the cases run in the
+-- runner, without a child Neovim.
 
 local MiniTest = require("mini.test")
 
@@ -17,6 +17,15 @@ local T = MiniTest.new_set({ hooks = { pre_case = mermaid.reset } })
 
 -- { number on the page, lines }
 local EXAMPLES = {
+  {
+    1,
+    {
+      "flowchart LR",
+      "    draft[Write a draft] --> review{Approved?}",
+      "    review -->|Yes| publish[Publish]",
+      "    review -->|No| revise[Revise]",
+    },
+  },
   {
     2,
     {
@@ -50,6 +59,16 @@ local EXAMPLES = {
     {
       "flowchart LR",
       "    Start --> Stop",
+    },
+  },
+  {
+    8,
+    {
+      "flowchart LR",
+      "    A[Hard edge] -->|Link text| B(Round edge)",
+      "    B --> C{Decision}",
+      "    C -->|One| D[Result one]",
+      "    C -->|Two| E[Result two]",
     },
   },
   {
@@ -116,6 +135,34 @@ local EXAMPLES = {
     },
   },
   {
+    74,
+    {
+      "flowchart LR",
+      "    A-- This is the text! ---B",
+    },
+  },
+  {
+    75,
+    {
+      "flowchart LR",
+      "    A---|This is the text|B",
+    },
+  },
+  {
+    76,
+    {
+      "flowchart LR",
+      "    A-->|text|B",
+    },
+  },
+  {
+    77,
+    {
+      "flowchart LR",
+      "    A-- text -->B",
+    },
+  },
+  {
     78,
     {
       "flowchart LR",
@@ -123,10 +170,31 @@ local EXAMPLES = {
     },
   },
   {
+    79,
+    {
+      "flowchart LR",
+      "   A-. text .-> B",
+    },
+  },
+  {
     80,
     {
       "flowchart LR",
       "   A ==> B",
+    },
+  },
+  {
+    81,
+    {
+      "flowchart LR",
+      "   A == text ==> B",
+    },
+  },
+  {
+    83,
+    {
+      "flowchart LR",
+      "   A -- text --> B -- text2 --> C",
     },
   },
   {
@@ -164,6 +232,28 @@ local EXAMPLES = {
       "    A o--o B",
       "    B <--> C",
       "    C x--x D",
+    },
+  },
+  {
+    91,
+    {
+      "flowchart TD",
+      "    A[Start] --> B{Is it?}",
+      "    B -->|Yes| C[OK]",
+      "    C --> D[Rethink]",
+      "    D --> B",
+      "    B ---->|No| E[End]",
+    },
+  },
+  {
+    92,
+    {
+      "flowchart TD",
+      "    A[Start] --> B{Is it?}",
+      "    B -- Yes --> C[OK]",
+      "    C --> D[Rethink]",
+      "    D --> B",
+      "    B -- No ----> E[End]",
     },
   },
   {

@@ -5,11 +5,11 @@ sequenceDiagram
   Alice->>Bob: Hi
 ```
 
-Edge label
+Invisible link
 
 ```mermaid
 graph TD
-  A -->|yes| B
+  A ~~~ B
 ```
 
 After

@@ -12,7 +12,8 @@ local eq = MiniTest.expect.equality
 local T = MiniTest.new_set()
 
 -- What an edge looks like where it is not a `-->` link: "line=thick head=none tail=circle
--- length=2", only the fields that differ; "" for a `-->` link.
+-- length=2 label=yes", only the fields that differ, a label with its lines joined by "|"; "" for
+-- a `-->` link.
 local function look(edge)
   local parts = {}
   if edge.line ~= "normal" then
@@ -26,6 +27,9 @@ local function look(edge)
   end
   if edge.length ~= 1 then
     parts[#parts + 1] = "length=" .. edge.length
+  end
+  if edge.label then
+    parts[#parts + 1] = "label=" .. table.concat(edge.label, "|")
   end
   return table.concat(parts, " ")
 end
@@ -294,6 +298,43 @@ T["edges"]["are one between two nodes"] = function()
   eq(err_of("graph TD\nA & B --> C\nB -.-> C"), "line 3: parallel edges are not supported yet")
 end
 
+T["edges"]["have a label in bars after the link, or inside it"] = function()
+  local links = {
+    { "-->|yes|", "A>B label=yes" },
+    { "--> |yes|", "A>B label=yes" },
+    { '-->|"a | b"|', "A>B label=a | b" },
+    { "-->|One<br>Two  lines|", "A>B label=One|Two lines" },
+    { "---|yes|", "A>B head=none label=yes" },
+    { "-.->|yes|", "A>B line=dotted label=yes" },
+    { "==>|yes|", "A>B line=thick label=yes" },
+    { "<-->|yes|", "A>B tail=arrow label=yes" },
+    { "---->|No|", "A>B length=3 label=No" },
+    { "-- yes -->", "A>B label=yes" },
+    { '-- "a -- b" -->', "A>B label=a -- b" },
+    { "-- This is the text! ---", "A>B head=none label=This is the text!" },
+    { "-- No ---->", "A>B length=3 label=No" },
+    { "-- yes --o", "A>B head=circle label=yes" },
+    { "-. yes .->", "A>B line=dotted label=yes" },
+    { "-. yes .-", "A>B line=dotted head=none label=yes" },
+    { "== yes ==>", "A>B line=thick label=yes" },
+    { "== yes ===", "A>B line=thick head=none label=yes" },
+    { "-- #quot;yes#quot; -->", 'A>B label="yes"' },
+  }
+  for _, case in ipairs(links) do
+    eq({ case[1], parse("graph TD\nA " .. case[1] .. " B").edges }, { case[1], { case[2] } })
+  end
+  eq(parse("graph LR\nA-- text -->B").edges, { "A>B label=text" })
+  eq(parse("graph LR\nA---|This is the text|B").edges, { "A>B head=none label=This is the text" })
+end
+
+T["edges"]["have labels in a chain and from a group"] = function()
+  eq(parse("graph LR\nA -- text --> B -- text2 --> C").edges, { "A>B label=text", "B>C label=text2" })
+  eq(parse("graph TD\nA --> B -- yes --> C").edges, { "A>B", "B>C label=yes" })
+  eq(parse("graph TD\nA & B -->|go| C").edges, { "A>C label=go", "B>C label=go" })
+  eq(err_of("graph TD\nA -->|yes| B\nA -->|no| B"), "line 3: parallel edges are not supported yet")
+  eq(err_of("graph TD\nA -->|| B"), 'line 2: cannot parse "-->|| B"')
+end
+
 T["edges"]["need a node on both ends"] = function()
   eq(err_of("graph TD\nA -->"), "line 2: a link has no node after it")
   eq(err_of("graph TD\n--> B"), 'line 2: cannot parse "--> B"')
@@ -346,15 +387,6 @@ local UNSUPPORTED = {
   { "a shape object", "A@{ shape: rect }", "line 2: node shapes are not supported yet" },
   { "a shape after a link", "A --> B[/text/]", "line 2: node shapes are not supported yet" },
   { "a markdown string", 'A["`**bold**`"]', "line 2: markdown strings are not supported yet" },
-  { "a label in bars", "A -->|yes| B", "line 2: edge labels are not supported yet" },
-  { "a quoted label in bars", 'A -->|"a | b"| B', "line 2: edge labels are not supported yet" },
-  { "a label in the link", "A -- yes --> B", "line 2: edge labels are not supported yet" },
-  { "a label in a longer link", "A -- No ----> E", "line 2: edge labels are not supported yet" },
-  { "a label in an open link", "A-- This is the text! ---B", "line 2: edge labels are not supported yet" },
-  { "a label in a dotted link", "A -. yes .-> B", "line 2: edge labels are not supported yet" },
-  { "a label in a thick link", "A == yes ==> B", "line 2: edge labels are not supported yet" },
-  { "a label on an open link", "A ---|yes| B", "line 2: edge labels are not supported yet" },
-  { "a label later in a chain", "A --> B -- yes --> C", "line 2: edge labels are not supported yet" },
   { "a label without the end of its link", "A -- yes B", 'line 2: cannot parse "-- yes B"' },
   { "a label in bars without the closing bar", "A -->|yes B", 'line 2: cannot parse "-->|yes B"' },
   { "an invisible link", "A ~~~ B", "line 2: invisible links are not supported yet" },
@@ -376,7 +408,7 @@ for _, case in ipairs(UNSUPPORTED) do
 end
 
 T["unsupported syntax"]["names the line of the construct"] = function()
-  eq(err_of("graph TD\nA --> B\n\n%% comment\nB -->|no| C"), "line 5: edge labels are not supported yet")
+  eq(err_of("graph TD\nA --> B\n\n%% comment\nB ~~~ C"), "line 5: invisible links are not supported yet")
 end
 
 T["unsupported syntax"]["rejects front matter"] = function()

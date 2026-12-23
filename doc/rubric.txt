@@ -303,6 +303,11 @@ Supported so far:
   `<-->`, `o--o` and `x--x` (also dotted or thick), with a head at both ends.
   A link one `-`, `.` or `=` longer (`--->`, `-..->`, `===>`, `----`) spans
   one more rank, as in Mermaid;
+• labels on links of each kind, in bars after the link (`-->|text|`,
+  `---|text|`, `-.->|text|`, `==>|text|`) or inside it (`-- text -->`,
+  `-- text ---`, `-. text .->`, `== text ==>`, `-- text ---->`), quoted
+  (`-->|"a | b"|`) or not, with `<br>` and entity codes as in the text of a
+  node;
 • `&` between nodes: `A & B --> C & D` links each node before the link to
   each after it, also in a chain (`a --> b & c --> d`);
 • `style`, `classDef`, `class`, `linkStyle` and `click` statements, and the
@@ -347,6 +352,37 @@ This block: >markdown
     │ A │◄─►│ B │○─○│ C │×━×│ D │
     └───┘   └───┘   └───┘   └───┘
 <
+The label of a link is written on its line, in a rank of its own halfway
+along the link, which is two ranks long at least for it: the line stops
+next to the text and goes on after it, and the rank keeps room around the
+label as it does around a box, so a label is never on a box, another label
+or another line. This block: >markdown
+    ```mermaid
+    flowchart TD
+      A{Ready?} -->|Yes| B[Ship]
+      A -- No --> C[Wait]
+    ```
+<shows as: >
+        ╱────────╲
+        < Ready? >
+        ╲───┬────╱
+       ┌────┴─────┐
+       │          │
+      Yes         No
+       │          │
+       ▼          ▼
+    ┌──────┐   ┌──────┐
+    │ Ship │   │ Wait │
+    └──────┘   └──────┘
+<and from left to right as: >
+                         ┌──────┐
+               ┌─ Yes ──►│ Ship │
+    ╱────────╲ │         └──────┘
+    < Ready? >─┤
+    ╲────────╱ │         ┌──────┐
+               └─ No ───►│ Wait │
+                         └──────┘
+<
 
 With the cursor anywhere in the block, the whole block shows its source, as
 a code block with a band on every line and its fences. Moving out draws the
@@ -362,10 +398,10 @@ always stays.
 
 Anything rubric cannot draw stays a code block (|rubric-code|), with a short
 reason in place of the label on its opening line, whatever `code.label`
-says, for example `mermaid: line 3: edge labels are not supported yet`. That
+says, for example `mermaid: line 3: subgraphs are not supported yet`. That
 goes for other diagram types (`sequenceDiagram`, ...), a block that does not
-parse, and flowchart syntax that is not supported yet: edge labels
-(`-->|text|`, `-- text -->`), subgraphs, `direction`, other node shapes
+parse, and flowchart syntax that is not supported yet: subgraphs
+(`subgraph` ... `end`), `direction`, other node shapes
 (`A>Text]`, `A[/Text/]`, `A[\Text\]`, `A(((Text)))`, `A(-Text-)`,
 `A@{ shape: ... }`), invisible links (`~~~`), edge ids (`e1@-->`), markdown
 strings (quoted text in backticks), front matter, self-loops (`A --> A`),

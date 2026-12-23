@@ -2,7 +2,7 @@
 --- rubric.mermaid.Graph out. It reads the part of the syntax rubric draws: the header with its
 --- direction, nodes of the classic shapes (`A`, `A[Text]`, `A(Text)`, `A{Text}`, …) with quoted
 --- text and entity codes, links of each kind (`-->`, `---`, `-.->`, `==>`, longer ones, with
---- arrowheads, circles or crosses on one end or both), chains of them, `&` between nodes, `;`
+--- arrowheads, circles or crosses on one end or both, and labels), chains of them, `&` between nodes, `;`
 --- and `%%` comment lines. Styles, classes and click actions are read and left out: rubric does
 --- not apply them. Anything else is an error that names the line and the construct, never a
 --- guess: a diagram rubric cannot draw right is left as its source. Errors are returned, not
@@ -342,15 +342,17 @@ end
 local function read_inner_label(scanner, line)
   local text = scanner.text
   skip_spaces(scanner)
+  -- Quoted text may hold what would close the link: look for the closing part after the quote.
+  local from = text:match('^"[^"]*"()', scanner.pos) or scanner.pos
   local finish, closer
   if line == "dotted" then
-    finish = text:find("%-?%.+%-", scanner.pos)
+    finish = text:find("%-?%.+%-", from)
     closer = "^%-?(%.+)%-()"
   elseif line == "thick" then
-    finish = text:find("==", scanner.pos, true)
+    finish = text:find("==", from, true)
     closer = "^(==+)()"
   else
-    finish = text:find("--", scanner.pos, true)
+    finish = text:find("--", from, true)
     closer = "^(%-%-+)()"
   end
   if not finish then
@@ -490,9 +492,6 @@ local function read_statement(scanner, graph)
     if not link then
       -- The end of the statement, or an error.
       return link == false or nil, err
-    end
-    if link.label then
-      return unsupported(scanner, "edge labels are")
     end
     local tos
     tos, err = read_group(scanner, graph)

@@ -629,7 +629,7 @@ end
 T["fallback"]["keeps flowchart syntax that is not drawn yet a code block"] = function()
   open(FALLBACK, 1)
   local fence = parts(9)
-  eq(fence.inline.chunks, { { "mermaid: line 2: edge labels are not supported yet", HINT_HL } })
+  eq(fence.inline.chunks, { { "mermaid: line 2: invisible links are not supported yet", HINT_HL } })
   eq(fence.below, nil)
   eq(parts(10), { band = BAND })
   eq(parts(11), { band = BAND })
@@ -765,7 +765,7 @@ T["fallback"]["logs the reason once for each text"] = function()
   end
   eq(reasons(), {
     'mermaid: "sequenceDiagram" is not supported',
-    "mermaid: line 2: edge labels are not supported yet",
+    "mermaid: line 2: invisible links are not supported yet",
   })
 end
 

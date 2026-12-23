@@ -14,16 +14,25 @@
 --- The edges of a net look alike: the same line (normal, dotted or thick) and the same heads.
 --- An edge without a head at an end joins the box there, as a line leaving it does; one with a
 --- head at both ends has none of its ends joined.
+---
+--- The label of an edge is a vertex of its own, in a rank in the middle of the edge, which is made
+--- at least two ranks long for it: the edge's line passes through the label's text, and the rank
+--- keeps room around it as for a box, so a label is never on a box, another label or a line of
+--- another edge.
 
 local Canvas = require("rubric.mermaid.canvas")
 
 local M = {}
 
----A place in a rank: a node's box, or a point an edge over several ranks passes through.
+---A place in a rank: a node's box, or a point an edge over several ranks passes through, which
+---may hold the edge's label.
 ---@class rubric.mermaid.layout.Vertex
 ---@field id integer its index in the list of vertices
 ---@field node? rubric.mermaid.Node nil for a point of a long edge
 ---@field line? rubric.mermaid.Line the line of the edge a point is on
+---@field label? string[] the lines of the label a point holds
+---@field label_m? integer where the label's text starts on the main axis
+---@field label_msize? integer the size of the label's text along the main axis
 ---@field rank integer from 1
 ---@field order integer its position in its rank, from 1
 ---@field up rubric.mermaid.layout.Port[] the ports on the side that faces the rank before
@@ -42,6 +51,7 @@ local M = {}
 ---@field upper_head? rubric.mermaid.Head the head at `from`
 ---@field lower_head? rubric.mermaid.Head the head at `to`
 ---@field length integer the least number of ranks between `from` and `to`
+---@field label? string[] the lines of the edge's label
 
 ---The part of an edge between two neighbouring ranks.
 ---@class rubric.mermaid.layout.Segment
@@ -165,7 +175,9 @@ local function orient(graph)
       line = edge.line,
       upper_head = edge.tail,
       lower_head = edge.head,
-      length = edge.length,
+      -- A label needs a rank of its own between the two nodes.
+      length = edge.label and math.max(edge.length, 2) or edge.length,
+      label = edge.label,
     }
     leaving[ids[edge.from]] = leaving[ids[edge.from]] or {}
     table.insert(leaving[ids[edge.from]], edges[index])
@@ -245,7 +257,7 @@ local function assign_ranks(vertices, edges)
 end
 
 ---Cut every edge into segments between neighbouring ranks, with a new vertex in each rank the
----edge passes.
+---edge passes. The label of an edge is on the vertex in its middle rank.
 ---@param vertices rubric.mermaid.layout.Vertex[] the new vertices are added to it
 ---@param edges rubric.mermaid.layout.Edge[]
 ---@return rubric.mermaid.layout.Segment[][] gaps the segments after each rank, by rank
@@ -272,10 +284,12 @@ local function split_edges(vertices, edges)
         lower_head = edge.lower_head,
       })
     end
+    local middle = math.floor((upper.rank + last.rank) / 2)
     for rank = upper.rank + 1, last.rank - 1 do
       local point = new_vertex(nil, #vertices + 1)
       point.rank = rank
       point.line = edge.line
+      point.label = rank == middle and edge.label or nil
       vertices[#vertices + 1] = point
       add(point)
       upper = point
@@ -531,7 +545,8 @@ end
 
 ---Give every vertex its size and its ports their place. A box is its label with a space on
 ---either side and a border, and the extra lines of its shape; it grows when its ports need more
----room than that.
+---room than that. The label of an edge is its text with a space on either side, the line
+---passing through its middle.
 ---@param vertices rubric.mermaid.layout.Vertex[]
 ---@param metrics rubric.mermaid.layout.Metrics
 local function size_vertices(vertices, metrics)
@@ -557,9 +572,17 @@ local function size_vertices(vertices, metrics)
         -- Two cells at a time, so the label stays in the middle.
         vertex.csize = vertex.csize + metrics.port_step
       end
+    elseif vertex.label then
+      local width = 0
+      for _, line in ipairs(vertex.label) do
+        width = math.max(width, vim.api.nvim_strwidth(line))
+      end
+      vertex.csize = metrics.horizontal and #vertex.label or width + 2
+      vertex.msize = metrics.horizontal and width + 2 or #vertex.label
     end
     for _, side in ipairs({ vertex.up, vertex.down }) do
-      local first = vertex.node and first_port(vertex.csize, #side, metrics.port_step) or 0
+      local sized = vertex.node or vertex.label
+      local first = sized and first_port(vertex.csize, #side, metrics.port_step) or 0
       for index, port in ipairs(side) do
         port.offset = first + (index - 1) * metrics.port_step
       end
@@ -1124,8 +1147,8 @@ end
 ---@field first_track integer main position of its first track
 
 ---Place the ranks and the gaps between them along the main axis. A rank is as long as its
----longest box, and a shorter box sits in its middle; a gap has a row for each of its tracks, and
----one after them for the arrowheads.
+---longest box or label, and a shorter one sits in its middle; a gap has a row for each of its
+---tracks, and one after them for the arrowheads.
 ---@param ranks rubric.mermaid.layout.Vertex[][]
 ---@param nets rubric.mermaid.layout.Net[][]
 ---@param metrics rubric.mermaid.layout.Metrics
@@ -1143,7 +1166,11 @@ local function place_main(ranks, nets, metrics)
     -- A rank that only long edges pass, which a longer link makes: a cell of each of their lines.
     size = math.max(size, 1)
     for _, vertex in ipairs(rank) do
-      -- The point of a long edge is a line through the whole rank.
+      if vertex.label then
+        vertex.label_m = start + math.floor((size - vertex.msize) / 2)
+        vertex.label_msize = vertex.msize
+      end
+      -- The point of a long edge is a line through the whole rank, under its label if it has one.
       vertex.msize = vertex.node and vertex.msize or size
       vertex.m = start + math.floor((size - vertex.msize) / 2)
     end
@@ -1243,6 +1270,30 @@ function Pen:box(vertex)
   return { id = vertex.node.id, x = x, y = y, width = width, height = height }
 end
 
+---Write the label of `vertex` over the line through it, each line of text in the middle of the
+---label's room. In a left-to-right diagram the line runs along a line of the text: the spaces on
+---either side of that one are written too, so the line stops a cell before the text.
+---@param vertex rubric.mermaid.layout.Vertex with a label
+function Pen:label(vertex)
+  local label = vertex.label --[[@as string[] ]]
+  local label_m = vertex.label_m --[[@as integer]]
+  local x1, y1 = self:cell(label_m, vertex.c)
+  local x2, y2 = self:cell(label_m + vertex.label_msize - 1, vertex.c + vertex.csize - 1)
+  local x, y = math.min(x1, x2), math.min(y1, y2)
+  local width = math.abs(x2 - x1) + 1
+  local horizontal = self.direction == "LR" or self.direction == "RL"
+  -- The row the line runs along, left to right: the one of the label's port.
+  local _, line_row = self:cell(label_m, column(vertex.up[1]))
+  for index, line in ipairs(label) do
+    local row = y + index - 1
+    if horizontal and row == line_row then
+      self.canvas:text(x, row, (" "):rep(width), "text")
+    end
+    local left = x + 1 + math.floor((width - 2 - vim.api.nvim_strwidth(line)) / 2)
+    self.canvas:text(left, row, line, "text")
+  end
+end
+
 ---Where the stub of an upper port starts on the main axis: on the border of its box, which the
 ---line joins, or next to the box when the stub ends in a head.
 ---@param port rubric.mermaid.layout.Port
@@ -1335,7 +1386,9 @@ function M.draw(graph)
     if vertex.node then
       boxes[#boxes + 1] = pen:box(vertex)
     else
-      pen:line(vertex.m, vertex.c, vertex.m + vertex.msize - 1, vertex.c, nil, vertex.line)
+      -- Through the port of the point, which is in the middle of a label.
+      local c = column(vertex.up[1])
+      pen:line(vertex.m, c, vertex.m + vertex.msize - 1, c, nil, vertex.line)
     end
   end
   for _, gap in ipairs(gaps) do
@@ -1349,6 +1402,12 @@ function M.draw(graph)
     end
     for _, net in ipairs(nets[index]) do
       pen:arrows(net)
+    end
+  end
+  -- The labels last: the lines that end at a label or pass through it are under its text.
+  for _, vertex in ipairs(vertices) do
+    if vertex.label then
+      pen:label(vertex)
     end
   end
   return pen.canvas, boxes

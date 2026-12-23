@@ -906,6 +906,318 @@ T["links"]["join each of a group to each of the next with &"] = function()
   })
 end
 
+T["labels"] = MiniTest.new_set()
+
+T["labels"]["put a label on its edge's line, in a rank of its own"] = function()
+  expect_drawing({
+    "graph TD",
+    "A -->|yes| B",
+  }, {
+    "┌───┐",
+    "│ A │",
+    "└─┬─┘",
+    "  │",
+    "  │",
+    " yes",
+    "  │",
+    "  ▼",
+    "┌───┐",
+    "│ B │",
+    "└───┘",
+  })
+end
+
+T["labels"]["put a label on the line left to right, with a space on either side"] = function()
+  expect_drawing({
+    "graph LR",
+    "A -- yes --> B",
+  }, {
+    "┌───┐           ┌───┐",
+    "│ A ├─── yes ──►│ B │",
+    "└───┘           └───┘",
+  })
+end
+
+T["labels"]["put two labels from one node side by side"] = function()
+  expect_drawing({
+    "graph TD",
+    "A -->|yes| B",
+    "A -->|no| C",
+  }, {
+    "    ┌───┐",
+    "    │ A │",
+    "    └─┬─┘",
+    "  ┌───┴───┐",
+    "  │       │",
+    " yes      no",
+    "  │       │",
+    "  ▼       ▼",
+    "┌───┐   ┌───┐",
+    "│ B │   │ C │",
+    "└───┘   └───┘",
+  })
+end
+
+T["labels"]["put two labels from one node below each other left to right"] = function()
+  expect_drawing({
+    "graph LR",
+    "A -->|yes| B",
+    "A -->|no| C",
+  }, {
+    "                ┌───┐",
+    "      ┌─ yes ──►│ B │",
+    "┌───┐ │         └───┘",
+    "│ A ├─┤",
+    "└───┘ │         ┌───┐",
+    "      └─ no ───►│ C │",
+    "                └───┘",
+  })
+end
+
+T["labels"]["put the label of a longer edge in its middle rank"] = function()
+  expect_drawing({
+    "graph TD",
+    "A -- No ----> E",
+    "A --> B --> C --> E",
+  }, {
+    "┌───┐",
+    "│ A │",
+    "└─┬─┘",
+    "  ├─────┐",
+    "  ▼     │",
+    "┌───┐   │",
+    "│ B │   No",
+    "└─┬─┘   │",
+    "  │     │",
+    "  ▼     │",
+    "┌───┐   │",
+    "│ C │   │",
+    "└─┬─┘   │",
+    "  ├─────┘",
+    "  ▼",
+    "┌───┐",
+    "│ E │",
+    "└───┘",
+  })
+end
+
+T["labels"]["put the label of a longer edge in its middle rank left to right"] = function()
+  expect_drawing({
+    "graph LR",
+    "A -- No ----> E",
+    "A --> B --> C --> E",
+  }, {
+    "┌───┐   ┌───┐   ┌───┐   ┌───┐",
+    "│ A ├─┬►│ B ├──►│ C ├─┬►│ E │",
+    "└───┘ │ └───┘   └───┘ │ └───┘",
+    "      │               │",
+    "      └─ No ──────────┘",
+  })
+end
+
+T["labels"]["put the label of an edge that closes a cycle on the line led back"] = function()
+  expect_drawing({
+    "graph TD",
+    "A --> B --> C",
+    "C -- back --> A",
+  }, {
+    "┌─────┐",
+    "│  A  │",
+    "└──┬──┘",
+    "   │ ▲",
+    "   │ └────┐",
+    "   ▼      │",
+    " ┌───┐    │",
+    " │ B │   back",
+    " └─┬─┘    │",
+    "   │      │",
+    "   │ ┌────┘",
+    "   ▼ │",
+    "┌────┴┐",
+    "│  C  │",
+    "└─────┘",
+  })
+end
+
+T["labels"]["put the label of an edge that closes a cycle left to right"] = function()
+  expect_drawing({
+    "graph LR",
+    "A --> B --> C",
+    "C -- back --> A",
+  }, {
+    "┌───┐   ┌───┐    ┌───┐",
+    "│ A ├──►│ B ├───►│ C │",
+    "│   │◄┐ └───┘  ┌─┤   │",
+    "└───┘ │        │ └───┘",
+    "      └─ back ─┘",
+  })
+end
+
+T["labels"]["put the lines of a label below each other"] = function()
+  expect_drawing({
+    "graph TD",
+    "A -->|One<br>Two lines| B",
+  }, {
+    "   ┌───┐",
+    "   │ A │",
+    "   └─┬─┘",
+    "     │",
+    "     │",
+    "    One",
+    " Two lines",
+    "     │",
+    "     ▼",
+    "   ┌───┐",
+    "   │ B │",
+    "   └───┘",
+  })
+end
+
+T["labels"]["put the lines of a label below each other left to right, the line through the middle one"] = function()
+  expect_drawing({
+    "graph LR",
+    "A -->|One<br>Two lines<br>3| B",
+  }, {
+    "┌───┐       One       ┌───┐",
+    "│ A ├─── Two lines ──►│ B │",
+    "└───┘        3        └───┘",
+  })
+end
+
+T["labels"]["draw dotted and thick lines through their labels"] = function()
+  expect_drawing({
+    "graph TD",
+    "A -. maybe .-> B",
+    "B == sure ==> C",
+  }, {
+    " ┌───┐",
+    " │ A │",
+    " └─┬─┘",
+    "   ┆",
+    "   ┆",
+    " maybe",
+    "   ┆",
+    "   ▼",
+    " ┌───┐",
+    " │ B │",
+    " └─┬─┘",
+    "   ┃",
+    "   ┃",
+    "  sure",
+    "   ┃",
+    "   ▼",
+    " ┌───┐",
+    " │ C │",
+    " └───┘",
+  })
+end
+
+T["labels"]["draw dotted and thick lines through their labels left to right"] = function()
+  expect_drawing({
+    "graph LR",
+    "A -. maybe .-> B",
+    "B == sure ==> C",
+  }, {
+    "┌───┐             ┌───┐            ┌───┐",
+    "│ A ├┄┄┄ maybe ┄┄►│ B ├━━━ sure ━━►│ C │",
+    "└───┘             └───┘            └───┘",
+  })
+end
+
+T["labels"]["keep the lines of a label in reading order bottom-up"] = function()
+  expect_drawing({
+    "graph BT",
+    "A -->|One<br>Two lines| B",
+    "A --> C",
+  }, {
+    "          ┌───┐",
+    "          │ B │",
+    "          └───┘",
+    "            ▲",
+    "            │",
+    "┌───┐       │",
+    "│ C │      One",
+    "└───┘   Two lines",
+    "  ▲         │",
+    "  ├─────────┘",
+    "┌─┴─┐",
+    "│ A │",
+    "└───┘",
+  })
+end
+
+T["labels"]["keep the lines of a label in reading order right to left"] = function()
+  expect_drawing({
+    "graph RL",
+    "A -->|One<br>Two lines<br>3| B",
+    "A --> C",
+  }, {
+    "           ┌───┐      ┌───┐",
+    "           │ C │◄───┬─┤ A │",
+    "           └───┘    │ └───┘",
+    "                    │",
+    "┌───┐       One     │",
+    "│ B │◄── Two lines ─┘",
+    "└───┘        3",
+  })
+end
+
+T["labels"]["put labels on lines with heads at both ends"] = function()
+  expect_drawing({
+    "graph TD",
+    "A -->|yes| B",
+    "C --> B",
+    "A <-->|both| C",
+  }, {
+    "┌─────┐",
+    "│  A  │",
+    "└──┬──┘",
+    "   │ ▲",
+    "   │ └────┐",
+    "   │      │",
+    "  yes    both",
+    "   │      │",
+    "   │      │",
+    "   │      ▼",
+    "   │    ┌───┐",
+    "   │    │ C │",
+    "   │    └─┬─┘",
+    "   └──────┤",
+    "          ▼",
+    "        ┌───┐",
+    "        │ B │",
+    "        └───┘",
+  })
+end
+
+T["labels"]["are drawn alike in bars and inside the link"] = function()
+  for _, direction in ipairs({ "TB", "LR" }) do
+    local header = "graph " .. direction .. "\n"
+    eq(draw(header .. "A -- yes --> B"):lines(), draw(header .. "A -->|yes| B"):lines())
+    eq(draw(header .. "A -. yes .-> B"):lines(), draw(header .. "A -.->|yes| B"):lines())
+    eq(draw(header .. "A == yes ==> B"):lines(), draw(header .. "A ==>|yes| B"):lines())
+  end
+end
+
+T["labels"]["are text, and their lines edges"] = function()
+  local chunks = draw("graph LR\nA -->|yes| B"):chunks()
+  eq(chunks[2], {
+    { "│", "node" },
+    { " " },
+    { "A", "text" },
+    { " " },
+    { "├", "node" },
+    { "───", "edge" },
+    { " yes ", "text" },
+    { "──►", "edge" },
+    { "│", "node" },
+    { " " },
+    { "B", "text" },
+    { " " },
+    { "│", "node" },
+  })
+end
+
 T["canvas"] = MiniTest.new_set()
 
 T["canvas"]["reads its rows as runs of one kind, and as text from them"] = function()
@@ -1227,8 +1539,12 @@ local LOOKS = {
   { line = "dotted", head = "cross", tail = "cross" },
 }
 
--- A graph like random_graph()'s with nodes of every shape and edges of every look, some longer.
-local function styled_graph(random, direction)
+local EDGE_LABELS =
+  { { "yes" }, { "No" }, { "a longer label" }, { "two", "lines" }, { "日本" }, { "a", "wider one", "c" } }
+
+-- A graph like random_graph()'s with nodes of every shape and edges of every look, some longer;
+-- with `labeled`, about half of the edges have a label.
+local function styled_graph(random, direction, labeled)
   local graph = Graph.new(direction)
   local count = random(2, 10)
   local labels = { { "A longer label" }, { "日本語", "two" }, { "x", "y", "z" } }
@@ -1240,8 +1556,13 @@ local function styled_graph(random, direction)
     if from ~= to then
       local look = LOOKS[random(1, #LOOKS)]
       local length = random(1, 4) == 1 and random(2, 3) or 1
+      local label = labeled and random(1, 2) == 1 and EDGE_LABELS[random(1, #EDGE_LABELS)] or nil
       -- Another look between the same two nodes is not added.
-      graph:add_edge("N" .. from, "N" .. to, { line = look.line, head = look.head, tail = look.tail, length = length })
+      graph:add_edge(
+        "N" .. from,
+        "N" .. to,
+        { line = look.line, head = look.head, tail = look.tail, length = length, label = label }
+      )
     end
   end
   return graph
@@ -1250,12 +1571,13 @@ end
 local function describe_styled(graph)
   local edges = {}
   for index, edge in ipairs(graph.edges) do
-    edges[index] = ("%s %s%s-%s(%d) %s"):format(
+    edges[index] = ("%s %s%s-%s(%d)%s %s"):format(
       edge.from,
       edge.tail or "",
       edge.line,
       edge.head or "",
       edge.length,
+      edge.label and ("|" .. table.concat(edge.label, "<br>") .. "|") or "",
       edge.to
     )
   end
@@ -1275,6 +1597,23 @@ for _, direction in ipairs({ "TB", "BT", "LR", "RL" }) do
     end
     for _ = 1, 150 do
       local graph = styled_graph(random, direction)
+      local found = problem(graph)
+      if found then
+        error(("%s (%s)\n%s"):format(found, describe_styled(graph), table.concat(layout.draw(graph):lines(), "\n")), 0)
+      end
+    end
+  end
+end
+
+for _, direction in ipairs({ "TB", "BT", "LR", "RL" }) do
+  T["invariants"]["hold for generated graphs with labels drawn " .. direction] = function()
+    local seed = 20261226
+    local function random(low, high)
+      seed = (seed * 1103515245 + 12345) % 2147483648
+      return low + math.floor(seed / 65536) % (high - low + 1)
+    end
+    for _ = 1, 150 do
+      local graph = styled_graph(random, direction, true)
       local found = problem(graph)
       if found then
         error(("%s (%s)\n%s"):format(found, describe_styled(graph), table.concat(layout.draw(graph):lines(), "\n")), 0)
@@ -1312,6 +1651,10 @@ T["invariants"]["hold for the diagrams of the other cases"] = function()
     "graph LR\nA <--> B\nB o--o C\nC x==x D\nD --o A",
     "graph RL\nA --> B ---> C\nA ----> C",
     "graph BT\nA & B --> C & D",
+    "graph TD\nA -->|yes| B\nA -->|no| C\nB -- back --> A",
+    "graph LR\nA -->|yes| B\nA -->|no| C\nB -- back --> A",
+    "graph BT\nA -- No ----> E\nA --> B --> C --> E",
+    "graph RL\nA -. two<br>lines .-> B\nB == x ==> C\nC <-->|both| A",
   }
   for _, source in ipairs(sources) do
     local graph = assert(flowchart.parse(vim.split(source, "\n", { plain = true })))
@@ -1340,6 +1683,21 @@ T["invariants"]["read the edges from the drawing itself"] = function()
   -- From and to shapes whose sides are fixed glyphs.
   canvas, boxes = draw("graph LR\nA([a]) --- B((b)) --> C{c}")
   eq(read_edges(canvas, boxes), { "A-B", "B>C" })
+  -- Through labels, each for the edge whose line passes through it, also a line led back.
+  for _, direction in ipairs({ "TD", "LR" }) do
+    canvas, boxes = draw("graph " .. direction .. "\nA -->|yes| B\nA -. two<br>lines .- C\nB -- back --> A")
+    eq(read_edges(canvas, boxes), { 'A-C dotted "two<br>lines"', 'A>B "yes"', 'B>A "back"' })
+  end
+  -- A line through two labels leads nowhere, read from either end.
+  canvas = Canvas.new()
+  canvas:box(0, 0, 5, 3)
+  canvas:box(0, 8, 5, 3)
+  canvas:line(2, 2, 2, 7, "edge")
+  canvas:text(2, 4, "a", "text")
+  canvas:text(2, 6, "b", "text")
+  canvas:arrow(2, 7, "down")
+  local two = { { id = "A", x = 0, y = 0, width = 5, height = 3 }, { id = "B", x = 0, y = 8, width = 5, height = 3 } }
+  eq(read_edges(canvas, two), { "A>?", "B>?" })
 end
 
 T["layout"] = MiniTest.new_set()
@@ -1433,13 +1791,13 @@ end
 
 T["render()"]["gives the reason a text is not drawn, and logs it once"] = function()
   local before = #log_lines()
-  local source = "graph TD\nA -->|" .. vim.uv.hrtime() .. "| B"
-  eq({ mermaid.render(source) }, { nil, "line 2: edge labels are not supported yet" })
-  eq({ mermaid.render(source) }, { nil, "line 2: edge labels are not supported yet" })
+  local source = ("graph TD\nA%d ~~~ B"):format(vim.uv.hrtime())
+  eq({ mermaid.render(source) }, { nil, "line 2: invisible links are not supported yet" })
+  eq({ mermaid.render(source) }, { nil, "line 2: invisible links are not supported yet" })
   eq(mermaid.stats(), { hits = 1, misses = 1 })
   local lines = log_lines()
   eq(#lines, before + 1)
-  eq(lines[#lines]:match("WARN  mermaid: line 2: edge labels are not supported yet$") ~= nil, true)
+  eq(lines[#lines]:match("WARN  mermaid: line 2: invisible links are not supported yet$") ~= nil, true)
 end
 
 T["render()"]["does not draw another diagram type or an empty block"] = function()
@@ -1448,19 +1806,23 @@ T["render()"]["does not draw another diagram type or an empty block"] = function
 end
 
 -- The source of a chain of `nodes` nodes with long edges added until there are `edges` edges,
--- the longest first: forward, or `back` to the start of the chain, each closing a cycle. Long
--- edges cross many ranks, which is what a layout takes longest for.
-local function long_edges(direction, nodes, edges, back)
+-- the longest first: forward, or `back` to the start of the chain, each closing a cycle; with
+-- `labeled`, every edge has a label, which makes it two ranks long at least. Long edges cross many
+-- ranks, which is what a layout takes longest for.
+local function long_edges(direction, nodes, edges, back, labeled)
   local lines = { "graph " .. direction }
+  local function link(from, to)
+    return ("N%d %s N%d"):format(from, labeled and ("-->|e%d|"):format(#lines) or "-->", to)
+  end
   for index = 1, nodes - 1 do
-    lines[#lines + 1] = ("N%d --> N%d"):format(index, index + 1)
+    lines[#lines + 1] = link(index, index + 1)
   end
   local span = nodes - 1
   while #lines - 1 < edges do
     for index = 1, nodes - span do
       if #lines - 1 < edges then
         local from, to = index, index + span
-        lines[#lines + 1] = ("N%d --> N%d"):format(back and to or from, back and from or to)
+        lines[#lines + 1] = link(back and to or from, back and from or to)
       end
     end
     span = span - 1
@@ -1490,16 +1852,19 @@ T["render()"]["does not draw a graph with too many nodes or edges"] = function()
 end
 
 T["render()"]["draws the largest graphs it accepts without a long pause"] = function()
-  -- The slowest graphs found for the limits: about 170 ms each on a developer's machine. The
-  -- bound leaves room for a slow CI runner, and still fails for a layout that takes seconds.
+  -- The slowest graphs found for the limits: about 170 ms each on a developer's machine, and
+  -- about 320 ms with labels. The bound leaves room for a slow CI runner, and still fails for a
+  -- layout that takes seconds.
   local cases = {
     { "TD", 40, true },
     { "LR", 30, true },
     { "LR", 60, false },
     { "TD", mermaid.MAX_NODES, false },
+    { "TD", 40, true, true },
+    { "LR", 60, false, true },
   }
   for _, case in ipairs(cases) do
-    local source = long_edges(case[1], case[2], mermaid.MAX_EDGES, case[3])
+    local source = long_edges(case[1], case[2], mermaid.MAX_EDGES, case[3], case[4])
     local start = vim.uv.hrtime()
     local diagram, err = mermaid.render(source)
     local elapsed = (vim.uv.hrtime() - start) / 1e6
