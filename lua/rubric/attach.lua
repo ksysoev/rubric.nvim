@@ -244,14 +244,14 @@ end
 
 ---Register the aliases of code block languages and forget which languages have a parser: one
 ---may have been installed since. None when code blocks are not rendered: the registration is
----global to Neovim, so rubric then makes none, and takes back the ones it made. The regex
----syntax fallback starts over too: a syntax that failed to load is tried again.
+---global to Neovim, so rubric then makes none, and takes back the ones it made. A regex syntax
+---that failed to load is tried again; the colors and the scratch buffers of the others are kept.
 local function sync_languages()
   local languages = require("rubric.languages")
   local config = require("rubric.config").get().code
   languages.register(config.enabled and config.aliases or {})
   languages.reset()
-  require("rubric.syntax").reset()
+  require("rubric.syntax").retry()
 end
 
 ---Make `buf` be parsed again when the aliases changed since it last was: highlighting may have

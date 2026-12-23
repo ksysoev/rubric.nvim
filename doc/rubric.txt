@@ -168,13 +168,16 @@ called or a buffer is enabled, and takes over from then on. The aliases
 apply (|rubric-code-aliases|): `py` is colored as `python`, `rs` as `rust`.
 A name that Neovim cannot look up (`c++`, `{.python}`) stays uncolored.
 
-The syntax file is looked for under these names, in order: the language an
-alias gives the name, the name as written, the filetypes of that language,
-and the filetype Neovim detects for a file with the name as its extension
-(`tsx` is colored as `typescriptreact`). An alias comes first, so it picks
-the syntax when a name means something else to Vim: with
+The syntax file is looked for under these names, in order: an alias you
+wrote for the name yourself in `code.aliases`, the name as written, the
+language a default alias gives the name, and the filetypes of that language.
+So `jsonc` and `zsh` are colored with their own syntax files, not with those
+of the parsers their default aliases name, and an alias of yours picks the
+syntax when a name means something else to Vim: with
 `code.aliases = { tf = "terraform" }` a `tf` block is colored as Terraform,
-not with `syntax/tf.vim` (TinyFugue).
+not with `syntax/tf.vim` (TinyFugue). Last, `tsx` is colored as
+`typescriptreact`. A name is not looked up as a file extension: `ll` or
+`mod` is colored only when a syntax file has that name.
 
 The Markdown buffer's own 'syntax' and 'filetype' are not touched: the
 syntax is evaluated in a hidden scratch buffer, one for each language, and
@@ -185,7 +188,8 @@ fallback needs syntax highlighting to be on (`:syntax on`, the default);
 to load (the log file says why), the block is a band with no label and no
 colors; a syntax that failed is tried again when `setup()` is called or a
 buffer is enabled. While the `Syntax` event is in 'eventignore' no syntax
-file can be loaded, and blocks that were not colored before stay uncolored.
+file can be loaded: a block whose syntax was not loaded before is a band
+with no label, and nothing new is colored.
 Turn the fallback off with `code.syntax_fallback = false`
 (|rubric-config-code|).
 

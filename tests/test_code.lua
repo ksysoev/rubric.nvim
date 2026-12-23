@@ -982,24 +982,21 @@ T["syntax fallback"]["shows no label for a syntax that fails to load, until setu
         return _G.cmd(command)
       end,
     })
+    -- Every label placed, also one a later draw takes away.
+    _G.set_extmark = vim.api.nvim_buf_set_extmark
+    _G.labels = 0
+    vim.api.nvim_buf_set_extmark = function(buf, ns, row, col, opts)
+      if opts.virt_text and opts.virt_text[1][1] == "python" then
+        _G.labels = _G.labels + 1
+      end
+      return _G.set_extmark(buf, ns, row, col, opts)
+    end
   ]])
   open(SYNTAX, 2)
-  helpers.wait(child, "require('rubric.syntax').usable('python') == false")
-  -- Drawn again: a block that is not colored is a band with no label.
-  child.cmd("normal! 7G")
-  child.cmd("normal! 2G")
-  helpers.wait(
-    child,
-    [[(function()
-      local ns = vim.api.nvim_get_namespaces().rubric
-      for _, mark in ipairs(vim.api.nvim_buf_get_extmarks(0, ns, { 2, 0 }, { 2, -1 }, { details = true })) do
-        if mark[4].virt_text then
-          return false
-        end
-      end
-      return true
-    end)()]]
-  )
+  -- From the first draw: a block that is not colored is a band with no label.
+  eq(child.lua_get("_G.labels"), 0)
+  eq(child.lua_get("_G.loads"), 1)
+  eq(child.lua_get([[require("rubric.syntax").usable("python")]]), false)
   eq(parts(2), { band = full_band(0), hidden = { 0, 9 } })
   eq(colors(3), {})
   -- Not tried again on a redraw.
@@ -1010,7 +1007,10 @@ T["syntax fallback"]["shows no label for a syntax that fails to load, until setu
   eq(child.lua_get("_G.loads"), loads)
   expect_no_errors()
   -- setup() tries the syntax again.
-  child.lua([[vim.cmd = _G.cmd]])
+  child.lua([[
+    vim.cmd = _G.cmd
+    vim.api.nvim_buf_set_extmark = _G.set_extmark
+  ]])
   setup({})
   wait_colors(3)
   eq(colors(3), { { 0, 3, "pythonStatement" }, { 4, 5, "pythonFunction" } })
@@ -1051,17 +1051,69 @@ T["syntax fallback"]["evaluates and caches nothing while the Syntax event is ign
   expect_no_errors()
 end
 
-T["syntax fallback"]["finds the syntax of a name that is a file extension"] = function()
+T["syntax fallback"]["finds the syntax of a name whose syntax file has another name"] = function()
   eq(child.lua_get([[require("rubric.languages").syntax("tsx")]]), "typescriptreact")
   -- The default aliases, registered when a buffer is enabled.
   buffer({ "text" })
-  local expected = { cs = "cs", sh = "bash", py = "python", rs = "rust", yml = "yaml", python = "python" }
+  local expected = { cs = "cs", sh = "sh", py = "python", rs = "rust", yml = "yaml", python = "python" }
   for name, syntax in pairs(expected) do
     eq({ name, child.lua_get([[require("rubric.languages").syntax(...)]], { name }) }, { name, syntax })
   end
   for _, name in ipairs({ "nolang", "{.python}", "c++" }) do
     eq({ name, child.lua_get([[require("rubric.languages").syntax(...)]], { name }) }, { name, vim.NIL })
   end
+  expect_no_errors()
+end
+
+T["syntax fallback"]["prefers the syntax file of the name to the one of a default alias"] = function()
+  buffer({ "text" })
+  -- The default aliases give these names the parser of another language (json, bash).
+  eq(get_lang("jsonc"), "json")
+  eq(get_lang("zsh"), "bash")
+  for _, name in ipairs({ "jsonc", "zsh" }) do
+    eq({ name, child.lua_get([[require("rubric.languages").syntax(...)]], { name }) }, { name, name })
+  end
+  -- A default alias written again in the config is still a default.
+  setup({ code = { aliases = { jsonc = "json" } } })
+  eq(child.lua_get([[require("rubric.languages").syntax("jsonc")]]), "jsonc")
+  -- An alias of the user's own comes before the name.
+  setup({ code = { aliases = { jsonc = "javascript" } } })
+  eq(child.lua_get([[require("rubric.languages").syntax("jsonc")]]), "javascript")
+  expect_no_errors()
+end
+
+T["syntax fallback"]["gives no syntax to a name that is only a file extension"] = function()
+  buffer({ "text" })
+  -- Neovim detects lifelines, st and modsim3 for files with these extensions.
+  for _, name in ipairs({ "ll", "cls", "mod" }) do
+    eq(child.lua_get(([[#vim.api.nvim_get_runtime_file("syntax/%s.*", false)]]):format(name)), 0)
+    eq({ name, child.lua_get([[require("rubric.languages").syntax(...)]], { name }) }, { name, vim.NIL })
+  end
+  eq(child.lua_get([[require("rubric.languages").syntax("tsx")]]), "typescriptreact")
+  expect_no_errors()
+end
+
+T["syntax fallback"]["keeps the scratch buffers and the colors when another buffer is enabled"] = function()
+  open(SYNTAX, 2)
+  local first = child.api.nvim_get_current_buf()
+  local before = child.api.nvim_list_bufs()
+  local evaluated = child.lua_get([[require("rubric.syntax").stats().evaluated]])
+  eq(evaluated > 0, true)
+  child.cmd("enew")
+  local second = child.api.nvim_get_current_buf()
+  buffer({ "text", "", "```lua", "local x = 1", "```" })
+  wait_marks()
+  -- The first buffer, drawn again.
+  child.api.nvim_set_current_buf(first)
+  child.cmd("normal! 7G")
+  child.cmd("normal! 2G")
+  child.lua("vim.wait(200)")
+  eq(colors(3), { { 0, 3, "pythonStatement" }, { 4, 5, "pythonFunction" } })
+  eq(child.lua_get([[require("rubric.syntax").stats().evaluated]]), evaluated)
+  local after = vim.tbl_filter(function(buf)
+    return buf ~= second
+  end, child.api.nvim_list_bufs())
+  eq(after, before)
   expect_no_errors()
 end
 

@@ -34,11 +34,11 @@ local cache_bytes = 0
 ---@type table<string, rubric.syntax.Scratch>
 local scratches = {}
 
----Syntaxes that could not be loaded: not tried again until reset().
+---Syntaxes that could not be loaded: not tried again until retry() or reset().
 ---@type table<string, boolean>
 local failed = {}
 
----Syntaxes whose failure was logged: once for each, until reset().
+---Syntaxes whose failure was logged: once for each, until retry() or reset().
 ---@type table<string, boolean>
 local warned = {}
 
@@ -129,6 +129,52 @@ local function syntax_event_ignored()
   return ignored
 end
 
+---Log, once for each syntax, that `syntax` cannot be used.
+---@param syntax string
+---@param what string "load" or "evaluate"
+---@param err string
+local function warn_once(syntax, what, err)
+  if warned[syntax] then
+    return
+  end
+  warned[syntax] = true
+  require("rubric.log").warn("syntax: cannot %s the syntax %s: %s", what, syntax, err)
+end
+
+---Make the scratch buffer of `syntax` have the syntax: created and loaded on first use, and
+---loaded again after `:syntax off` and `:syntax on`, which clear the syntax of every buffer. A
+---syntax that cannot be loaded is marked as failed, and logged. Throws on any other error.
+---@param syntax string a name made of letters, digits and `_` (lua/rubric/languages.lua)
+---@return rubric.syntax.Scratch|nil scratch nil: not loaded (it failed, or the `Syntax` event is ignored)
+local function ensure_loaded(syntax)
+  local scratch = scratch_of(syntax)
+  if vim.b[scratch.buf].current_syntax ~= nil then
+    return scratch
+  end
+  if syntax_event_ignored() then
+    return nil
+  end
+  ---@type string|nil
+  local load_err
+  vim.api.nvim_buf_call(scratch.buf, function()
+    local ok, err = pcall(function()
+      vim.cmd("setlocal syntax=" .. syntax)
+    end)
+    if not ok then
+      load_err = tostring(err)
+    elseif vim.fn.exists("b:current_syntax") == 0 then
+      -- A syntax file that does not say it is loaded: not sourced again on every call.
+      vim.b.current_syntax = syntax
+    end
+  end)
+  if load_err then
+    failed[syntax] = true
+    warn_once(syntax, "load", load_err)
+    return nil
+  end
+  return scratch
+end
+
 ---Evaluate the rows `first` to `last` of `lines` that `known` does not have. Throws when it
 ---cannot: nothing is kept of the call then.
 ---@param syntax string
@@ -137,10 +183,12 @@ end
 ---@param lines string[]
 ---@param first integer
 ---@param last integer
----@return table<integer, rubric.syntax.Span[]>|nil rows the rows evaluated; nil: the syntax cannot be loaded
----@return string|nil err why the syntax cannot be loaded
+---@return table<integer, rubric.syntax.Span[]>|nil rows the rows evaluated; nil: the syntax is not loaded
 local function evaluate(syntax, key, known, lines, first, last)
-  local scratch = scratch_of(syntax)
+  local scratch = ensure_loaded(syntax)
+  if not scratch then
+    return nil
+  end
   if scratch.key ~= key then
     -- No key while the lines are being replaced: the call may throw (E565 under a text lock).
     scratch.key = nil
@@ -149,20 +197,7 @@ local function evaluate(syntax, key, known, lines, first, last)
   end
   ---@type table<integer, rubric.syntax.Span[]>
   local rows = {}
-  ---@type string|nil
-  local load_err
   vim.api.nvim_buf_call(scratch.buf, function()
-    -- Also after `:syntax off` and `:syntax on`, which clear the syntax of every buffer. The
-    -- name is made of letters, digits and `_` (lua/rubric/languages.lua).
-    if vim.fn.exists("b:current_syntax") == 0 then
-      local ok, err = pcall(function()
-        vim.cmd("setlocal syntax=" .. syntax)
-      end)
-      if not ok then
-        load_err = tostring(err)
-        return
-      end
-    end
     local synmaxcol = vim.bo.synmaxcol
     for index = first, last do
       if not known[index] then
@@ -174,9 +209,6 @@ local function evaluate(syntax, key, known, lines, first, last)
       end
     end
   end)
-  if load_err then
-    return nil, load_err
-  end
   return rows
 end
 
@@ -201,17 +233,24 @@ local function entry_of(key)
 end
 
 ---Whether the syntax `syntax` can color a block now: syntax highlighting is on, and the syntax
----did not fail to load.
----@param syntax string
+---is loaded. It is loaded here on first use, so false is given from the first call for a syntax
+---that fails to load, and while the `Syntax` event is ignored ('eventignore') for a syntax that
+---is not loaded yet.
+---@param syntax string a syntax name made of letters, digits and `_` (rubric.languages.syntax())
 ---@return boolean
 function M.usable(syntax)
-  return M.available() and not failed[syntax]
+  if not M.available() or failed[syntax] then
+    return false
+  end
+  local ok, scratch = pcall(ensure_loaded, syntax)
+  -- An error that is not the syntax's is taken to be passing (a text lock): spans() tries again.
+  return not ok or scratch ~= nil
 end
 
 ---The colored spans of the lines `first` to `last` of a code block, as Vim's regex syntax
 ---`syntax` colors them. Nil when syntax highlighting is off, when the `Syntax` event is ignored
 ---('eventignore'), or when the syntax cannot be evaluated (logged once for each syntax). A
----syntax that cannot be loaded is not tried again until reset(); any other error is taken to be
+---syntax that cannot be loaded is not tried again until retry() or reset(); any other error is taken to be
 ---passing (a text lock), and the next call tries again. Nothing is cached for a call that gives
 ---nil.
 ---@param syntax string a syntax name made of letters, digits and `_` (rubric.languages.syntax())
@@ -236,24 +275,16 @@ function M.spans(syntax, lines, first, last)
     end
   end
   if missing then
+    -- Also for a syntax that is loaded: nothing new is evaluated while the event is ignored.
     if syntax_event_ignored() then
       return nil
     end
-    local ok, rows, load_err = pcall(evaluate, syntax, key, known, lines, first, last)
-    if not ok or not rows then
-      if ok then
-        failed[syntax] = true
-      end
-      if not warned[syntax] then
-        warned[syntax] = true
-        local what = ok and "load" or "evaluate"
-        require("rubric.log").warn(
-          "syntax: cannot %s the syntax %s: %s",
-          what,
-          syntax,
-          tostring(ok and load_err or rows)
-        )
-      end
+    local ok, rows = pcall(evaluate, syntax, key, known, lines, first, last)
+    if not ok then
+      warn_once(syntax, "evaluate", tostring(rows))
+      return nil
+    end
+    if not rows then
       return nil
     end
     entry = entry_of(key)
@@ -268,6 +299,13 @@ function M.spans(syntax, lines, first, last)
     spans[index] = known[index]
   end
   return spans
+end
+
+---Forget which syntaxes failed, so that they are tried, and logged, again. The cached spans and
+---the scratch buffers are kept.
+function M.retry()
+  failed = {}
+  warned = {}
 end
 
 ---Forget everything: the cached spans, the syntaxes that failed, and the scratch buffers, which

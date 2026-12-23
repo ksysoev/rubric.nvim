@@ -35,6 +35,13 @@ local NOT_A_SYNTAX = {
   whitespace = true,
 }
 
+-- Well-known names whose syntax file has another name, and that are neither a parser nor a
+-- default alias. Tried last.
+---@type table<string, string>
+local SYNTAX_NAMES = {
+  tsx = "typescriptreact",
+}
+
 ---How many times register() changed a registration. A buffer parsed before the last change has
 ---code blocks that were read with other aliases.
 local generation = 0
@@ -168,28 +175,40 @@ local function has_syntax_file(name)
   return false
 end
 
+---The alias the user wrote for the language `lang` themselves: the one of the active config,
+---when it is not the default for the name.
+---@param lang string a normalized name
+---@return string|nil
+local function user_alias(lang)
+  local config = require("rubric.config")
+  local alias = config.get().code.aliases[lang]
+  if type(alias) ~= "string" or alias == config.defaults.code.aliases[lang] then
+    return nil
+  end
+  return alias
+end
+
 ---The names a syntax file of the language `lang` may have, in the order they are tried: the
----parser the name is registered to (`rs` is `rust`; an explicit choice, so an alias wins over a
----syntax file that happens to have the name), the name itself, that parser's filetypes
----(`c_sharp` is `cs`) and, last, the filetype of a file with the name as its extension (`tsx`
----is `typescriptreact`).
+---alias the user wrote for the name (an explicit choice, so it wins over a syntax file that
+---happens to have the name), the name itself (`jsonc` and `zsh` have a syntax of their own,
+---better than the one of the parser a default alias gives them), the parser the name is
+---registered to (`rs` is `rust`), that parser's filetypes (`c_sharp` is `cs`) and, last, the
+---name in SYNTAX_NAMES.
 ---@param lang string a normalized name
 ---@return string[]
 local function syntax_candidates(lang)
   local candidates = {}
+  candidates[#candidates + 1] = user_alias(lang)
+  candidates[#candidates + 1] = lang
   local target = vim.treesitter.language.get_lang(lang)
   if target and target ~= lang then
     candidates[#candidates + 1] = target
   end
-  candidates[#candidates + 1] = lang
   local ok, filetypes = pcall(vim.treesitter.language.get_filetypes, target or lang)
   if ok and type(filetypes) == "table" then
     vim.list_extend(candidates, filetypes)
   end
-  local matched, filetype = pcall(vim.filetype.match, { filename = "x." .. lang })
-  if matched and type(filetype) == "string" then
-    candidates[#candidates + 1] = filetype
-  end
+  candidates[#candidates + 1] = SYNTAX_NAMES[lang]
   return candidates
 end
 
