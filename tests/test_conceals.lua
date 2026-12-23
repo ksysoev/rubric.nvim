@@ -738,6 +738,53 @@ T["syntax file"]["it is loaded again while 'eventignore' has the event"] = funct
   eq(child.o.eventignore, "Syntax")
 end
 
+T["syntax file"]["an error in a syntax file does not cost the buffer its colors"] = function()
+  open_syntax()
+  expect_syntax_markers()
+  child.g.markdown_fenced_languages = { "nosuchlanguage" }
+  child.cmd("silent! syntax on")
+  expect_syntax_markers()
+  eq(child.b.current_syntax, "markdown")
+  eq(child.lua_get("vim.fn.synIDattr(vim.fn.synID(3, 8, 1), 'name')"), "markdownItalic")
+  eq(child.cmd_capture("messages"), "")
+end
+
+T["syntax file"]["its conceals come back beside those of an after/syntax file"] = function()
+  local dir = child.fn.tempname()
+  child.fn.mkdir(dir .. "/after/syntax", "p")
+  child.fn.writefile({
+    [[syn region markdownItalic matchgroup=markdownItalicDelimiter start="+\S\@=" end="\S\@<=+" concealends]],
+  }, dir .. "/after/syntax/markdown.vim")
+  child.cmd("set runtimepath+=" .. vim.fn.fnameescape(dir .. "/after"))
+  open_syntax()
+  expect_syntax_markers()
+  child.cmd("Rubric disable")
+  child.cmd("setlocal conceallevel=2")
+  expect_no_syntax_markers()
+end
+
+T["syntax file"]["its conceals come back when a Syntax autocommand disables rubric"] = function()
+  open_syntax()
+  expect_syntax_markers()
+  child.lua([[
+    local count = 0
+    vim.api.nvim_create_autocmd("Syntax", {
+      callback = function()
+        count = count + 1
+        if count == 2 then
+          vim.cmd("Rubric disable")
+        end
+      end,
+    })
+  ]])
+  -- The first event is this one, the second that of rubric's reload.
+  child.cmd("setlocal syntax=markdown")
+  child.lua("vim.wait(50)")
+  eq(child.lua_get("require('rubric.attach').is_enabled(vim.api.nvim_get_current_buf())"), false)
+  child.cmd("setlocal conceallevel=2")
+  expect_no_syntax_markers()
+end
+
 T["syntax file"]["items of an after/syntax file are kept"] = function()
   local dir = child.fn.tempname()
   child.fn.mkdir(dir .. "/after/syntax", "p")

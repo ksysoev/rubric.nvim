@@ -62,7 +62,10 @@ end
 
 ---Load the syntax of `buf` again: setting 'syntax', to the value it has, does that. Also while
 ---'eventignore' has the `Syntax` event, which would load nothing: the buffer would keep the
----conceals it should lose, or stay without those it should get back.
+---conceals it should lose, or stay without those it should get back. An error in a syntax file
+---(a language in `g:markdown_fenced_languages` without one) was shown when the syntax was first
+---loaded: `silent!` goes on after it, as that load did, where an API call would stop there and
+---leave the buffer without colors.
 ---@param buf integer
 local function reload(buf)
   local ignored = vim.o.eventignore
@@ -70,7 +73,7 @@ local function reload(buf)
     if ignored ~= "" then
       vim.o.eventignore = ""
     end
-    vim.bo[buf].syntax = vim.bo[buf].syntax
+    vim.cmd("silent! let &l:syntax = &l:syntax")
   end)
   if ignored ~= "" then
     vim.o.eventignore = ignored
@@ -112,8 +115,8 @@ function M.restore(buf)
   if not was_stripped or not vim.api.nvim_buf_is_loaded(buf) or vim.b[buf].ts_highlight then
     return
   end
-  local items = syntax_items(buf)
-  if items ~= "" and not items:find("concealends", 1, true) then
+  -- Not decided by whether the items conceal: those of an `after/syntax` file may, in both cases.
+  if syntax_items(buf) ~= "" then
     reload(buf)
   end
 end

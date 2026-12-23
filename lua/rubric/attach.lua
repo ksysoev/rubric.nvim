@@ -83,7 +83,12 @@ local function strip_syntax_later(buf)
   state.syntax_pending = true
   vim.schedule(function()
     if attached[buf] == state and vim.api.nvim_buf_is_loaded(buf) and owns_conceals(buf, state) then
-      require("rubric.legacy_conceals").apply(buf)
+      local legacy_conceals = require("rubric.legacy_conceals")
+      legacy_conceals.apply(buf)
+      -- A `Syntax` autocommand of the user's may have disabled the buffer meanwhile.
+      if attached[buf] ~= state then
+        legacy_conceals.restore(buf)
+      end
     end
     state.syntax_pending = nil
   end)
