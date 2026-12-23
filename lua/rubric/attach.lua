@@ -264,15 +264,19 @@ local last_window
 ---buffer for the first time those of another window showing it, rubric's values among them: take
 ---over the saved values of that window too. It shows the same buffer in both cases (a new window
 ---starts with the buffer of the one it is split from). It is mostly the last window, but may be
----another one (`nvim_open_win()` with `win`), and Neovim does not tell which.
+---another one (`nvim_open_win()` with `win`), and Neovim does not tell which. Only while that
+---buffer is rendered: otherwise the values are not rubric's.
 ---@param win integer
 local function inherit_winopts(win)
   local winopts = require("rubric.winopts")
   local buf = vim.api.nvim_win_get_buf(win)
+  if not attached[buf] then
+    return
+  end
   if last_window and vim.api.nvim_win_is_valid(last_window) and vim.api.nvim_win_get_buf(last_window) == buf then
     winopts.copy(last_window, win)
   end
-  -- copy() leaves a window alone that has saved values.
+  -- The first copy counts: a window that has saved values keeps them.
   for _, other in ipairs(vim.fn.win_findbuf(buf)) do
     winopts.copy(other, win)
   end
@@ -285,9 +289,7 @@ end
 local function on_win_enter()
   local win = vim.api.nvim_get_current_win()
   local buf = vim.api.nvim_win_get_buf(win)
-  if attached[buf] then
-    inherit_winopts(win)
-  end
+  inherit_winopts(win)
   require("rubric.winopts").sync(win, attached[buf] ~= nil)
   render_visible()
   local state = attached[buf]
