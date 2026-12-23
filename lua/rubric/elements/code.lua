@@ -1,8 +1,10 @@
 ---@brief Code blocks. A fenced block (``` or ~~~) shows on a background band, with its fences
 --- hidden and its language as a label on the opening line. An indented block gets the band.
---- The colors of the code are not rubric's: they come from Neovim's tree-sitter highlighting,
---- which injects the block's language (lua/rubric/languages.lua maps the names people write to
---- parsers). The cursor line shows its original text, and keeps the band.
+--- The colors of the code come from Neovim's tree-sitter highlighting, which injects the
+--- block's language (lua/rubric/languages.lua maps the names people write to parsers). Only a
+--- fenced block whose language has no parser is colored by rubric, with Vim's regex syntax for
+--- the language (lua/rubric/syntax.lua). The cursor line shows its original text, and keeps the
+--- band and the colors.
 
 local M = {}
 
@@ -11,6 +13,11 @@ local QUERY = "(fenced_code_block) @fenced (indented_code_block) @indented"
 -- Below tree-sitter highlighting (100): the band gives the background, and never takes the
 -- foreground from the code's own colors.
 local PRIORITY = 90
+
+-- The colors of the regex syntax fallback: above the band, and above tree-sitter highlighting
+-- (100), which gives the content of a block without an injected language one color of its own
+-- (`@markup.raw.block`).
+local SYNTAX_PRIORITY = 101
 
 ---@type vim.treesitter.Query|nil
 local query
@@ -141,15 +148,33 @@ local function fence_on(block, row)
   return nil
 end
 
----The label of `block`: its language as written, when the language has a parser.
+---The Vim regex syntax that colors `block`: only when its language has no parser (tree-sitter
+---colors it otherwise) and the fallback is on.
 ---@param ctx rubric.render.Context
 ---@param block rubric.elements.code.Block
 ---@return string|nil
-local function label_of(ctx, block)
+local function syntax_of(ctx, block)
+  if not block.language or not ctx.config.code.syntax_fallback then
+    return nil
+  end
+  local languages = require("rubric.languages")
+  if languages.resolve(block.language) then
+    return nil
+  end
+  return languages.syntax(block.language)
+end
+
+---The label of `block`: its language as written, when something colors the block: a parser, or
+---the regex syntax `syntax`.
+---@param ctx rubric.render.Context
+---@param block rubric.elements.code.Block
+---@param syntax string|nil the result of syntax_of()
+---@return string|nil
+local function label_of(ctx, block, syntax)
   if not ctx.config.code.label or not block.language then
     return nil
   end
-  if not require("rubric.languages").resolve(block.language) then
+  if not syntax and not require("rubric.languages").resolve(block.language) then
     return nil
   end
   return block.language
@@ -275,6 +300,61 @@ local function render_row(ctx, block, row, left, right, label)
   end
 end
 
+---The column the code starts at on a content row of a fenced `block`: after the row's list
+---indentation and quote marks, or after the indentation of the block's fence.
+---@param block rubric.elements.code.Block
+---@param row integer
+---@param line string the text of `row`
+---@return integer
+local function content_col(block, row, line)
+  if block.prefixes[row] then
+    return math.min(block.prefixes[row], #line)
+  end
+  -- A fence indented by up to three spaces takes as many, when they are there, from its lines.
+  local indent = #line:match("^ *")
+  return math.min(block.col, indent)
+end
+
+---Color the code of the fenced `block` with the Vim regex syntax `syntax`: one mark for each
+---stretch of a syntax group, on the rows of `ctx`. The revealed row is colored too.
+---@param ctx rubric.render.Context
+---@param block rubric.elements.code.Block
+---@param syntax string
+local function color(ctx, block, syntax)
+  if not block.open then
+    return
+  end
+  local first = block.open.row + 1
+  local last = block.close and block.close.row - 1 or block.last
+  local from = math.max(first, ctx.first)
+  local to = math.min(last, ctx.last - 1)
+  if from > to then
+    return
+  end
+  -- All of the block: what a line is (inside a string, a comment) depends on the lines before.
+  local lines = vim.api.nvim_buf_get_lines(ctx.buf, first, last + 1, false)
+  ---@type integer[]
+  local cols = {}
+  for index, line in ipairs(lines) do
+    cols[index] = content_col(block, first + index - 1, line)
+    lines[index] = line:sub(cols[index] + 1)
+  end
+  local spans = require("rubric.syntax").spans(syntax, lines, from - first + 1, to - first + 1)
+  if not spans then
+    return
+  end
+  for index, row_spans in pairs(spans) do
+    local row = first + index - 1
+    for _, span in ipairs(row_spans) do
+      ctx:decorate(row, cols[index] + span.col, {
+        end_col = cols[index] + span.end_col,
+        hl_group = span.hl,
+        priority = SYNTAX_PRIORITY,
+      })
+    end
+  end
+end
+
 ---Draw the code blocks between `ctx.first` and `ctx.last`.
 ---@param ctx rubric.render.Context
 local function draw(ctx)
@@ -286,11 +366,15 @@ local function draw(ctx)
     else
       block = read_indented(ctx, node)
     end
-    local label = label_of(ctx, block)
+    local syntax = syntax_of(ctx, block)
+    local label = label_of(ctx, block, syntax)
     local left = vim.fn.strdisplaywidth(ctx:line(block.first):sub(1, block.col))
     local right = config.width == "block" and block_width(ctx, block, label) or nil
     for row = math.max(block.first, ctx.first), math.min(block.last, ctx.last - 1) do
       render_row(ctx, block, row, left, right, label)
+    end
+    if syntax then
+      color(ctx, block, syntax)
     end
   end
 end

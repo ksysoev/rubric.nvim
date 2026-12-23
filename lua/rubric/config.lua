@@ -69,6 +69,7 @@ local M = {}
 ---@field label boolean show the language on the opening fence's line
 ---@field highlight string highlight group of the band
 ---@field label_highlight string highlight group of the language label
+---@field syntax_fallback boolean color a block whose language has no parser with Vim's regex syntax
 ---@field aliases table<string, string|false> info-string language to tree-sitter parser; false removes a default
 
 ---@class rubric.config.Emphasis
@@ -144,6 +145,7 @@ M.defaults = {
     label = true,
     highlight = "RubricCode",
     label_highlight = "RubricCodeLabel",
+    syntax_fallback = true,
     -- Names people write after a fence that are not the name of the parser. The parsers are named
     -- as nvim-treesitter names them.
     aliases = {
@@ -321,6 +323,7 @@ M.schema["code.width"] = { type = validate_code_width, desc = '"full" or "block"
 M.schema["code.label"] = { type = "boolean" }
 M.schema["code.highlight"] = { type = "string" }
 M.schema["code.label_highlight"] = { type = "string" }
+M.schema["code.syntax_fallback"] = { type = "boolean" }
 M.schema["code.aliases"] = {
   type = validate_aliases,
   desc = "a table of aliases, not a list, whose keys are made of letters, digits and _",
