@@ -4,7 +4,7 @@ Render Markdown in Neovim, in place: the most complete Markdown support, with ex
 syntax-highlighted code blocks.
 
 > Early development: it renders headings, lists, checkboxes, block quotes, callouts, horizontal rules, code blocks,
-> emphasis, inline code, links and images so far. The design and roadmap are in
+> simple Mermaid flowcharts, emphasis, inline code, links and images so far. The design and roadmap are in
 > [issue #1](https://github.com/ksysoev/rubric.nvim/issues/1).
 
 Requires Neovim 0.11 or later, with its bundled `markdown` and `markdown_inline` tree-sitter parsers.
@@ -25,6 +25,8 @@ text, in every mode. Rendering only adds extmarks: the text is never changed.
 - Code blocks show on a background band, with their fences hidden and their language as a label. The code keeps the
   colors of Neovim's tree-sitter highlighting, which needs a parser for the language; names such as `sh`, `js` and
   `yml` are mapped to their parsers by an alias table. Indented code blocks get the band too.
+- A `mermaid` code block that holds a simple flowchart is drawn as a text diagram in its place (see
+  [Mermaid diagrams](#mermaid-diagrams)).
 - Inline elements hide their markers:
 
   | Markdown                                              | Shown as                                         |
@@ -53,6 +55,54 @@ Commands and window options:
   previous values back when rendering is disabled or the window shows another buffer. Neovim's own tree-sitter
   conceals of Markdown (code fence lines, backticks, emphasis markers, link URLs) are turned off in rendered buffers,
   so only what rubric renders itself is hidden; other buffers keep them, and `:Rubric disable` brings them back.
+
+### Mermaid diagrams
+
+rubric parses and lays out a flowchart itself, in Lua, and draws it with box-drawing characters: no external tool, no
+image protocol.
+
+````markdown
+```mermaid
+flowchart TD
+  A[Start] --> B[Left]
+  A --> C[Right]
+  B --> D[End]
+  C --> D
+```
+````
+
+shows as
+
+```text
+     ┌───────┐
+     │ Start │
+     └───┬───┘
+   ┌─────┴─────┐
+   ▼           ▼
+┌──────┐   ┌───────┐
+│ Left │   │ Right │
+└──┬───┘   └───┬───┘
+   └─────┬─────┘
+         ▼
+      ┌─────┐
+      │ End │
+      └─────┘
+```
+
+- Supported so far: `flowchart` and `graph` diagrams in the directions `TD`, `TB`, `BT`, `LR` and `RL`; rectangular
+  nodes (`A`, `A[Text]`, `A["Text"]`, with `<br>` for a new line); `-->` links, chained (`A --> B --> C`) or one per
+  statement, cycles included; `;` between statements and `%%` comment lines.
+- With the cursor anywhere in the block, the whole block shows its source, as a code block. The diagram is virtual
+  text: the buffer is not changed, and the diagram is not searched, yanked or numbered.
+- Anything else stays a code block, with a short reason in place of the language label, such as
+  `mermaid: line 3: edge labels are not supported yet`: other diagram types, other node shapes, edge labels, other
+  kinds of link, subgraphs, styles, `&`, self-loops, and a block that does not parse. The reason is written to the
+  log too. Nothing is ever drawn from a part of a diagram.
+- A diagram wider than the window stays a code block while the window wraps its lines; with `nowrap` it is drawn,
+  and scrolls sideways with the text.
+- Where two lines cross, one passes over the other (`─│─`); a `┼` is a junction of one line.
+- `:checkhealth rubric` lists the supported diagram types. `mermaid = { enabled = false }` leaves the blocks as code
+  blocks.
 
 ## Configuration
 
@@ -109,6 +159,13 @@ require("rubric").setup({
       csharp = "c_sharp", kt = "kotlin", viml = "vim", vimscript = "vim", jsonc = "json", docker = "dockerfile",
     },
   },
+  mermaid = {
+    enabled = true, -- draw the flowcharts in `mermaid` code blocks as text; false leaves them code blocks
+    node_highlight = "RubricMermaidNode", -- the boxes
+    text_highlight = "RubricMermaidText", -- the text in them
+    edge_highlight = "RubricMermaidEdge", -- the lines and arrowheads
+    hint_highlight = "RubricMermaidHint", -- the reason a diagram is not drawn
+  },
   emphasis = { enabled = true, italic = "RubricItalic", bold = "RubricBold", strikethrough = "RubricStrikethrough" },
   inline_code = { enabled = true, highlight = "RubricInlineCode" },
   links = { enabled = true, glyph = "↗ ", highlight = "RubricLink" }, -- reference links and autolinks too
@@ -127,6 +184,8 @@ Highlight groups, each linked to a standard group by default, so colorschemes ap
 - `RubricCalloutNote`, `RubricCalloutTip`, `RubricCalloutImportant`, `RubricCalloutWarning`, `RubricCalloutCaution`:
   the `Diagnostic*` groups.
 - `RubricCode`: `ColorColumn`, for the band of a code block. `RubricCodeLabel`: `@label`.
+- `RubricMermaidNode`: `FloatBorder`, `RubricMermaidText`: `Normal`, `RubricMermaidEdge`: `@punctuation.special`,
+  `RubricMermaidHint`: `DiagnosticHint`, for the boxes, text and lines of a diagram and the reason one is not drawn.
 - `RubricItalic`, `RubricBold`, `RubricStrikethrough`: `@markup.italic`, `@markup.strong`, `@markup.strikethrough`.
 - `RubricInlineCode`: `ColorColumn`, for its background.
 - `RubricLink`, `RubricImage`: `@markup.link.label`.

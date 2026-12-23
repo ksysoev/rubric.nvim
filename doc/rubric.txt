@@ -22,8 +22,8 @@ support, with extensions such as Mermaid diagrams and syntax-highlighted code
 blocks.
 
 This plugin is in early development: it renders headings, lists, checkboxes,
-block quotes, callouts, horizontal rules, code blocks, emphasis, inline code,
-links and images so far. See the roadmap:
+block quotes, callouts, horizontal rules, code blocks, simple Mermaid
+flowcharts, emphasis, inline code, links and images so far. See the roadmap:
 https://github.com/ksysoev/rubric.nvim/issues/1
 
 Requires Neovim >= 0.11, with its bundled tree-sitter parsers `markdown` and
@@ -195,6 +195,78 @@ Neovim only looks up a language made of letters, digits and `_`, after
 lowering its case and turning `-` into `_`. A block tagged `objective-c` is
 found under `objective_c`; one tagged `c++`, `c#` or `{.python}` cannot be
 mapped, and shows as a block with no language.
+
+                                                              *rubric-mermaid*
+Mermaid diagrams ~
+A fenced code block whose language is `mermaid` (in any case) and that holds
+a simple flowchart is drawn as a text diagram in place of the block: boxes,
+lines and arrowheads made of box-drawing characters. rubric parses the
+diagram and lays it out itself, in Lua: no external tool and no image
+protocol is used. This block: >markdown
+    ```mermaid
+    flowchart TD
+      A[Start] --> B[Left]
+      A --> C[Right]
+      B --> D[End]
+      C --> D
+    ```
+<shows as: >
+         ┌───────┐
+         │ Start │
+         └───┬───┘
+       ┌─────┴─────┐
+       ▼           ▼
+    ┌──────┐   ┌───────┐
+    │ Left │   │ Right │
+    └──┬───┘   └───┬───┘
+       └─────┬─────┘
+             ▼
+          ┌─────┐
+          │ End │
+          └─────┘
+<
+Supported so far:
+• the diagram types `flowchart` and `graph`, in the directions `TD` and `TB`
+  (top-down, also when no direction is given), `BT`, `LR` and `RL`;
+• rectangular nodes: `A` (its id is its text), `A[Text]` and `A["Text"]`;
+  `<br>` in the text starts a new line; a later text for the same id
+  replaces the earlier one;
+• `-->` links, one per statement or chained (`A --> B --> C`), several from
+  or to a node, and cycles (`A --> B --> A`);
+• `;` between statements, and comment lines that start with `%%`.
+
+Lines are read in the direction of the diagram: a line leaves a box, may
+fork and may join other lines, and ends in an arrowhead next to the box it
+points at. Where two lines cross, one passes over the other, which shows as
+a gap in the line below (`─│─`); a `┼` is always a junction of one line. An
+edge that closes a cycle is drawn against the direction, with its arrowhead
+at the box it points at.
+
+With the cursor anywhere in the block, the whole block shows its source, as
+a code block with a band on every line and its fences. Moving out draws the
+diagram again. The diagram is virtual text: the text of the buffer is not
+changed, and the diagram takes no part in search, yank or line numbers. Its
+first row stands on the line of the opening fence, in a list or a block
+quote after the indentation and the quote bars.
+
+Anything rubric cannot draw stays a code block (|rubric-code|), with a short
+reason in place of the label on its opening line, whatever `code.label`
+says, for example `mermaid: line 3: edge labels are not supported yet`. That
+goes for other diagram types (`sequenceDiagram`, ...), a block that does not
+parse, and flowchart syntax that is not supported yet: other node shapes,
+edge labels, links other than `-->`, subgraphs, `direction`, styles and
+classes, `click`, `&`, front matter and self-loops. A diagram is drawn as a
+whole or not at all. The reason is written to the log (|rubric-log|) once
+for each text. With `code.enabled = false` such a block is left as text.
+
+A diagram wider than a window that wraps its lines would be torn apart, so
+it stays a code block there, without a reason. In a window with 'nowrap' it
+is drawn, and scrolls sideways with the text. This is decided again when
+'wrap' is set and when a window is resized.
+
+Drawing is immediate, and a drawn diagram is kept until the text of its
+block changes. See |rubric-config-mermaid|; `:checkhealth rubric` lists the
+supported diagram types.
 
                                                                *rubric-inline*
 Inline elements ~
@@ -410,6 +482,13 @@ Defaults: >lua
           jsonc = "json", docker = "dockerfile",
         },
       },
+      mermaid = {
+        enabled = true,
+        node_highlight = "RubricMermaidNode",
+        text_highlight = "RubricMermaidText",
+        edge_highlight = "RubricMermaidEdge",
+        hint_highlight = "RubricMermaidHint",
+      },
       emphasis = {
         enabled = true,
         italic = "RubricItalic",
@@ -425,9 +504,9 @@ Defaults: >lua
 Tables merge: `headings = { h1 = { glyph = "# " } }` changes the level 1
 glyph only. Lists, like `filetypes`, `bullets.glyphs` and
 `checkboxes.cycle`, replace the default. Each of `bullets`, `checkboxes`,
-`quotes`, `callouts`, `rules`, `code`, `emphasis`, `inline_code`, `links`
-and `images` has `enabled` (boolean, default `true`): with `false` the
-element is left as text.
+`quotes`, `callouts`, `rules`, `code`, `mermaid`, `emphasis`, `inline_code`,
+`links` and `images` has `enabled` (boolean, default `true`): with `false`
+the element is left as text (a Mermaid block: as a code block).
 
                                                     *rubric-config-log_level*
 log_level ~
@@ -549,6 +628,17 @@ code ~
         })
 <
 
+                                                      *rubric-config-mermaid*
+mermaid ~
+    Mermaid diagrams (|rubric-mermaid|):
+    • `enabled`: `false` leaves every `mermaid` block a code block, and
+      parses none.
+    • `node_highlight`: the highlight group of the boxes.
+    • `text_highlight`: the highlight group of the text in the boxes.
+    • `edge_highlight`: the highlight group of the lines and arrowheads.
+    • `hint_highlight`: the highlight group of the reason a diagram is not
+      drawn, over the band of the code block.
+
                                                       *rubric-config-emphasis*
 emphasis ~
     Italic, bold and struck-through text (|rubric-inline|):
@@ -661,17 +751,23 @@ another group, or give it a `bg`, to change how inline code stands out.
   RubricCalloutCaution      DiagnosticError          `[!CAUTION]`
   RubricCode                ColorColumn              code block band
   RubricCodeLabel           @label                   code block language
+  RubricMermaidNode         FloatBorder              diagram boxes
+  RubricMermaidText         Normal                   text in the boxes
+  RubricMermaidEdge         @punctuation.special     lines and arrowheads
+  RubricMermaidHint         DiagnosticHint           why one is not drawn
 
 A callout group colors the callout's glyph, its title and the bars of its
 quote. `RubricCode` gives the band its background; a foreground in it would
 show only where the code has no color of its own. The label is drawn in
-`RubricCodeLabel` over the band.
+`RubricCodeLabel` over the band, and so is `RubricMermaidHint`.
 
 ==============================================================================
 8. HEALTH                                                      *rubric-health*
 
 `:checkhealth rubric` checks the Neovim version, the tree-sitter parsers and
-the config, and shows the log file and the version.
+the config, and shows the log file and the version. Its `mermaid` section
+tells whether Mermaid diagrams are rendered (|rubric-config-mermaid|) and
+lists the supported diagram types.
 
 ==============================================================================
 9. LOG FILE                                                       *rubric-log*
