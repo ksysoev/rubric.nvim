@@ -1019,6 +1019,268 @@ T["undo"]["takes back a continuation and its text in one step"] = function()
   eq(helpers.notifications(child), {})
 end
 
+T["dot-repeat"] = MiniTest.new_set()
+
+T["dot-repeat"]["starts a new item again, as the line it is used on asks for"] = function()
+  local cases = {
+    { { "- a", "- b" }, { "o", "foo", "<Esc>", "G", "." }, { "- a", "- foo", "- b", "- foo" } },
+    { { "- a", "- b" }, { "O", "foo", "<Esc>", "G", "." }, { "- foo", "- a", "- foo", "- b" } },
+    { { "1. a", "2. b" }, { "o", "x", "<Esc>", ".", "." }, { "1. a", "2. x", "3. x", "4. x", "5. b" } },
+    { { "1. a", "2. b" }, { "O", "x", "<Esc>", "G", "." }, { "1. x", "2. a", "3. x", "4. b" } },
+    { { "- a", "", "> - [x] b" }, { "o", "x", "<Esc>", "G", "." }, { "- a", "- x", "", "> - [x] b", "> - [ ] x" } },
+    { { "> a", "", "* b" }, { "o", "x", "<Esc>", "G", "0", "." }, { "> a", "> x", "", "* b", "* x" } },
+    { { "- a" }, { "A", "<C-o>", "o", "x", "<Esc>", "." }, { "- a", "- x", "- x" } },
+    -- Text with a control character, and none.
+    { { "- a" }, { "o", "x", "<C-v>", "<Tab>", "y", "<Esc>", "." }, { "- a", "- x\ty", "- x\ty" } },
+    { { "- a" }, { "o", "<Esc>", "." }, { "- a", "- ", "- " } },
+    -- A count adds one item.
+    { { "- a" }, { "o", "x", "<Esc>", "3." }, { "- a", "- x", "- x" } },
+  }
+  for _, case in ipairs(cases) do
+    open(case[1])
+    child.type_keys(unpack(case[2]))
+    eq({ case[2], lines() }, { case[2], case[3] })
+    eq(mode(), "n")
+  end
+  eq(helpers.notifications(child), {})
+end
+
+T["dot-repeat"]["is one undo step and leaves registers and the last selection alone"] = function()
+  open({ "1. one", "2. two" })
+  child.fn.setreg('"', "kept")
+  child.type_keys("w", "v", "l", "<Esc>")
+  local selection = { child.fn.getpos("'<"), child.fn.getpos("'>") }
+  child.type_keys("o", "x", "<Esc>", ".")
+  eq(lines(), { "1. one", "2. x", "3. x", "4. two" })
+  eq(cursor(), { 3, 3 })
+  eq(child.fn.getreg('"'), "kept")
+  eq({ child.fn.getpos("'<"), child.fn.getpos("'>") }, selection)
+  child.type_keys("u")
+  eq(lines(), { "1. one", "2. x", "3. two" })
+  child.type_keys("u")
+  eq(lines(), { "1. one", "2. two" })
+end
+
+T["dot-repeat"]["adds a plain line where there is no item"] = function()
+  open({ "- a", "", "    text", "```", "- code", "```" })
+  child.o.autoindent = true
+  child.type_keys("o", "x", "<Esc>", "4G", ".", "7G", ".")
+  eq(lines(), { "- a", "- x", "", "    text", "    x", "```", "- code", "x", "```" })
+  child.o.autoindent = false
+  child.type_keys("4G", ".")
+  eq(lines()[5], "x")
+  eq(helpers.notifications(child), {})
+end
+
+T["dot-repeat"]["keeps a closed fold whole"] = function()
+  for key, expected in pairs({
+    o = { "- a", "- x", "- b", "- c", "- d", "x", "- e" },
+    O = { "- x", "- a", "x", "- b", "- c", "- d", "- e" },
+  }) do
+    open({ "- a", "- b", "- c", "- d", "- e" })
+    child.type_keys(key, "x", "<Esc>")
+    child.wo.foldmethod = "manual"
+    child.cmd("3,5fold")
+    -- In the fold, not on its first line and not in the first column.
+    child.api.nvim_win_set_cursor(0, { 4, 2 })
+    child.type_keys(".")
+    eq({ key, lines() }, { key, expected })
+    eq(child.wo.foldenable, true)
+    -- The fold is still closed, one line further down when the new one is above it.
+    local first = key == "O" and 4 or 3
+    eq({ child.fn.foldclosed(first), child.fn.foldclosedend(first) }, { first, first + 2 })
+  end
+end
+
+T["dot-repeat"]["works where InsertEnter is ignored or 'cpoptions' has E"] = function()
+  local cases = { "set cpoptions+=E", "set eventignore=InsertEnter", "set eventignore=all" }
+  if child.fn.exists("+eventignorewin") == 1 then
+    vim.list_extend(cases, { "setlocal eventignorewin=InsertEnter", "setlocal eventignorewin=all" })
+  end
+  for _, command in ipairs(cases) do
+    for _, selection in ipairs({ "inclusive", "exclusive" }) do
+      child.setup()
+      child.o.selection = selection
+      open({ "1. a", "2. b" })
+      child.fn.setreg('"', "kept")
+      child.cmd(command)
+      child.type_keys("o", "x", "<Esc>", ".")
+      eq({ command, lines() }, { command, { "1. a", "2. x", "3. x", "4. b" } })
+      eq(child.fn.getreg('"'), "kept")
+      child.type_keys("u")
+      eq({ command, lines() }, { command, { "1. a", "2. x", "3. b" } })
+      child.type_keys("u")
+      eq({ command, lines() }, { command, { "1. a", "2. b" } })
+    end
+  end
+end
+
+T["dot-repeat"]["runs no autocommands under :noautocmd, and keeps 'virtualedit'"] = function()
+  child.cmd("set virtualedit=block")
+  child.cmd("let g:n = 0 | autocmd InsertEnter * let g:n += 1")
+  open({ "- a" })
+  child.cmd([[execute "noautocmd normal ox\<Esc>"]])
+  child.cmd("noautocmd normal .")
+  eq(lines(), { "- a", "- x", "- x" })
+  eq(child.g.n, 0)
+  child.type_keys("o", "y", "<Esc>")
+  eq(lines(), { "- a", "- x", "- x", "- y" })
+  eq(child.g.n, 1)
+  eq(child.go.virtualedit, "block")
+  eq(child.lua_get([[vim.api.nvim_get_option_value("virtualedit", { scope = "local" })]]), "")
+end
+
+T["dot-repeat"]["is the built-in key in a buffer without the helpers"] = function()
+  for key, expected in pairs({
+    o = { { "if (x) {", "\tfoo", "}" }, { "1. x", "foo", "2. y" } },
+    O = { { "foo", "if (x) {", "}" }, { "foo", "1. x", "2. y" } },
+  }) do
+    open({ "- a" })
+    child.type_keys(key, "foo", "<Esc>")
+    open({ "if (x) {", "}" }, "text")
+    child.cmd("setlocal cindent shiftwidth=8 noexpandtab")
+    child.type_keys(".")
+    eq({ key, lines() }, { key, expected[1] })
+    child.type_keys("u")
+    eq({ key, lines() }, { key, { "if (x) {", "}" } })
+    open({ "1. x", "2. y" }, "text")
+    child.type_keys(".")
+    eq({ key, lines() }, { key, expected[2] })
+    -- Another rendered buffer has them.
+    open({ "* b" })
+    child.type_keys(".")
+    eq({ key, lines() }, { key, key == "o" and { "* b", "* foo" } or { "* foo", "* b" } })
+  end
+  eq(helpers.notifications(child), {})
+end
+
+T["dot-repeat"]["that fails keeps the text and adds no line later"] = function()
+  open({ "- a" })
+  child.type_keys("o", "x", "<Esc>")
+  child.bo.modifiable = false
+  pcall(child.type_keys, ".")
+  eq(mode(), "n")
+  eq(child.v.errmsg:match("E21"), "E21")
+  child.bo.modifiable = true
+  child.type_keys(".")
+  eq(lines(), { "- a", "- x", "- x" })
+  child.type_keys("A", "y", "<Esc>")
+  eq(lines(), { "- a", "- x", "- xy" })
+
+  -- The motion ran, but no Insert mode followed.
+  child.lua([[require("rubric.continue").motion(false)]])
+  child.type_keys("A", "z", "<Esc>")
+  eq(lines(), { "- a", "- x", "- xyz" })
+end
+
+T["dot-repeat"]["works from an autocommand"] = function()
+  child.lua([[
+    vim.api.nvim_create_autocmd("User", { pattern = "Keys", callback = function()
+      vim.cmd("normal ox\27")
+      vim.cmd("normal .")
+      vim.cmd("normal Oy\27")
+    end })
+  ]])
+  open({ "1. a", "2. b" })
+  child.cmd("doautocmd User Keys")
+  eq(lines(), { "1. a", "2. x", "3. y", "4. x", "5. b" })
+  -- Nothing is left for the next insert.
+  child.type_keys("G", "A", "z", "<Esc>")
+  eq(lines(), { "1. a", "2. x", "3. y", "4. x", "5. bz" })
+end
+
+T["dot-repeat"]["keeps a repeated Backspace in the new line"] = function()
+  for _, keys in ipairs({ { "<BS>", "<BS>" }, { "<C-u>" }, { "<C-w>", "<C-w>", "<C-w>" } }) do
+    for _, event in ipairs({ "", "InsertLeave" }) do
+      child.o.eventignore = ""
+      child.o.backspace = "indent,eol,start"
+      open({ "- a", "", "hello" })
+      child.type_keys("o", unpack(keys))
+      child.type_keys("foo", "<Esc>")
+      child.o.eventignore = event
+      child.type_keys("G", ".")
+      local after = lines()
+      eq({ keys, after[#after - 1], after[#after] }, { keys, "hello", "foo" })
+      eq(child.o.backspace, "indent,eol,start")
+    end
+  end
+  -- On an item with a shorter marker too.
+  child.o.eventignore = ""
+  open({ "> - a", "", "- b" })
+  child.type_keys("o", "<BS>", "<BS>", "<BS>", "<BS>", "foo", "<Esc>", "G", ".")
+  eq(lines(), { "> - a", "foo", "", "- b", "foo" })
+  -- A typed one may join the lines.
+  open({ "- a" })
+  child.type_keys("o", "<BS>", "<BS>", "<BS>", "b", "<Esc>")
+  eq(lines(), { "- ab" })
+end
+
+T["dot-repeat"]["follows the buffer rubric renders and the mappings of the <Plug>"] = function()
+  open({ "- a" })
+  child.type_keys("o", "x", "<Esc>")
+  child.cmd("Rubric disable")
+  child.type_keys(".")
+  eq(lines(), { "- a", "- x", "x" })
+
+  -- A mapping that calls the <Plug> from a function, in two buffers.
+  local function map()
+    child.lua([[
+      vim.keymap.set("n", "o", function()
+        return "<Plug>(rubric-list-below)"
+      end, { buffer = true, expr = true, remap = true })
+    ]])
+  end
+  open({ "- a" })
+  map()
+  child.type_keys("o", "q", "<Esc>")
+  open({ "- b" })
+  map()
+  child.type_keys(".")
+  eq(lines(), { "- b", "- q" })
+  -- In a buffer rubric does not render it holds for the buffer the key was used in.
+  open({ "- c" }, "text")
+  map()
+  child.type_keys("o", "r", "<Esc>", ".")
+  eq(lines(), { "- c", "- r", "- r" })
+  eq(helpers.notifications(child), {})
+end
+
+T["dot-repeat"]["on a plain line keeps the last selection and leaves no indentation"] = function()
+  child.o.autoindent = true
+  for _, key in ipairs({ "v", "V", "<C-v>" }) do
+    open({ "- a", "", "some text", "more text", "", "    foo" })
+    child.type_keys("o", "x", "<Esc>", "4G", "0", "l", key, "j", "l", "<Esc>", "gg", "2j", ".")
+    eq(lines(), { "- a", "- x", "", "x", "some text", "more text", "", "    foo" })
+    eq(cursor(), { 4, 0 })
+    -- The selected text moved down one line, and is selected again in the same way.
+    child.type_keys("gv")
+    eq(mode(), vim.keycode(key))
+    eq({ child.fn.line("v"), child.fn.line(".") }, { 5, 6 })
+    -- A linewise selection has no columns.
+    if key ~= "V" then
+      eq({ child.fn.col("v"), child.fn.col(".") }, { 2, 3 })
+    end
+    child.type_keys("<Esc>")
+  end
+
+  open({ "- a", "", "    foo" })
+  child.type_keys("o", "<Esc>", "G", ".")
+  eq(lines(), { "- a", "- ", "", "    foo", "" })
+  child.type_keys("u")
+  eq(lines(), { "- a", "- ", "", "    foo" })
+end
+
+T["dot-repeat"]["after Enter repeats only the text"] = function()
+  open({ "- a", "- b" })
+  child.type_keys("A", "<CR>", "foo", "<Esc>", "G", ".")
+  eq(lines(), { "- a", "- foo", "- bfoo" })
+
+  -- In an insert that `o` started too.
+  open({ "- a" })
+  child.type_keys("o", "x", "<CR>", "y", "<Esc>", ".")
+  eq(lines(), { "- a", "- x", "- y", "- xy" })
+end
+
 T["keymaps"] = MiniTest.new_set()
 
 T["keymaps"]["false turns each key off"] = function()
