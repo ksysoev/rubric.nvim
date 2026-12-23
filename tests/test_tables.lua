@@ -260,6 +260,16 @@ T["width"]["puts the padding of a cell before the glyph of a link it starts with
   eq(screen_rows(8, 8), { "│ ↗ first     │  漢字  │" })
 end
 
+T["width"]["counts a NUL byte before the table as the two columns it is shown in"] = function()
+  child.api.nvim_buf_set_lines(0, 0, -1, false, { "\0 | a | b |", "   |---|---|", "", "text" })
+  child.api.nvim_win_set_cursor(0, { 4, 0 })
+  child.bo.filetype = "markdown"
+  helpers.wait(child, "#vim.api.nvim_buf_get_extmarks(0, vim.api.nvim_get_namespaces().rubric, 0, -1, {}) > 0")
+  -- The table starts at column 3 of the screen: after `^@ `.
+  eq(vim.tbl_contains(marks(0), "above [   ][┌───┬───┐]" .. BORDER), true)
+  eq(helpers.notifications(child), {})
+end
+
 T["width"]["does not change with the cursor's row"] = function()
   open(INLINE, 1)
   local header = marks(2)

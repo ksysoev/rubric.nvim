@@ -278,6 +278,18 @@ T["fenced blocks"]["draw no error for an unclosed or an empty block"] = function
   expect_no_errors()
 end
 
+T["fenced blocks"]["are drawn with a NUL byte in a line"] = function()
+  buffer({ "text", "", "```lua", "local x = '\0'", "```", "", "```lua", "y = 1", "```" })
+  wait_marks()
+  local fence = { band = full_band(0), hidden = { 0, 6 }, label = { col = 0, text = "lua", hl = LABEL_HL } }
+  eq(parts(2), fence)
+  eq(parts(3), { band = full_band(0) })
+  eq(parts(4), { band = full_band(0), hidden = { 0, 3 } })
+  -- The other blocks too.
+  eq(parts(6), fence)
+  expect_no_errors()
+end
+
 T["width"] = MiniTest.new_set()
 
 T["width"]["full reaches the right edge of every window"] = function()
@@ -318,6 +330,16 @@ T["width"]["block ends at the longest line of the block"] = function()
   eq(parts(8), { band = band(8) })
   eq(parts(9).padding, pad(3, 8))
   helpers.expect_screenshot(child)
+end
+
+T["width"]["block counts a NUL byte as the two columns it is shown in"] = function()
+  setup({ code = { width = "block" } })
+  buffer({ "text", "", "```", "a\0b", "123456", "```" })
+  wait_marks()
+  -- `a^@b` is 4 of the block's 6 columns.
+  eq(parts(3).padding, { col = 3, chunks = { { "  ", "RubricCode" } } })
+  eq(parts(4).padding, nil)
+  expect_no_errors()
 end
 
 T["width"]["block pads the cursor line by its original text"] = function()
@@ -1048,6 +1070,16 @@ T["syntax fallback"]["colors a block in a list or a quote at its columns"] = fun
   -- A fence indented at the top level: its lines lose that indentation, when they have it.
   eq(colors(16), { { 2, 5, "pythonStatement" }, { 6, 7, "pythonFunction" } })
   eq(colors(17), { { 0, 3, "pythonStatement" }, { 4, 5, "pythonFunction" } })
+  expect_no_errors()
+end
+
+T["syntax fallback"]["colors a line with a NUL byte at its columns"] = function()
+  buffer({ "text", "", "> ```python", "> s = '\0' # hi", "> ```" })
+  wait_colors(3)
+  local found = colors(3)
+  -- The comment, after the NUL: `> s = '\0' ` is 10 bytes.
+  eq(found[#found], { 10, 14, "pythonComment" })
+  eq(parts(3).band, full_band(2))
   expect_no_errors()
 end
 
