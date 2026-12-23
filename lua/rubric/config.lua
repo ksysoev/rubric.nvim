@@ -76,6 +76,13 @@ local M = {}
 ---@field syntax_fallback boolean color a block whose language has no parser with Vim's regex syntax
 ---@field aliases table<string, string|false> info-string language to tree-sitter parser; false removes a default
 
+---@class rubric.config.Mermaid
+---@field enabled boolean draw the Mermaid diagrams rubric supports as text
+---@field node_highlight string highlight group of the boxes
+---@field text_highlight string highlight group of the text in the boxes
+---@field edge_highlight string highlight group of the lines and arrowheads
+---@field hint_highlight string highlight group of the reason a diagram is not drawn
+
 ---@class rubric.config.Emphasis
 ---@field enabled boolean render emphasis
 ---@field italic string highlight group of `*text*` and `_text_`
@@ -134,6 +141,7 @@ local M = {}
 ---@field callouts rubric.config.Callouts GitHub callouts (`> [!NOTE]`)
 ---@field rules rubric.config.Rules horizontal rules
 ---@field code rubric.config.Code fenced and indented code blocks
+---@field mermaid rubric.config.Mermaid Mermaid diagrams, drawn as text
 ---@field emphasis rubric.config.Emphasis italic, bold and strikethrough text
 ---@field inline_code rubric.config.InlineCode inline code
 ---@field links rubric.config.Links links, reference links and autolinks
@@ -206,6 +214,13 @@ M.defaults = {
       jsonc = "json",
       docker = "dockerfile",
     },
+  },
+  mermaid = {
+    enabled = true,
+    node_highlight = "RubricMermaidNode",
+    text_highlight = "RubricMermaidText",
+    edge_highlight = "RubricMermaidEdge",
+    hint_highlight = "RubricMermaidHint",
   },
   emphasis = {
     enabled = true,
@@ -460,6 +475,13 @@ M.schema["code.aliases.*"] = {
   type = validate_alias,
   desc = "the name of a tree-sitter parser, or false to remove the alias",
 }
+
+M.schema.mermaid = { type = validate_options, desc = OPTIONS_DESC }
+M.schema["mermaid.enabled"] = { type = "boolean" }
+M.schema["mermaid.node_highlight"] = { type = "string" }
+M.schema["mermaid.text_highlight"] = { type = "string" }
+M.schema["mermaid.edge_highlight"] = { type = "string" }
+M.schema["mermaid.hint_highlight"] = { type = "string" }
 
 M.schema.emphasis = { type = validate_options, desc = OPTIONS_DESC }
 M.schema["emphasis.enabled"] = { type = "boolean" }

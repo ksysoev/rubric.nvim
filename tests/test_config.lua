@@ -209,6 +209,31 @@ T["setup()"]["merges the code block options"] = function()
   eq(helpers.notifications(child), {})
 end
 
+T["setup()"]["defaults of the Mermaid options"] = function()
+  eq(child.lua_get('require("rubric.config").get().mermaid'), {
+    enabled = true,
+    node_highlight = "RubricMermaidNode",
+    text_highlight = "RubricMermaidText",
+    edge_highlight = "RubricMermaidEdge",
+    hint_highlight = "RubricMermaidHint",
+  })
+end
+
+T["setup()"]["merges the Mermaid options"] = function()
+  local config = child.lua([[
+      require("rubric").setup({ mermaid = { enabled = false, edge_highlight = "Comment" } })
+      return require("rubric.config").get()
+    ]])
+  eq(config.mermaid, {
+    enabled = false,
+    node_highlight = "RubricMermaidNode",
+    text_highlight = "RubricMermaidText",
+    edge_highlight = "Comment",
+    hint_highlight = "RubricMermaidHint",
+  })
+  eq(helpers.notifications(child), {})
+end
+
 T["setup()"]["rejects an alias whose name Neovim cannot look up"] = function()
   local res = setup({ code = { aliases = { ["c++"] = "cpp" } } })
   eq(res.ok, nil)
@@ -239,6 +264,7 @@ T["setup()"]["rejects a list where a table of options is expected and keeps the 
     { name = "rules", opts = { rules = { "x" } }, path = "rules" },
     { name = "code", opts = { code = { "x" } }, path = "code" },
     { name = "code.aliases", opts = { code = { aliases = { "bash" } } }, path = "code.aliases" },
+    { name = "mermaid", opts = { mermaid = { "x" } }, path = "mermaid" },
     { name = "emphasis", opts = { emphasis = { "x" } }, path = "emphasis" },
     { name = "inline_code", opts = { inline_code = { "x" } }, path = "inline_code" },
     { name = "links", opts = { links = { "x" } }, path = "links" },
@@ -553,6 +579,43 @@ T["validate()"]["checks the code block options"] = function()
   end
 
   eq(validate({ code = { icon = true, aliases = { sh = "bash" } } }).unknown, { "code.icon" })
+end
+
+T["validate()"]["checks the Mermaid options"] = function()
+  local function validate(opts)
+    return child.lua(
+      [[
+        local ok, err, unknown = require("rubric.config").validate(...)
+        return { ok = ok, err = err, unknown = unknown }
+      ]],
+      { opts }
+    )
+  end
+
+  local invalid = {
+    { mermaid = true },
+    { mermaid = { enabled = "yes" } },
+    { mermaid = { node_highlight = 1 } },
+    { mermaid = { text_highlight = false } },
+    { mermaid = { edge_highlight = {} } },
+    { mermaid = { hint_highlight = 0 } },
+  }
+  for _, opts in ipairs(invalid) do
+    local res = validate(opts)
+    eq({ opts, res.ok }, { opts, false })
+    eq(res.unknown, {})
+  end
+  expect_contains(validate({ mermaid = { enabled = "yes" } }).err, "mermaid.enabled")
+
+  local valid = {
+    { mermaid = {} },
+    { mermaid = { enabled = false } },
+    { mermaid = { node_highlight = "A", text_highlight = "B", edge_highlight = "C", hint_highlight = "D" } },
+  }
+  for _, opts in ipairs(valid) do
+    eq(validate(opts), { ok = true, unknown = {} })
+  end
+  eq(validate({ mermaid = { theme = "dark" } }).unknown, { "mermaid.theme" })
 end
 
 T["validate()"]["returns ok, the first error and the unknown paths"] = function()

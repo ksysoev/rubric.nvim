@@ -4,10 +4,11 @@
 --- is rendered again when it is loaded again (`on_loaded()`). A rendered buffer is drawn
 --- again when its text changes (after DEBOUNCE_MS; whoever changes it, also while another buffer
 --- is current, and when it is read again from its file), when the cursor moves to another line,
---- when a window showing it scrolls or is resized, when 'wrap' is set or the width its lines wrap
---- at changes otherwise (a table is drawn or not by it), and when the current window changes or
---- shows the buffer anew (the cursor line of the current window is the one that shows its original
---- text). See |rubric-activation|.
+--- when a window showing it scrolls or is resized, when 'wrap' or another option that changes
+--- what fits a window is set, or the width its lines wrap at changes otherwise (a table or a
+--- Mermaid diagram is drawn or not by it), and when the current window changes or shows the
+--- buffer anew (the cursor line of the current window is the one that shows its original text).
+--- See |rubric-activation|.
 --- A rendered buffer also loses the conceals of Neovim's own Markdown highlighting
 --- (lua/rubric/conceals.lua), until it is detached.
 
@@ -174,6 +175,32 @@ local function render_visible()
   end
 end
 
+---The options whose value in one window, or for all of Neovim, changes what is drawn in others:
+---a global one and one that is global unless a window has its own.
+---@type table<string, boolean>
+local SHARED_OPTIONS = { ambiwidth = true, listchars = true }
+
+local options_pending = false
+
+---An option that changes what fits a window was set: draw the rendered buffers again, once for
+---all the options set at a time. Later, not now: while an option of another window is set
+---(`vim.wo[win]`), Neovim makes that window the current one for a moment, and a draw would take
+---its cursor for the one that reveals a line. Nothing is drawn for an option of a window that
+---shows no rendered buffer, unless only the global value is set (the window is not known then).
+---@param option string
+local function on_option_set(option)
+  local buf = vim.api.nvim_win_get_buf(vim.api.nvim_get_current_win())
+  local everywhere = SHARED_OPTIONS[option] or vim.v.option_command == "setglobal"
+  if options_pending or not (everywhere or attached[buf]) then
+    return
+  end
+  options_pending = true
+  vim.schedule(function()
+    options_pending = false
+    render_visible()
+  end)
+end
+
 ---Windows in a WinScrolled or WinResized event (`v:event` keys that are window ids).
 local function event_windows()
   local wins = {}
@@ -333,27 +360,32 @@ local function create_global_autocmds()
       parsed_generation[args.buf] = nil
     end,
   })
-  -- A table is drawn only where it fits a window that wraps its lines: decide again. Later, not
-  -- now: while the option of another window is set, that window is the current one, and the
-  -- cursor line of the real current window would be drawn as any other.
-  vim.api.nvim_create_autocmd("OptionSet", {
-    group = global_group,
-    pattern = "wrap",
-    callback = function()
-      -- The window whose option is set is the current one, unless only the global value is.
-      local win = vim.v.option_command ~= "setglobal" and vim.api.nvim_get_current_win() or nil
-      vim.schedule(function()
-        if not win then
-          render_visible()
-        elseif vim.api.nvim_win_is_valid(win) then
-          render(vim.api.nvim_win_get_buf(win))
-        end
-      end)
-    end,
-  })
   add("ColorScheme", function()
     require("rubric.highlights").setup()
   end)
+  -- What fits a window depends on 'wrap', on the columns beside the text and on the cell 'list'
+  -- shows at the end of a line: a table, and a Mermaid diagram wider than the window's text
+  -- area, is drawn only where it fits a window that wraps its lines. And no diagram is drawn
+  -- while 'ambiwidth' makes its glyphs two cells wide. (A sign column that appears by itself
+  -- sets no option: watch_limit() sees the width change when the window is drawn.)
+  vim.api.nvim_create_autocmd("OptionSet", {
+    group = global_group,
+    pattern = {
+      "wrap",
+      "ambiwidth",
+      "number",
+      "relativenumber",
+      "numberwidth",
+      "signcolumn",
+      "foldcolumn",
+      "statuscolumn",
+      "list",
+      "listchars",
+    },
+    callback = function(args)
+      on_option_set(args.match)
+    end,
+  })
 end
 
 ---Register the aliases of code block languages and forget which languages have a parser: one
