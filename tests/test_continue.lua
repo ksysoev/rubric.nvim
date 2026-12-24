@@ -221,6 +221,127 @@ T["Enter"]["renumbers the items after the new one, in that list only"] = functio
   eq(helpers.notifications(child), {})
 end
 
+T["Enter"]["keeps nested lines in an item whose number gets longer"] = function()
+  -- Enter at the end of line 1 makes `9.` the tenth item. The lines after it, before and after.
+  local cases = {
+    { { "   - nested" }, { "    - nested" } },
+    -- All the lines of the item move, blank ones and those not in it do not.
+    {
+      { "   text", "", "   - n", "     - deep", "  lazy", "", "10. c", "    - in c", "", "text", "   more" },
+      { "    text", "", "    - n", "      - deep", "  lazy", "", "11. c", "    - in c", "", "text", "   more" },
+    },
+    { { "   ```make", "   a:", "   \tb", "   ```" }, { "    ```make", "    a:", "    \tb", "    ```" } },
+    { { "   > quote" }, { "    > quote" } },
+    -- Lines that are still in the item stay.
+    { { "    - four", "        - deep" }, { "    - four", "        - deep" } },
+    { { "    1. four", "       text" }, { "    1. four", "       text" } },
+    { { "\t- tab", "\t\t- deep" }, { "\t- tab", "\t\t- deep" } },
+    -- Indented code would become text.
+    { { "", "       code" }, { "", "        code" } },
+    { { "", "    text", "", "       code" }, { "", "     text", "", "        code" } },
+    { { "    > - q", "", "       code" }, { "     > - q", "", "        code" } },
+    { { "    10. n", "", "       code" }, { "     10. n", "", "        code" } },
+    { { "", "       \tcode" }, { "", "       \tcode" } },
+    -- A paragraph goes on without indentation, and the item with it. Other lines end the item.
+    { { "text", "   - n" }, { "text", "    - n" } },
+    { { "<https://example.com>", "   - n" }, { "<https://example.com>", "    - n" } },
+    { { "# H", "   more" }, { "# H", "   more" } },
+    { { "<div>", "   more" }, { "<div>", "   more" } },
+    { { "10.", "   - n" }, { "10.", "   - n" } },
+    { { "   # H", "text", "   - n" }, { "    # H", "text", "   - n" } },
+    { { "   ```", "   x", "   ```", "text", "   - n" }, { "    ```", "    x", "    ```", "text", "   - n" } },
+    { { "   - ", "text", "   - n" }, { "    - ", "text", "   - n" } },
+    { { "text", "", "text", "   more" }, { "text", "", "text", "   more" } },
+    { { "- x", "   more" }, { "- x", "   more" } },
+    { { "", "  para", "", "   more" }, { "", "  para", "", "   more" } },
+    { { "  - x", "    - y" }, { "  - x", "    - y" } },
+    { { "   ```", "  text", "   more" }, { "    ```", "  text", "   more" } },
+    -- A list marker in a code block is code.
+    { { "   ~~~", "   - a", "  b" }, { "    ~~~", "    - a", "  b" } },
+  }
+  for _, case in ipairs(cases) do
+    local before = vim.list_extend({ "8. a", "9. b" }, case[1])
+    open(before)
+    child.type_keys("A", "<CR>", "<Esc>")
+    eq({ case[1], lines() }, { case[1], vim.list_extend({ "8. a", "9. ", "10. b" }, case[2]) })
+    child.type_keys("u")
+    eq(lines(), before)
+  end
+
+  local lists = {
+    { { "8) a", "9) b", "   - n" }, { "8) a", "9) ", "10) b", "    - n" } },
+    { { "8.  a", "9.  b", "    - n" }, { "8.  a", "9.  ", "10.  b", "     - n" } },
+    -- The content of an item that starts with an empty line is one column after the marker.
+    { { "8. a", "9.   ", "   - n" }, { "8. a", "9. ", "10.   ", "    - n" } },
+    { { "> 8. a", "> 9. b", ">    - n", ">    > q" }, { "> 8. a", "> 9. ", "> 10. b", ">     - n", ">     > q" } },
+    { { "98. a", "99. b", "    - n" }, { "98. a", "99. ", "100. b", "     - n" } },
+    { { "08. a", "09. b", "    - n" }, { "08. a", "09. ", "10. b", "    - n" } },
+    -- A list or a code block that starts on the line of the item moves with it.
+    { { "8. a", "9. - b", "     - c" }, { "8. a", "9. ", "10. - b", "      - c" } },
+    { { "8. a", "9. ```make", "   \tb", "   ```" }, { "8. a", "9. ", "10. ```make", "    \tb", "    ```" } },
+    { { "8. a", "9. 1. b", "\t\t- c" }, { "8. a", "9. ", "10. 1. b", "\t\t - c" } },
+    -- The lines of a list indented with tabs keep their levels.
+    { { "98. a", "99. b", "\t10. n", "\t\t- m" }, { "98. a", "99. ", "100. b", "\t 10. n", "\t\t - m" } },
+    -- The content stays at the tab stop, which is counted from the start of the line.
+    { { "> 98. a", "> 99.\tb", ">       - n" }, { "> 98. a", "> 99. ", "> 100.\tb", ">       - n" } },
+    { { "> 8. a", "> 9. b", ">\t - n" }, { "> 8. a", "> 9. ", "> 10. b", ">\t  - n" } },
+    { { "> 8. a", "> 9. b", ">\t\t- n" }, { "> 8. a", "> 9. ", "> 10. b", ">\t\t- n" } },
+    -- A blank line ends a quote.
+    { { "> 8. a", "> 9. b", "", ">    - n" }, { "> 8. a", "> 9. ", "> 10. b", "", ">    - n" } },
+    -- A list numbered lazily, and a number that gets shorter.
+    { { "9. a", "1. b", "   - n" }, { "9. a", "10. ", "11. b", "    - n" } },
+    { { "1. a", "10. b", "    - n" }, { "1. a", "2. ", "3. b", "    - n" } },
+  }
+  for _, case in ipairs(lists) do
+    open(case[1])
+    child.type_keys("A", "<CR>", "<Esc>")
+    eq({ case[1], lines() }, case)
+  end
+  eq(helpers.notifications(child), {})
+end
+
+T["Enter"]["keeps the lines that a new item takes over in it"] = function()
+  local before = { "9. one two", "   - n", "10. c", "    - m" }
+  open(before)
+  child.type_keys("A", "<CR>", "new", "<Esc>")
+  eq(lines(), { "9. one two", "10. new", "    - n", "11. c", "    - m" })
+  -- `- n` is an item of a list in the second item, as the parser reads it.
+  eq(
+    child.lua([[
+      vim.treesitter.get_parser(0, "markdown"):parse(true)
+      local node = vim.treesitter.get_node({ bufnr = 0, pos = { 2, 6 }, lang = "markdown" })
+      local rows = {}
+      while node do
+        if node:type() == "list_item" then
+          rows[#rows + 1] = (node:start())
+        end
+        node = node:parent()
+      end
+      return rows
+    ]]),
+    { 2, 1 }
+  )
+  child.type_keys("u")
+  eq(lines(), before)
+
+  -- The text of the new item is typed next: a line without indentation goes on it.
+  open({ "9. a", "text", "   - n" })
+  child.type_keys("A", "<CR>", "new", "<Esc>")
+  eq(lines(), { "9. a", "10. new", "text", "    - n" })
+
+  -- A split.
+  open(before)
+  child.api.nvim_win_set_cursor(0, { 1, 6 })
+  child.type_keys("i", "<CR>", "<Esc>")
+  eq(lines(), { "9. one", "10. two", "    - n", "11. c", "    - m" })
+
+  -- An empty nested item that moves one level out.
+  open({ "9. a", "   - ", "   - n" })
+  child.type_keys("j", "A", "<CR>", "new", "<Esc>")
+  eq(lines(), { "9. a", "10. new", "    - n" })
+  eq(helpers.notifications(child), {})
+end
+
 T["Enter"]["continues a block quote"] = function()
   local cases = {
     { "> text", "> " },
@@ -454,6 +575,21 @@ T["o and O"]["renumber the items after the new one"] = function()
   eq(lines(), { "1. a", "2. ", "3. b", "4. c", "", "text", "1. ", "2. other" })
   child.type_keys("3G", "O", "<Esc>")
   eq(lines(), { "1. a", "2. ", "3. ", "4. b", "5. c", "", "text", "1. ", "2. other" })
+  eq(helpers.notifications(child), {})
+end
+
+T["o and O"]["keep nested lines in an item whose number gets longer"] = function()
+  open({ "9. a", "   - n" })
+  child.type_keys("o", "new", "<Esc>")
+  eq(lines(), { "9. a", "10. new", "    - n" })
+  child.type_keys("u")
+  eq(lines(), { "9. a", "   - n" })
+  child.type_keys("gg", "O", "new", "<Esc>")
+  eq(lines(), { "9. new", "10. a", "    - n" })
+  child.type_keys("u")
+  eq(lines(), { "9. a", "   - n" })
+  child.type_keys("gg", ".")
+  eq(lines(), { "9. new", "10. a", "    - n" })
   eq(helpers.notifications(child), {})
 end
 

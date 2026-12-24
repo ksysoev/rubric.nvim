@@ -59,8 +59,9 @@ Editing:
 - Enter in Insert mode, and `o` and `O` in Normal mode, continue the list item or block quote of the cursor line: the
   same indentation and marker, the next number for an ordered item, an empty `[ ]` for a task item. Enter in the
   text of an item splits it. Enter on an empty item ends the list, or moves a nested item one level out. The ordered
-  items after a new one are renumbered. A continuation and its text are one undo step, and `.` repeats one made with
-  `o` or `O` (not one made with Enter).
+  items after a new one are renumbered. Where a number gets longer (`9.` to `10.`), the lines nested in the item are
+  indented to stay in it. A continuation and its text are one undo step, and `.` repeats one made with `o` or `O`
+  (not one made with Enter).
 - Outside lists and quotes, and in fenced code blocks, the three keys do what they do without rubric. Enter still
   accepts the selected entry of the popup menu, and a global mapping another plugin has on Enter (autopairs) still
   runs where rubric has nothing to do. A buffer-local mapping of a key is used instead of rubric's. Turn the keys off
