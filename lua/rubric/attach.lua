@@ -7,9 +7,10 @@
 --- again when its text changes (after DEBOUNCE_MS; whoever changes it, also while another buffer
 --- is current, and when it is read again from its file), when the cursor moves to another line,
 --- when a window showing it scrolls or is resized, when 'wrap' or another option that changes
---- what fits a window is set, or the width its lines wrap at changes otherwise (a table or a
---- Mermaid diagram is drawn or not by it), and when the current window changes or shows the
---- buffer anew (the cursor line of the current window is the one that shows its original text).
+--- what fits a window is set, or 'tabstop' or another one that changes how wide the text is, or
+--- the width its lines wrap at changes otherwise (a table or a Mermaid diagram is drawn or not by
+--- it), and when the current window changes or shows the buffer anew (the cursor line of the
+--- current window is the one that shows its original text).
 --- See |rubric-activation|.
 --- A rendered buffer also loses the conceals of Neovim's own Markdown highlighting
 --- (lua/rubric/conceals.lua for tree-sitter, lua/rubric/legacy_conceals.lua for the syntax file),
@@ -270,15 +271,16 @@ end
 ---The options whose value in one window, or for all of Neovim, changes what is drawn in others:
 ---a global one and one that is global unless a window has its own.
 ---@type table<string, boolean>
-local SHARED_OPTIONS = { ambiwidth = true, listchars = true }
+local SHARED_OPTIONS = { ambiwidth = true, emoji = true, listchars = true }
 
 local options_pending = false
 
----An option that changes what fits a window was set: draw the rendered buffers again, once for
----all the options set at a time. Later, not now: while an option of another window is set
+---An option that changes what fits a window, or how wide the text is, was set: draw the rendered
+---buffers again, once for all the options set at a time. Later, not now: while an option of another window is set
 ---(`vim.wo[win]`), Neovim makes that window the current one for a moment, and a draw would take
----its cursor for the one that reveals a line. Nothing is drawn for an option of a window that
----shows no rendered buffer, unless only the global value is set (the window is not known then).
+---its cursor for the one that reveals a line. (An option of another buffer, `vim.bo[buf]`, is set
+---with a window showing that buffer as the current one.) Nothing is drawn for an option of a window
+---that shows no rendered buffer, unless only the global value is set (the window is not known then).
 ---@param option string
 local function on_option_set(option)
   local buf = vim.api.nvim_win_get_buf(vim.api.nvim_get_current_win())
@@ -620,6 +622,8 @@ local function create_global_autocmds()
   -- area, is drawn only where it fits a window that wraps its lines. And no diagram is drawn
   -- while 'ambiwidth' makes its glyphs two cells wide. (A sign column that appears by itself
   -- sets no option: watch_limit() sees the width change when the window is drawn.)
+  -- The widths of the text, which the padding of code blocks and tables goes by, depend on the
+  -- tab stops, 'ambiwidth' and 'emoji'.
   vim.api.nvim_create_autocmd("OptionSet", {
     group = global_group,
     pattern = {
@@ -633,6 +637,9 @@ local function create_global_autocmds()
       "statuscolumn",
       "list",
       "listchars",
+      "tabstop",
+      "vartabstop",
+      "emoji",
     },
     callback = function(args)
       on_option_set(args.match)
