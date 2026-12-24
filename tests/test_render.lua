@@ -552,7 +552,8 @@ T["draws once for the renders asked for while it parses"] = function()
     end
   ]])
   eq(child.lua_get("_G.draws"), 0)
-  eq(child.lua_get("_G.release()"), 3)
+  -- The later ones wait for the parse of the first.
+  eq(child.lua_get("_G.release()"), 1)
   helpers.wait(child, "#_G.done > 0")
   eq(child.lua_get("_G.draws"), 1)
   eq(child.lua_get("_G.done"), { 3 })
@@ -582,6 +583,145 @@ T["draws the rows the window shows when it moved during the parse"] = function()
   ]])
   helpers.wait(child, "_G.done")
   eq(#helpers.marks_on(child, 590) > 0, true)
+end
+
+-- 600 rows, each a list item with a link after text long enough for a parse to stop in the middle of
+-- it; Neovim's own highlighting, which parses too, is off.
+local function open_links()
+  local path = child.lua_get("vim.fn.tempname() .. '.md'")
+  local lines = {}
+  for index = 1, 600 do
+    -- Another text at the end: a parse that went on in the wrong line would not go unnoticed.
+    local text = (index <= 300 and "**bold** `code` " or "`co` **bolder** "):rep(12)
+    lines[index] = "- " .. text .. ("[link %d](https://example.com/%d)"):format(index, index)
+  end
+  child.fn.writefile(lines, path)
+  child.o.wrap = false
+  helpers.edit(child, path)
+  helpers.wait(child, has_marks_on(0, 1))
+end
+
+-- The rows from `first` to `last` (0-based, inclusive) that lack marks of a line of
+-- open_links(): the highlights of its 24 spans and the glyph of its link.
+local function rows_with_other_marks(first, last)
+  local rows = {}
+  for row = first, last do
+    local glyph, spans = 0, 0
+    for _, mark in ipairs(helpers.marks_on(child, row)) do
+      if mark.virt_text and mark.virt_text[1][2] == "RubricLink" then
+        glyph = glyph + 1
+      elseif mark.hl_group == "RubricBold" or mark.hl_group == "RubricInlineCode" then
+        spans = spans + 1
+      end
+    end
+    if glyph ~= 1 or spans ~= 24 then
+      rows[#rows + 1] = row
+    end
+  end
+  return rows
+end
+
+T["draws every row when Neovim's parser is suspended in a parse"] = function()
+  open_links()
+  for steps = 1, 6 do
+    -- As Neovim's highlighter parses: stopped in the middle of a line, for the draw of other rows.
+    child.lua(
+      [[
+        local parser = vim.treesitter.get_parser(0, "markdown")
+        parser:parse({ 0, 100 })
+        parser:children().markdown_inline:invalidate(true)
+        _G.resume = coroutine.wrap(function()
+          parser:_parse({ 0, 100 }, { timeout = 1 })
+          return true
+        end)
+        for _ = 1, ... do
+          _G.resume()
+        end
+      ]],
+      { steps }
+    )
+    child.cmd("normal! G")
+    helpers.wait(child, has_marks_on(0, 590))
+    eq(rows_with_other_marks(490, 598), {})
+    child.lua("while _G.resume() ~= true do end")
+    child.cmd("normal! gg")
+    helpers.wait(child, has_marks_on(0, 1))
+    eq(rows_with_other_marks(1, 100), {})
+  end
+end
+
+T["runs one parse at a time"] = function()
+  open_links()
+  -- Every parse takes a while: count those that run at once.
+  child.lua([[
+    local LanguageTree = require("vim.treesitter.languagetree")
+    local parse = LanguageTree.parse
+    _G.running, _G.most, _G.parses = 0, 0, 0
+    LanguageTree.parse = function(self, range, on_parse)
+      if not on_parse then
+        return parse(self, range)
+      end
+      _G.running, _G.parses = _G.running + 1, _G.parses + 1
+      _G.most = math.max(_G.most, _G.running)
+      vim.defer_fn(function()
+        parse(self, range, function(...)
+          _G.running = _G.running - 1
+          on_parse(...)
+        end)
+      end, 20)
+    end
+  ]])
+  child.type_keys("j", "j", "G")
+  helpers.wait(child, has_marks_on(0, 590))
+  eq(rows_with_other_marks(490, 598), {})
+  eq(child.lua_get("_G.most"), 1)
+end
+
+T["draws a file whose code block language is broken"] = function()
+  -- As a query that does not match the parser of its language.
+  child.lua([[
+    local LanguageTree = require("vim.treesitter.languagetree")
+    local new = LanguageTree.new
+    LanguageTree.new = function(source, lang, opts)
+      if lang == "lua" then
+        error("broken query")
+      end
+      return new(source, lang, opts)
+    end
+  ]])
+  local lines = { "```lua", "local x = 1", "```" }
+  for index = 1, 900 do
+    lines[index + 3] = "## some **bold** text"
+  end
+  local path = child.lua_get("vim.fn.tempname() .. '.md'")
+  child.fn.writefile(lines, path)
+  helpers.edit(child, path)
+  child.cmd("normal! G")
+  helpers.wait(child, has_marks_on(0, 895))
+  eq(helpers.notifications(child), {})
+end
+
+T["draws again after an error in a later step of a parse"] = function()
+  open_links()
+  -- The next parse of inline elements stops once, and throws when it goes on.
+  child.lua([[
+    local LanguageTree = require("vim.treesitter.languagetree")
+    local parse_regions = LanguageTree._parse_regions
+    LanguageTree._parse_regions = function(self, range, state)
+      if self:lang() ~= "markdown_inline" or not range then
+        return parse_regions(self, range, state)
+      end
+      LanguageTree._parse_regions = parse_regions
+      coroutine.yield(self:trees(), false)
+      _G.thrown = true
+      error("broken")
+    end
+  ]])
+  child.cmd("normal! G")
+  helpers.wait(child, "_G.thrown")
+  child.cmd("normal! k")
+  helpers.wait(child, has_marks_on(0, 590))
+  eq(rows_with_other_marks(490, 597), {})
 end
 
 T["applies per-level glyphs and highlights"] = function()

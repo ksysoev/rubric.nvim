@@ -8,6 +8,11 @@
 --- without a label of its own, the text is the label), as in CommonMark: tree-sitter reports every
 --- bracketed text as one, `array[i]` and `m[a][b]` included. A footnote reference (`[^1]`) is not a
 --- link and stays raw.
+---
+--- The parser misreads some images, such as the 4th of many in one paragraph
+--- (tree-sitter-markdown issue 186), in two ways: as a `!` and a link (`!` + `[alt](src)`), or, for
+--- a reference, as a shorter image and what follows it (`![alt]` + `[ref]`, `![alt]` + `[]`). They
+--- are drawn as the images they are. A correct parse has neither.
 
 local M = {}
 
@@ -170,31 +175,75 @@ end
 ---`[^1]: word` as the definition of the label `^1`.
 ---@param ctx rubric.render.Context
 ---@param text TSNode the `link_text` or `image_description` of the reference
----@param label TSNode|nil its `link_label`
+---@param label TSNode|nil its `link_label`, or the `link_text` of the link misread as its label
 ---@return boolean
 local function is_footnote(ctx, text, label)
   if vim.startswith(vim.treesitter.get_node_text(text, ctx.buf), "^") then
     return true
   end
-  return label ~= nil and vim.startswith(vim.treesitter.get_node_text(label, ctx.buf), "[^")
+  return label ~= nil and vim.treesitter.get_node_text(label, ctx.buf):find("^%[?%^") ~= nil
 end
 
 ---Whether the link or image `node` has a target: its own destination (`[text](url)`), or a
----definition of its label in the buffer. The label of a reference is its `link_label`
----(`[text][ref]`), or else its text (`[text][]`, `[text]`). A footnote reference has none.
+---definition of its label in the buffer. The label of a reference is `label` (`[text][ref]`), or
+---else its text (`[text][]`, `[text]`). A footnote reference has none.
 ---@param ctx rubric.render.Context
 ---@param node TSNode the whole link or image
 ---@param text TSNode its `link_text` or `image_description`
+---@param label TSNode|nil its `link_label`, or the `link_text` of the link misread as its label
 ---@return boolean
-local function has_target(ctx, node, text)
+local function has_target(ctx, node, text, label)
   if #children_of(node, "(") > 0 then
     return true
   end
-  local label = children_of(node, "link_label")[1]
   if is_footnote(ctx, text, label) then
     return false
   end
   return M.defined_labels(ctx)[label_of(ctx, label or text)] == true
+end
+
+---Whether the link `node` is an image misread as a `!` and a link: the `!` is right before it, and
+---is not escaped (`\![text](url)` is a `!` and a link).
+---@param ctx rubric.render.Context
+---@param node TSNode
+---@return boolean
+local function is_misread_image(ctx, node)
+  local row, col = node:start()
+  local line = ctx:line(row)
+  if line:sub(col, col) ~= "!" then
+    return false
+  end
+  local backslashes = line:sub(1, col - 1):match("\\*$")
+  return #backslashes % 2 == 0
+end
+
+---Whether `node` is an image without a label or a destination: `![alt]`.
+---@param node TSNode
+---@return boolean
+local function is_shortcut_image(node)
+  return node:type() == "image" and #children_of(node, "]") == 1 and #children_of(node, "(") == 0
+end
+
+---Whether the node `next` starts where `node` ends.
+---@param node TSNode
+---@param next TSNode
+---@return boolean
+local function is_adjacent(node, next)
+  local end_row, end_col = node:end_()
+  local row, col = next:start()
+  return row == end_row and col == end_col
+end
+
+---Whether the link `node` is the label of an image misread as a shorter image and a link:
+---`[ref]` of `![alt][ref]`.
+---@param node TSNode
+---@return boolean
+local function is_misread_label(node)
+  if node:type() ~= "shortcut_link" then
+    return false
+  end
+  local image = node:prev_sibling()
+  return image ~= nil and is_shortcut_image(image) and is_adjacent(image, node)
 end
 
 local EMPHASIS_KEYS = { emphasis = "italic", strong_emphasis = "bold", strikethrough = "strikethrough" }
@@ -235,11 +284,11 @@ end
 
 ---Draw a link or an image: hide everything but `text`, highlight it and put the glyph before it.
 ---@param painter rubric.elements.inline.Painter
----@param node TSNode the whole link or image
+---@param range integer[] the whole link or image: start row and column, end row and column
 ---@param text TSNode its `link_text` or `image_description`
 ---@param opts rubric.config.Links|rubric.config.Images
-local function render_text_link(painter, node, text, opts)
-  local start_row, start_col, end_row, end_col = node:range()
+local function render_text_link(painter, range, text, opts)
+  local start_row, start_col, end_row, end_col = unpack(range)
   local text_row, text_col, text_end_row, text_end_col = text:range()
   painter:span(start_row, start_col, text_row, text_col, { conceal = "" })
   painter:glyph(start_row, start_col, opts.glyph, opts.highlight)
@@ -248,10 +297,50 @@ local function render_text_link(painter, node, text, opts)
 end
 
 ---@param painter rubric.elements.inline.Painter
+---@param node TSNode an image, or a link that is a misread image
+local function render_image(painter, node)
+  local ctx = painter.ctx
+  local opts = ctx.config.images
+  if not opts.enabled then
+    return
+  end
+  local range = { node:range() }
+  local text = children_of(node, "image_description")[1]
+  if node:type() ~= "image" then
+    -- A misread image: its `!` is before the link.
+    range[2] = range[2] - 1
+    text = children_of(node, "link_text")[1]
+  end
+  if not text then
+    return
+  end
+  local label = children_of(node, "link_label")[1]
+  if is_shortcut_image(node) then
+    -- A misread reference has its label, or the `[]` in place of one, after the node.
+    local next = node:next_sibling()
+    if next and is_misread_label(next) then
+      label = children_of(next, "link_text")[1]
+      range[3], range[4] = next:end_()
+    elseif ctx:line(range[3]):sub(range[4] + 1, range[4] + 2) == "[]" then
+      range[4] = range[4] + 2
+    end
+  end
+  if not has_target(ctx, node, text, label) then
+    return
+  end
+  render_text_link(painter, range, text, opts)
+end
+
+---@param painter rubric.elements.inline.Painter
 ---@param node TSNode
 local function render_link(painter, node)
+  if is_misread_image(painter.ctx, node) then
+    render_image(painter, node)
+    return
+  end
   local opts = painter.ctx.config.links
-  if not opts.enabled then
+  -- The label of a misread image is drawn with the image.
+  if not opts.enabled or is_misread_label(node) then
     return
   end
   -- A link without text (`[](url)`) has nothing to show in place of its URL: it stays raw.
@@ -260,28 +349,10 @@ local function render_link(painter, node)
     return
   end
   -- A reference without a definition is text: `m[a][b]`, `array[i]`.
-  if not has_target(painter.ctx, node, text) then
+  if not has_target(painter.ctx, node, text, children_of(node, "link_label")[1]) then
     return
   end
-  render_text_link(painter, node, text, opts)
-end
-
----@param painter rubric.elements.inline.Painter
----@param node TSNode
-local function render_image(painter, node)
-  local ctx = painter.ctx
-  local opts = ctx.config.images
-  if not opts.enabled then
-    return
-  end
-  local text = children_of(node, "image_description")[1]
-  if not text then
-    return
-  end
-  if not has_target(ctx, node, text) then
-    return
-  end
-  render_text_link(painter, node, text, opts)
+  render_text_link(painter, { node:range() }, text, opts)
 end
 
 ---@param painter rubric.elements.inline.Painter
