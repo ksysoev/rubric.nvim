@@ -22,16 +22,17 @@ local VALUES = { conceallevel = 2, concealcursor = "v" }
 ---@type table<integer, table<integer, rubric.winopts.Values>>
 local saved = {}
 
----The user's values of the window that last showed a buffer, by buffer, while no window shows it.
----Neovim gives a window that shows the buffer for the first time the options of that last window,
----rubric's included.
+---The options each window last had with the buffers it showed. Neovim gives the window those back
+---with the buffer, not another window's, but for a buffer the window only started with: `:new`
+---replaces that one, and Neovim keeps no options for it.
+---@type table<integer, table<integer, rubric.winopts.Values>>
+local kept = {}
+
+---The user's values of the window that last left a buffer, by buffer: none when that window had the
+---user's. Neovim gives a window that shows the buffer for the first time the options of that last
+---window, rubric's included.
 ---@type table<integer, rubric.winopts.Values>
 local remembered = {}
-
----The buffers each window has shown: Neovim gives it its own options back with them, not those of
----another window.
----@type table<integer, table<integer, boolean>>
-local seen = {}
 
 ---The buffer each window was last known to show: an event told so, or rubric set its options. A window
 ---opened, or given another buffer, without autocommands shows one that is not noted here.
@@ -43,13 +44,23 @@ local announced = {}
 ---@type table<integer, integer>
 local leaving = {}
 
+---Windows opened by the command that runs: Neovim may keep no options for the buffer they start with.
+---@type table<integer, boolean>
+local starting = {}
+
 ---The window last entered or left. While a new window is announced (WinNew) that is the one that
 ---was current before it, whether the new one is entered (`:split`) or not (`nvim_open_win()`).
 ---@type integer|nil
 local last_window
 
-local function get(win, name)
-  return vim.api.nvim_get_option_value(name, { scope = "local", win = win })
+---@param win integer
+---@return rubric.winopts.Values
+local function current(win)
+  local values = {}
+  for name in pairs(VALUES) do
+    values[name] = vim.api.nvim_get_option_value(name, { scope = "local", win = win })
+  end
+  return values
 end
 
 ---@param win integer
@@ -64,12 +75,7 @@ end
 ---@param win integer
 ---@return boolean
 local function has_values(win)
-  for name, value in pairs(VALUES) do
-    if get(win, name) ~= value then
-      return false
-    end
-  end
-  return true
+  return vim.deep_equal(current(win), VALUES)
 end
 
 ---The values saved for `win` with `buf`.
@@ -88,6 +94,15 @@ local function save_for(win, buf, values)
   saved[win][buf] = values
 end
 
+---Whether `win` has its own options with `buf`, which it shows: it showed the buffer all along, or
+---got back the options it had with it.
+---@param win integer
+---@param buf integer
+---@return boolean
+local function has_own(win, buf)
+  return announced[win] == buf or vim.deep_equal(kept[win] and kept[win][buf], current(win))
+end
+
 ---The user's values of the window `win` got its options from with `buf`, which it shows, when that
 ---one had rubric's. Neovim gives a new window the options of the window it is split from (it starts
 ---with the buffer of that one), and a window that shows a buffer for the first time those of another
@@ -97,7 +112,7 @@ end
 ---@param buf integer
 ---@return rubric.winopts.Values|nil
 local function inherited(win, buf)
-  if seen[win] and seen[win][buf] then
+  if has_own(win, buf) then
     return nil
   end
   local others = vim.fn.win_findbuf(buf)
@@ -105,9 +120,9 @@ local function inherited(win, buf)
     table.insert(others, 1, last_window)
   end
   for _, other in ipairs(others) do
-    local values = other ~= win and saved_for(other, buf)
-    if values and has_values(other) then
-      return values
+    if other ~= win and has_values(other) then
+      -- None: they are the user's in that window, and so in this one.
+      return saved_for(other, buf)
     end
   end
   return remembered[buf]
@@ -128,19 +143,29 @@ end
 local function save(win, anew)
   local buf = vim.api.nvim_win_get_buf(win)
   local earlier = saved_for(win, buf)
-  if earlier and not anew then
+  if earlier and not anew and (has_own(win, buf) or has_values(win)) then
     return
   end
   earlier = earlier or inherited(win, buf) or {}
-  local values = {}
+  local values = current(win)
   for name, value in pairs(VALUES) do
-    values[name] = get(win, name)
     -- Only the other option was set since (by a filetype plugin): this one is still rubric's.
     if values[name] == value and earlier[name] ~= nil then
       values[name] = earlier[name]
     end
   end
   save_for(win, buf, values)
+end
+
+---Note the buffer `win` shows now, and that it has left the one it showed before.
+---@param win integer
+local function announce(win)
+  local buf = vim.api.nvim_win_get_buf(win)
+  local before = announced[win]
+  if before and before ~= buf and not (starting[win] and not saved_for(win, before)) then
+    remembered[before] = saved_for(win, before)
+  end
+  announced[win] = buf
 end
 
 ---Set rubric's values on `wins`, saving the user's first: of all of them before any is set, as a
@@ -154,7 +179,7 @@ local function apply(wins, anew)
   for _, win in ipairs(wins) do
     -- An OptionSet autocommand may close windows.
     if vim.api.nvim_win_is_valid(win) then
-      announced[win] = vim.api.nvim_win_get_buf(win)
+      announce(win)
       leaving[win] = nil
       set(win, VALUES)
     end
@@ -210,15 +235,15 @@ end
 ---@param win integer
 ---@return boolean
 local function is_customized(win)
-  local current = win == vim.api.nvim_get_current_win()
-  for name in pairs(VALUES) do
+  local is_current = win == vim.api.nvim_get_current_win()
+  for name, value in pairs(current(win)) do
     local initial
-    if current then
+    if is_current then
       initial = vim.api.nvim_get_option_info2(name, {}).default
     else
       initial = vim.api.nvim_get_option_value(name, { scope = "global" })
     end
-    if get(win, name) ~= initial then
+    if value ~= initial then
       return true
     end
   end
@@ -258,15 +283,11 @@ function M.rendered(buf)
   end
 end
 
----`win` has its options with the buffer it shows: the next window gets them from it, not from the
----window that last showed the buffer.
+---`win` has its options with the buffer it shows.
 ---@param win integer
 function M.shown(win)
-  local buf = vim.api.nvim_win_get_buf(win)
-  remembered[buf] = nil
-  announced[win] = buf
-  seen[win] = seen[win] or {}
-  seen[win][buf] = true
+  announce(win)
+  M.keep(win)
 end
 
 ---A new window was opened. It has the options, and still the buffer, of the window it is split from.
@@ -274,6 +295,10 @@ end
 function M.opened(win)
   inherit(win)
   M.shown(win)
+  starting[win] = true
+  vim.schedule(function()
+    starting[win] = nil
+  end)
 end
 
 ---`win` was entered, or shows another buffer or one loaded again.
@@ -293,20 +318,36 @@ function M.visited(win)
   last_window = win
 end
 
----The last window that shows a buffer is about to show another one, or to close: keep the user's
----values for the next window that shows the buffer.
+---`win`, the current window, may be about to show another buffer: note the options it has.
+---@param win integer
+function M.keep(win)
+  local buf = vim.api.nvim_win_get_buf(win)
+  kept[win] = kept[win] or {}
+  kept[win][buf] = current(win)
+end
+
+---`win` is about to close: keep the user's values for the next window that shows its buffer.
+---@param win integer
+function M.closing(win)
+  if vim.api.nvim_win_is_valid(win) then
+    local buf = vim.api.nvim_win_get_buf(win)
+    remembered[buf] = saved_for(win, buf)
+  end
+end
+
+---The last window that shows a buffer is about to show another one, or to close.
 ---@param win integer
 function M.leave(win)
-  local buf = vim.api.nvim_win_get_buf(win)
-  leaving[win] = buf
-  remembered[buf] = saved_for(win, buf)
+  leaving[win] = vim.api.nvim_win_get_buf(win)
+  M.keep(win)
+  M.closing(win)
 end
 
 ---Neovim forgets the window options it kept for `buf`: it was deleted.
 ---@param buf integer
 function M.forget_buffer(buf)
   remembered[buf] = nil
-  for _, by_buffer in pairs({ saved, seen }) do
+  for _, by_buffer in pairs({ saved, kept }) do
     for _, buffers in pairs(by_buffer) do
       buffers[buf] = nil
     end
@@ -324,7 +365,7 @@ end
 ---@param win integer
 function M.forget(win)
   saved[win] = nil
-  seen[win] = nil
+  kept[win] = nil
   announced[win] = nil
   leaving[win] = nil
 end

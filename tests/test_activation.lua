@@ -1090,6 +1090,56 @@ equal["stay in a window opened without autocommands, on a buffer rendered then"]
   eq(winopts_of(win), { 2, "v" })
 end
 
+T["window options"]["of a new window are the user's after a split was closed"] = MiniTest.new_set({
+  -- What takes the split's window off the buffer, and the window the new one is split from.
+  parametrize = {
+    { "close", "new" },
+    { "close", "new | edit tests/fixtures/basic.md" },
+    { "edit tests/fixtures/heading.txt", "new" },
+    -- Rendered while it is loaded, before the window is known to show it.
+    { "edit tests/fixtures/basic.md", "new" },
+  },
+}, {
+  test = function(leave, open)
+    child.cmd("set hidden")
+    child.cmd("setlocal conceallevel=1 concealcursor=n")
+    open_headings()
+    local buf = child.api.nvim_get_current_buf()
+    child.cmd("split")
+    child.cmd(leave)
+    child.lua("require('rubric.attach').disable(...)", { buf })
+    child.cmd(open)
+    child.cmd("buffer " .. buf)
+    eq(winopts(), { 1, "n" })
+  end,
+})
+
+T["window options"]["of a window opened with :new are those of the window that shows the buffer"] = function()
+  child.lua([[require("rubric").setup({ enabled = false })]])
+  open_headings()
+  local buf = child.api.nvim_get_current_buf()
+  child.cmd("setlocal conceallevel=1 concealcursor=n")
+  -- The new window starts with the buffer, but Neovim keeps no options for it.
+  child.cmd("new")
+  child.lua("require('rubric.attach').enable(...)", { buf })
+  child.cmd("buffer " .. buf)
+  eq(winopts(), { 2, "v" })
+  child.cmd("Rubric disable")
+  eq(winopts(), { 1, "n" })
+end
+
+T["window options"]["set while the buffer is rendered are not saved"] = function()
+  child.cmd("set hidden")
+  child.cmd("setlocal conceallevel=1 concealcursor=n")
+  open_headings()
+  child.cmd("setlocal conceallevel=3")
+  child.cmd("edit tests/fixtures/heading.txt")
+  child.cmd("buffer #")
+  eq(winopts(), { 2, "v" })
+  child.cmd("Rubric disable")
+  eq(winopts(), { 1, "n" })
+end
+
 -- Whether lua/rubric/winopts.lua keeps anything under the key `id`, a window or a buffer, in the
 -- tables of its state: neither is reused by Neovim, so that is not seen otherwise.
 local function is_kept(id)

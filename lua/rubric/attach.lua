@@ -505,6 +505,9 @@ local function create_global_autocmds()
       strip_syntax_later(args.buf)
     end,
   })
+  add("BufLeave", function()
+    winopts.keep(vim.api.nvim_get_current_win())
+  end)
   -- No window shows the buffer any more, but for the one leaving it.
   vim.api.nvim_create_autocmd("BufWinLeave", {
     group = global_group,
@@ -518,8 +521,10 @@ local function create_global_autocmds()
   vim.api.nvim_create_autocmd("WinClosed", {
     group = global_group,
     callback = function(args)
+      local win = tonumber(args.match) or -1
+      winopts.closing(win)
       vim.schedule(function()
-        winopts.forget(tonumber(args.match) or -1)
+        winopts.forget(win)
       end)
     end,
   })
