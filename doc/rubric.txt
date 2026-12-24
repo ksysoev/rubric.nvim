@@ -506,6 +506,12 @@ them on a later FileType event (`:set filetype=markdown`,
 set) rendered because of its filetype: what the plugin that owns such a
 window sets after the filetype is kept.
 
+A window that shows a rendered buffer without autocommands (|nvim_open_win()|
+with `noautocmd`, as some preview windows are opened, or `:noautocmd buffer`)
+gets the two options right after Neovim first draws it. In a special buffer
+rendered because of its filetype, an option that does not have Neovim's
+default value by then is kept.
+
 'conceallevel' 2 would also turn on the conceals of Neovim's own tree-sitter
 highlighting of Markdown, which hides the fence lines of code blocks,
 backticks, emphasis markers, the URLs of links and HTML entities. rubric

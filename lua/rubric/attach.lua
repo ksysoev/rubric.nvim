@@ -32,6 +32,7 @@ M.DEBOUNCE_MS = 100
 ---@field watched? boolean the changes of its text are watched (watch_text())
 ---@field reveal_pending? boolean a look at the cursor line is scheduled (on_win_enter())
 ---@field winopts_pending? boolean setting the window options again is scheduled (on_filetype())
+---@field windows_pending? boolean setting the options of windows no event told of is scheduled (watch_windows())
 
 ---Rendered buffers.
 ---@type table<integer, rubric.attach.State>
@@ -190,8 +191,47 @@ function M.is_enabled(buf)
   return attached[buf] ~= nil
 end
 
+---The window last entered or left. While a new window is announced (WinNew) that is the one that
+---was current before it, whether the new one is entered (`:split`) or not (`nvim_open_win()`).
+---@type integer|nil
+local last_window
+
+---Neovim gives a new window the options of the window it is split from, and a window that shows a
+---buffer for the first time those of another window showing it, rubric's values among them: take
+---over the saved values of that window too. It shows the same buffer in both cases (a new window
+---starts with the buffer of the one it is split from). It is mostly the last window, but may be
+---another one (`nvim_open_win()` with `win`), and Neovim does not tell which. Only while that
+---buffer is rendered: otherwise the values are not rubric's.
+---@param win integer
+local function inherit_winopts(win)
+  local winopts = require("rubric.winopts")
+  local buf = vim.api.nvim_win_get_buf(win)
+  if not attached[buf] then
+    return
+  end
+  if last_window and vim.api.nvim_win_is_valid(last_window) and vim.api.nvim_win_get_buf(last_window) == buf then
+    winopts.copy(last_window, win)
+  end
+  -- The first copy counts: a window that has saved values keeps them.
+  for _, other in ipairs(vim.fn.win_findbuf(buf)) do
+    winopts.copy(other, win)
+  end
+end
+
+---Windows on `buf` that no event told of (opened with `noautocmd`) may have got rubric's values from
+---another window: take over its saved values, before rubric's are saved as the user's or left behind.
+---@param buf integer
+local function inherit_unannounced(buf)
+  for _, win in ipairs(vim.fn.win_findbuf(buf)) do
+    if not require("rubric.winopts").is_announced(win) then
+      inherit_winopts(win)
+    end
+  end
+end
+
 local function sync_windows(buf)
   local winopts = require("rubric.winopts")
+  inherit_unannounced(buf)
   for _, win in ipairs(vim.fn.win_findbuf(buf)) do
     winopts.sync(win, attached[buf] ~= nil)
   end
@@ -255,33 +295,6 @@ local function on_scrolled()
   end
 end
 
----The window last entered or left. While a new window is announced (WinNew) that is the one that
----was current before it, whether the new one is entered (`:split`) or not (`nvim_open_win()`).
----@type integer|nil
-local last_window
-
----Neovim gives a new window the options of the window it is split from, and a window that shows a
----buffer for the first time those of another window showing it, rubric's values among them: take
----over the saved values of that window too. It shows the same buffer in both cases (a new window
----starts with the buffer of the one it is split from). It is mostly the last window, but may be
----another one (`nvim_open_win()` with `win`), and Neovim does not tell which. Only while that
----buffer is rendered: otherwise the values are not rubric's.
----@param win integer
-local function inherit_winopts(win)
-  local winopts = require("rubric.winopts")
-  local buf = vim.api.nvim_win_get_buf(win)
-  if not attached[buf] then
-    return
-  end
-  if last_window and vim.api.nvim_win_is_valid(last_window) and vim.api.nvim_win_get_buf(last_window) == buf then
-    winopts.copy(last_window, win)
-  end
-  -- The first copy counts: a window that has saved values keeps them.
-  for _, other in ipairs(vim.fn.win_findbuf(buf)) do
-    winopts.copy(other, win)
-  end
-end
-
 -- A window was entered, or shows another buffer or one loaded again (`:edit`). Neovim may put the
 -- cursor on its line only after these events (BufWinEnter comes with the cursor on line 1), and
 -- without a CursorMoved when the window's cursor was at that position before: look at the cursor
@@ -330,15 +343,47 @@ local function watch_limit(buf, state)
   end)
 end
 
+---A window opened, or given another buffer, without autocommands (`nvim_open_win()` with
+---`noautocmd`, as preview windows are, or `:noautocmd buffer`) has no event that sets its options.
+---It is noticed when Neovim draws it; an option cannot be set while Neovim draws, so that is
+---scheduled. In a special buffer rendered because of its filetype, the options the plugin that
+---owns the window set before that are kept, as on_filetype() does.
+---@param win integer
+---@param buf integer
+---@param state rubric.attach.State
+local function watch_windows(win, buf, state)
+  local winopts = require("rubric.winopts")
+  if state.windows_pending or winopts.is_announced(win) then
+    return
+  end
+  state.windows_pending = true
+  vim.schedule(function()
+    state.windows_pending = nil
+    if attached[buf] ~= state or not vim.api.nvim_buf_is_loaded(buf) then
+      return
+    end
+    for _, other in ipairs(vim.fn.win_findbuf(buf)) do
+      if not winopts.is_announced(other) then
+        inherit_winopts(other)
+        winopts.apply(other, not owns_conceals(buf, state))
+        winopts.shown(other, buf)
+      end
+    end
+    -- The lines the window shows may not be drawn yet.
+    render(buf)
+  end)
+end
+
 -- Tree-sitter highlighting started on a rendered buffer after it was enabled (a later
 -- `vim.treesitter.start()`) is noticed when a window showing the buffer is drawn. The highlighter
 -- cannot be replaced while Neovim draws, so that is scheduled. So is a draw for another width of
--- the text (watch_limit()).
+-- the text (watch_limit()), and setting the options of a window no event told of (watch_windows()).
 local function watch_highlighters()
   vim.api.nvim_set_decoration_provider(require("rubric.render").ns, {
-    on_win = function(_, _, buf)
+    on_win = function(_, win, buf)
       local state = attached[buf]
       if state then
+        watch_windows(win, buf, state)
         watch_limit(buf, state)
       end
       if
@@ -646,6 +691,8 @@ function M.detach(buf, unloading)
   if not state then
     return
   end
+  -- While the buffer still counts as rendered.
+  inherit_unannounced(buf)
   attached[buf] = nil
   stop_timer(state)
   pcall(vim.api.nvim_del_augroup_by_name, buffer_group(buf))

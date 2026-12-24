@@ -39,6 +39,11 @@ local remembered = {}
 ---@type table<integer, table<integer, boolean>>
 local seen = {}
 
+---The buffer each window was last known to show: an event told so, or rubric set its options. A window
+---opened, or given another buffer, without autocommands shows one that is not noted here.
+---@type table<integer, integer>
+local announced = {}
+
 ---The values to restore in `win` with the buffer it shows, if any are saved.
 ---@param win integer
 ---@return table<string, any>|nil
@@ -107,9 +112,17 @@ local function recall(win)
   end
 end
 
+---Whether rubric knows that `win` shows the buffer it does: otherwise no event told so.
+---@param win integer
+---@return boolean
+function M.is_announced(win)
+  return announced[win] == vim.api.nvim_win_get_buf(win)
+end
+
 ---Set rubric's values on `win`, saving the window's own first.
 ---@param win integer
-function M.apply(win)
+---@param keep_set? boolean leave an option alone that does not have Neovim's default value: something set it
+function M.apply(win, keep_set)
   if not vim.api.nvim_win_is_valid(win) then
     return
   end
@@ -131,8 +144,11 @@ function M.apply(win)
     adopt(win, originals[win])
   end
   applied[win] = true
+  announced[win] = vim.api.nvim_win_get_buf(win)
   for name, value in pairs(VALUES) do
-    set(win, name, value)
+    if not keep_set or get(win, name) == vim.api.nvim_get_option_info2(name, {}).default then
+      set(win, name, value)
+    end
   end
 end
 
@@ -200,6 +216,7 @@ end
 ---@param buf integer
 function M.shown(win, buf)
   remembered[buf] = nil
+  announced[win] = buf
   seen[win] = seen[win] or {}
   seen[win][buf] = true
 end
@@ -217,6 +234,7 @@ function M.forget(win)
   applied[win] = nil
   copied[win] = nil
   seen[win] = nil
+  announced[win] = nil
 end
 
 return M

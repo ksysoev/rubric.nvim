@@ -734,6 +734,136 @@ reopened["are the user's after :set nobuflisted"] = function()
   eq(winopts(), { 1, "n" })
 end
 
+T["window options"]["of a window opened without autocommands"] = MiniTest.new_set()
+
+local unannounced = T["window options"]["of a window opened without autocommands"]
+
+local function without_autocommands(config)
+  return vim.tbl_extend("force", config, { noautocmd = true })
+end
+
+-- Draw the screen; what rubric schedules while it is drawn has run once the child answers again.
+local function draw()
+  child.cmd("redraw")
+  child.lua("vim.wait(20)")
+end
+
+-- A rendered buffer that no window has shown.
+local function hidden_rendered()
+  return child.lua(
+    [[
+      local buf = vim.fn.bufadd(...)
+      vim.fn.bufload(buf)
+      require("rubric.attach").enable(buf)
+      return buf
+    ]],
+    { HEADINGS }
+  )
+end
+
+unannounced["are rubric's on a buffer no window showed"] = MiniTest.new_set({
+  parametrize = { { { split = "right" } }, { FLOAT } },
+}, {
+  test = function(config)
+    local buf = hidden_rendered()
+    local win = open_unentered(buf, without_autocommands(config))
+    draw()
+    eq(winopts_of(win), { 2, "v" })
+    eq(#helpers.mark_rows(child, buf) > 0, true)
+    child.lua("require('rubric.attach').disable(...)", { buf })
+    eq(winopts_of(win), { 0, "" })
+  end,
+})
+
+unannounced["are the user's after disable, on a buffer another window shows"] = MiniTest.new_set({
+  parametrize = { { { split = "right" } }, { FLOAT } },
+}, {
+  test = function(config)
+    child.cmd("setlocal conceallevel=1 concealcursor=n")
+    open_headings()
+    local win = open_unentered(0, without_autocommands(config))
+    draw()
+    eq(winopts_of(win), { 2, "v" })
+    child.cmd("Rubric disable")
+    eq(winopts(), { 1, "n" })
+    eq(winopts_of(win), { 1, "n" })
+  end,
+})
+
+unannounced["are the user's when it is disabled before the window is drawn"] = MiniTest.new_set({
+  parametrize = { { "Rubric disable" }, { "set filetype=markdown | Rubric disable" } },
+}, {
+  test = function(command)
+    child.cmd("setlocal conceallevel=1 concealcursor=n")
+    open_headings()
+    -- In one call: the child may draw between two.
+    local win = child.lua(
+      [[
+        local win = vim.api.nvim_open_win(0, false, { split = "right", noautocmd = true })
+        vim.cmd(...)
+        return win
+      ]],
+      { command }
+    )
+    eq(winopts_of(win), { 1, "n" })
+  end,
+})
+
+unannounced["are rubric's in a window that gets the buffer that way"] = function()
+  child.cmd("edit tests/fixtures/heading.txt")
+  child.cmd("setlocal conceallevel=1 concealcursor=n")
+  local buf = hidden_rendered()
+  child.cmd("noautocmd buffer " .. buf)
+  draw()
+  eq(winopts(), { 2, "v" })
+  child.cmd("buffer #")
+  eq(winopts(), { 1, "n" })
+end
+
+unannounced["are left alone on a buffer that is not rendered"] = function()
+  open_headings()
+  local win = open_unentered(child.api.nvim_create_buf(false, true), without_autocommands(FLOAT))
+  draw()
+  eq(winopts_of(win), { 0, "" })
+end
+
+unannounced["are set only once"] = function()
+  local win = open_unentered(hidden_rendered(), without_autocommands(FLOAT))
+  draw()
+  child.api.nvim_set_option_value("conceallevel", 3, { scope = "local", win = win })
+  draw()
+  eq(winopts_of(win), { 3, "v" })
+end
+
+unannounced["are kept on a special buffer where the plugin set them"] = MiniTest.new_set({
+  -- The options the plugin sets, and those the window has then.
+  parametrize = {
+    { {}, { 2, "v" } },
+    { { conceallevel = 3 }, { 3, "v" } },
+    { { conceallevel = 3, concealcursor = "nvic" }, { 3, "nvic" } },
+  },
+}, {
+  test = function(options, expected)
+    open_headings()
+    local win = child.lua(
+      [[
+        local config, options = ...
+        local scratch = vim.api.nvim_create_buf(false, true)
+        vim.api.nvim_buf_set_lines(scratch, 0, -1, false, { "# One", "", "text" })
+        vim.bo[scratch].filetype = "markdown"
+        local win = vim.api.nvim_open_win(scratch, false, config)
+        for name, value in pairs(options) do
+          vim.wo[win][name] = value
+        end
+        return win
+      ]],
+      { without_autocommands(FLOAT), options }
+    )
+    draw()
+    eq(winopts_of(win), expected)
+  end,
+})
+
 T["window options"]["that are rubric's values by the user's choice are kept on disable"] = function()
   child.lua([[require("rubric").setup({ enabled = false })]])
   child.cmd("setlocal conceallevel=1 concealcursor=n")
