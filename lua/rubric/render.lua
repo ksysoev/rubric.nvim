@@ -355,9 +355,26 @@ end
 ---@type table<integer, vim.treesitter.LanguageTree>
 local own_parsers = {}
 
----The parsers an asynchronous parse runs on, and the start of the last render() that waits for it to
----end. Two parses at a time on one parser would mix up their trees: see get_parser().
----@type table<vim.treesitter.LanguageTree, true>
+-- The injected languages of rubric's own parsers: only the inline elements. The languages of code
+-- blocks are left to Neovim's parser, which colors them: here they would cost time, and an error in
+-- one of them (a query that does not match its parser) would end the parse.
+-- The second pattern injects nothing, as it names no language. A query with a combined injection makes
+-- Neovim read the regions of the whole buffer at once, not of the parsed rows only: otherwise each
+-- scrolled line would give other regions, and all of them would be parsed again.
+local INJECTIONS = {
+  markdown = [[
+    ([(inline) (pipe_table_cell)] @injection.content
+      (#set! injection.language "markdown_inline"))
+    ((html_block) @injection.content
+      (#set! injection.combined))
+  ]],
+  markdown_inline = "",
+}
+
+---The parsers an asynchronous parse runs on, with the time it started (ms), and the start of the last
+---render() that waits for it to end. Two parses at a time on one parser would mix up their trees: see
+---get_parser().
+---@type table<vim.treesitter.LanguageTree, integer>
 local parsing = {}
 ---@type table<vim.treesitter.LanguageTree, fun()>
 local waiting = {}
@@ -371,6 +388,17 @@ local function drop_parser(buf)
     own_parsers[buf] = nil
     parsing[parser] = nil
     waiting[parser] = nil
+  end
+end
+
+---Drop rubric's own parser of `buf` when the parse that runs on it must be dead. Neovim gives a parse up
+---after 'redrawtime' of work and tells so, but an error in a later step of it is told to nobody: the
+---renders would wait for its end for ever.
+---@param buf integer
+local function drop_dead_parser(buf)
+  local started = parsing[own_parsers[buf] or false]
+  if started and vim.uv.now() - started > math.max(5000, 3 * vim.o.redrawtime) then
+    drop_parser(buf)
   end
 end
 
@@ -390,7 +418,7 @@ local function get_parser(buf)
     return nil
   end
   if not own_parsers[buf] then
-    local ok, parser = pcall(vim.treesitter._create_parser, buf, "markdown")
+    local ok, parser = pcall(vim.treesitter._create_parser, buf, "markdown", { injections = INJECTIONS })
     if not ok or not parser then
       require("rubric.log").warn("render: cannot create a markdown parser for buffer %d: %s", buf, parser)
       return nil
@@ -506,7 +534,7 @@ local function parse(parser, rows, on_parsed)
       vim.schedule(start)
     end
   end
-  parsing[parser] = true
+  parsing[parser] = vim.uv.now()
   local ok, parse_err = pcall(parser.parse, parser, rows, function(err, trees)
     ended(not trees and (err or "no tree") or err)
   end)
@@ -574,6 +602,7 @@ function M.render(buf, is_current, on_done, keeps_conceals)
   if #M.ranges(buf) == 0 then
     return
   end
+  drop_dead_parser(buf)
   local parser = get_parser(buf)
   if not parser then
     return

@@ -677,6 +677,57 @@ T["runs one parse at a time"] = function()
   eq(child.lua_get("_G.most"), 1)
 end
 
+T["draws a file whose code block language is broken"] = function()
+  -- As a query that does not match the parser of its language.
+  child.lua([[
+    local LanguageTree = require("vim.treesitter.languagetree")
+    local new = LanguageTree.new
+    LanguageTree.new = function(source, lang, opts)
+      if lang == "lua" then
+        error("broken query")
+      end
+      return new(source, lang, opts)
+    end
+  ]])
+  local lines = { "```lua", "local x = 1", "```" }
+  for index = 1, 900 do
+    lines[index + 3] = "## some **bold** text"
+  end
+  local path = child.lua_get("vim.fn.tempname() .. '.md'")
+  child.fn.writefile(lines, path)
+  helpers.edit(child, path)
+  child.cmd("normal! G")
+  helpers.wait(child, has_marks_on(0, 895))
+  eq(helpers.notifications(child), {})
+end
+
+T["draws again after a parse that never ended"] = function()
+  open_links()
+  child.lua([[
+    local LanguageTree = require("vim.treesitter.languagetree")
+    local parse = LanguageTree.parse
+    LanguageTree.parse = function(self, range, on_parse)
+      if not on_parse then
+        return parse(self, range)
+      end
+      LanguageTree.parse = parse
+    end
+  ]])
+  child.cmd("normal! G")
+  child.lua("vim.wait(100)")
+  eq(child.lua_get(has_marks_on(0, 590)), false)
+  -- Long after.
+  child.lua([[
+    local now = vim.uv.now
+    vim.uv.now = function()
+      return now() + 60000
+    end
+  ]])
+  child.cmd("normal! k")
+  helpers.wait(child, has_marks_on(0, 590))
+  eq(rows_with_other_marks(490, 597), {})
+end
+
 T["applies per-level glyphs and highlights"] = function()
   child.lua([[require("rubric").setup({ headings = { h2 = { glyph = "II ", highlight = "Error" } } })]])
   open_headings()
