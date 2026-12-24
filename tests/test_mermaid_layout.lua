@@ -2706,8 +2706,8 @@ T["render()"]["does not draw a graph whose links cross too many ranks"] = functi
 end
 
 T["render()"]["draws the largest graphs it accepts without a long pause"] = function()
-  -- The slowest graphs found for the limits: about 200 ms each on a developer's machine, and
-  -- about 380 ms with labels. The bound leaves room for a slow CI runner, and still fails for a
+  -- The slowest graphs found for the limits: about 170 ms each on a developer's machine, and
+  -- about 320 ms with labels. The bound leaves room for a slow CI runner, and still fails for a
   -- layout that takes seconds.
   local cases = {
     { "TD", 40, true },
@@ -2732,7 +2732,7 @@ end
 
 T["render()"]["draws the largest graphs with subgraphs it accepts without a long pause"] = function()
   -- Chains of nodes in subgraphs of five, two of them in a subgraph each, with long edges across
-  -- them: about 250 ms each on a developer's machine, and 500 ms with labels.
+  -- them: about 250 ms each on a developer's machine, and 450 ms with labels.
   local function source(direction, nodes, labeled)
     local lines = vim.split(long_edges(direction, nodes, mermaid.MAX_EDGES, false, labeled), "\n", { plain = true })
     local header = table.remove(lines, 1)
