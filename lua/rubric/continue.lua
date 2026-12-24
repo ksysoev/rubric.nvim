@@ -735,48 +735,42 @@ local function split(buf, row, col, line, place)
   end
 end
 
----Undo what expand() did to the mappings; nil when there is nothing to undo.
----@type fun()|nil
-local restore_filler
+---What expand() feeds behind the CTRL-] that expands: a second CTRL-], and a `<Plug>` key.
+local EXPANDED = "<Plug>(rubric-list-expanded)"
 
 ---Feed CTRL-], which expands the abbreviation before the cursor, and then a run of enter(). The
 ---abbreviation may read the key that triggered it, with getchar() (`Eatchar()` in
----|abbreviations|). It must not get the `<Cmd>` of that run, or the rest would be typed as text:
----a second CTRL-] is there to be read. That one does nothing when the abbreviation returns it as
----text to insert. When it is not read it would expand an abbreviation again, in the text the
----first one gave, so it is mapped to nothing until enter() runs. getchar() does not map keys.
+---|abbreviations|). It must not get a part of that run, or the rest would be typed as text: a
+---second CTRL-] is there to be read. It does nothing when the abbreviation returns it as text to
+---insert. Unread it would act as a key of its own (expand again, or jump to a tag after an
+---abbreviation that ends Insert mode), so it is then the start of a mapping that runs enter().
+---The mappings are global and in all these modes: the abbreviation may change mode and buffer.
 local function expand()
-  if restore_filler then
-    restore_filler()
-  end
-  local buf = vim.api.nvim_get_current_buf()
-  local own = vim.fn.maparg("<C-]>", "i", false, true)
-  vim.api.nvim_buf_set_keymap(buf, "i", "<C-]>", "", { noremap = true, nowait = true })
-  restore_filler = function()
-    restore_filler = nil
-    if not vim.api.nvim_buf_is_valid(buf) then
-      return
-    end
-    pcall(vim.api.nvim_buf_del_keymap, buf, "i", "<C-]>")
-    if own.buffer == 1 then
-      vim.api.nvim_buf_call(buf, function()
-        vim.fn.mapset("i", false, own)
-      end)
+  local lhs = { EXPANDED, "<C-]>" .. EXPANDED }
+  local modes = { "", "!" }
+  for _, mode in ipairs(modes) do
+    for _, keys in ipairs(lhs) do
+      local run = "<Cmd>lua require('rubric.continue').enter('expanded')<CR>"
+      vim.api.nvim_set_keymap(mode, keys, run, { noremap = true, silent = true })
     end
   end
-  -- An error in the abbreviation drops the keys: enter() does not run then.
-  vim.schedule(function()
-    if restore_filler then
-      restore_filler()
-    end
-  end)
-
+  -- They would make a typed CTRL-] wait for more keys. SafeState comes when no key is left to
+  -- read, also after an error in the abbreviation, which drops the keys.
+  vim.api.nvim_create_autocmd("SafeState", {
+    group = vim.api.nvim_create_augroup("rubric.continue.expanded", { clear = true }),
+    once = true,
+    desc = "rubric.nvim: remove the mappings that follow an expanded abbreviation",
+    callback = function()
+      for _, mode in ipairs(modes) do
+        for _, keys in ipairs(lhs) do
+          pcall(vim.api.nvim_del_keymap, mode, keys)
+        end
+      end
+    end,
+  })
   -- Each is put before the ones already fed.
-  local run = "<Cmd>lua require('rubric.continue').enter('expanded')<CR>"
-  local ctrl_rsb = vim.keycode("<C-]>")
-  vim.api.nvim_feedkeys(vim.keycode(run), "in", false)
-  vim.api.nvim_feedkeys(ctrl_rsb, "im", false)
-  vim.api.nvim_feedkeys(ctrl_rsb, "in", false)
+  vim.api.nvim_feedkeys(vim.keycode("<C-]>" .. EXPANDED), "im", false)
+  vim.api.nvim_feedkeys(vim.keycode("<C-]>"), "in", false)
 end
 
 ---Enter in Insert mode: the right side of `<Plug>(rubric-list-enter)`. Continues the list item
@@ -787,9 +781,6 @@ end
 ---@param step? string a later run, which enter() feeds itself. "closed": the popup menu was
 ---closed; "expanded": the abbreviation before the cursor is expanded too
 function M.enter(step)
-  if step == "expanded" and restore_filler then
-    restore_filler()
-  end
   local keymaps = require("rubric.keymaps")
   local buf = vim.api.nvim_get_current_buf()
   local mode = vim.api.nvim_get_mode().mode

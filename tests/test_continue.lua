@@ -527,22 +527,54 @@ T["Enter"]["expands an abbreviation once"] = function()
   eq(lines(), { "- a the", "- foo foo", "- x" })
 end
 
+T["Enter"]["expands an abbreviation that runs the event loop once"] = function()
+  child.cmd([[iabbrev <expr> teh execute('sleep 20m')[1:] .. 'the']])
+  child.cmd("iabbrev the THE")
+  open({ "- a" })
+  child.type_keys("A teh<CR>x<Esc>")
+  -- The child answers during the sleep too.
+  vim.wait(2000, function()
+    return mode() == "n"
+  end, 20)
+  eq(lines(), { "- a the", "- x" })
+end
+
+T["Enter"]["after an abbreviation that ends Insert mode or changes the buffer runs no CTRL-]"] = function()
+  child.cmd("iabbrev foo bar<Esc>")
+  child.cmd("iabbrev teh the<Cmd>enew!<CR>")
+  open({ "- a", "text" })
+  -- In Normal mode CTRL-] would jump to a tag, and fail.
+  child.type_keys("A foo<CR>")
+  eq(mode(), "n")
+  eq(lines(), { "- a bar", "text" })
+
+  child.cmd("inoremap <C-]> mapped")
+  open({ "- a" })
+  child.bo.bufhidden = "hide"
+  child.type_keys("A teh<CR>x<Esc>")
+  eq(lines(), { "", "x" })
+end
+
 T["Enter"]["after an abbreviation leaves the mappings of CTRL-] as they were"] = function()
   child.cmd("iabbrev teh the")
   child.cmd([[iabbrev <expr> zz execute('throw "boom"')]])
+  -- Without leftovers, no longer mapping makes a typed CTRL-] wait.
+  local function mapped()
+    return child.fn.mapcheck("<C-]><Plug>", "i") .. child.fn.mapcheck("<C-]><Plug>", "n")
+  end
   open({ "- a" })
-  child.type_keys("A", " teh", "<CR>", "<Esc>")
-  eq(child.fn.maparg("<C-]>", "i"), "")
+  child.type_keys("A", " teh", "<CR>")
+  eq(mapped(), "")
   -- The error drops the keys that follow, and type_keys() throws it.
-  pcall(child.type_keys, "A", " zz", "<CR>")
+  pcall(child.type_keys, " zz", "<CR>")
   child.type_keys("<Esc>")
-  eq(child.fn.maparg("<C-]>", "i"), "")
+  eq(mapped(), "")
 
   open({ "- a" })
   child.cmd("inoremap <C-]> global")
-  child.cmd("inoremap <buffer> <C-]> local")
+  child.cmd("inoremap <buffer> <nowait> <C-]> local")
   child.type_keys("A", " teh", "<CR>", "<C-]>", "<Esc>")
-  eq(child.api.nvim_get_current_line(), "- local")
+  eq(lines(), { "- a the", "- local" })
   child.cmd("iunmap <buffer> <C-]>")
   eq(child.fn.maparg("<C-]>", "i"), "global")
 end
