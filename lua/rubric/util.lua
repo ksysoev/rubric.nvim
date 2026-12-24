@@ -1,5 +1,5 @@
 ---@brief Small helpers shared by rubric's modules: notifications, error lines, the width of text
---- and the width lines wrap at.
+--- and what it depends on, and the width lines wrap at.
 
 local M = {}
 
@@ -63,6 +63,21 @@ end
 ---@return integer
 function M.display_width(text)
   return vim.fn.strdisplaywidth((text:gsub("%z", "\n")))
+end
+
+---What the number of screen cells a character takes depends on, as one string: 'ambiwidth', 'emoji'
+---and setcellwidths(). Neovim has no event for the last one.
+---@return string
+function M.cell_env()
+  return table.concat({ vim.o.ambiwidth, tostring(vim.o.emoji), vim.json.encode(vim.fn.getcellwidths()) }, "|")
+end
+
+---What the width of the text of `buf` (display_width()) depends on, as one string: its tab stops
+---and cell_env().
+---@param buf integer
+---@return string
+function M.width_env(buf)
+  return table.concat({ vim.bo[buf].tabstop, vim.bo[buf].vartabstop, M.cell_env() }, "|")
 end
 
 ---The windows of the current tab page that show `buf` and wrap its lines. Not those of other

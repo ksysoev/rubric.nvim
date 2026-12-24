@@ -374,7 +374,7 @@ end
 ---@class rubric.elements.tables.Kept
 ---@field tick integer the buffer's `changedtick`
 ---@field config rubric.Config
----@field env string see measure_env()
+---@field env string see util.width_env()
 ---@field tables table<string, rubric.elements.tables.Reading> by the row and column the table's node starts at
 ---@field sizes rubric.elements.tables.Sizes of the rows seen at `tick`
 ---@field labels table<string, boolean>|nil the link labels defined at `tick`; nil until a row with links asks
@@ -385,25 +385,12 @@ end
 ---@type table<integer, rubric.elements.tables.Kept>
 local kept = {}
 
----The options strdisplaywidth() measures the text of `buf` by, as one string.
----@param buf integer
----@return string
-local function measure_env(buf)
-  return table.concat({
-    vim.bo[buf].tabstop,
-    vim.bo[buf].vartabstop,
-    vim.o.ambiwidth,
-    tostring(vim.o.emoji),
-    vim.json.encode(vim.fn.getcellwidths()),
-  }, "|")
-end
-
 ---What is kept of the tables of `buf` that still holds.
 ---@param buf integer
 ---@param config rubric.Config
 ---@return rubric.elements.tables.Kept
 local function kept_of(buf, config)
-  local tick, env = vim.api.nvim_buf_get_changedtick(buf), measure_env(buf)
+  local tick, env = vim.api.nvim_buf_get_changedtick(buf), require("rubric.util").width_env(buf)
   local of_buf = kept[buf]
   if of_buf and of_buf.tick == tick and of_buf.config == config and of_buf.env == env then
     return of_buf
