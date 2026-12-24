@@ -1062,6 +1062,9 @@ T["cache"]["draws after any edit what it draws from the start"] = function()
     local render = require("rubric.render")
     local tables = require("rubric.elements.tables")
     local buf = vim.api.nvim_get_current_buf()
+    -- Only the draws asked for below: the one rubric starts itself after an edit would take the
+    -- place of one that still parses, which then never reports that it is done.
+    require("rubric.attach").DEBOUNCE_MS = 3600000
     -- The Park-Miller generator: the same edits on every Neovim.
     local seed = 50
     local function random(n)
