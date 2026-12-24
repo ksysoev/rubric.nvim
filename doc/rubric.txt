@@ -667,17 +667,18 @@ cause is gone.
 Window options ~
 A window that shows a rendered buffer gets 'conceallevel' 2 and
 'concealcursor' "v" (window-local). With "v", the other lines of a Visual
-selection stay rendered. The window's previous values come back when
-rendering is disabled and when the window shows another buffer, unless
-something else (that buffer's filetype plugin) has set them since. A window
-that opens a rendered buffer no other window shows goes back to the values
-of the window that last showed it. While the buffer is rendered the two
-options are rubric's: when a filetype plugin or a FileType autocommand sets
-them on a later FileType event (`:set filetype=markdown`,
-`:filetype detect`), rubric sets its values again, and so does
-|:Rubric-enable|. Not once the event is over in a special buffer ('buftype'
-set) rendered because of its filetype: what the plugin that owns such a
-window sets after the filetype is kept.
+selection stay rendered. Your own values are kept for each window and buffer:
+they come back when rendering is disabled, or, when that happens while the
+window shows another buffer, once it shows this one again. Values that
+something else (a filetype plugin) has set by then stay, and so do those you
+set while the buffer is not rendered, also when they are 2 and "v". A window
+that opens a rendered buffer no other window shows goes back to the values of
+the window that last showed it. While the buffer is rendered the two options
+are rubric's: when a filetype plugin or a FileType autocommand sets them on a
+later FileType event (`:set filetype=markdown`, `:filetype detect`), rubric
+sets its values again, and so does |:Rubric-enable|. Not once the event is
+over in a special buffer ('buftype' set) rendered because of its filetype:
+what the plugin that owns such a window sets after the filetype is kept.
 
 A window that shows a rendered buffer without autocommands (|nvim_open_win()|
 with `noautocmd`, as some preview windows are opened, or `:noautocmd buffer`)

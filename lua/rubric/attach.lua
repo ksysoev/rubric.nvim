@@ -217,50 +217,11 @@ function M.is_enabled(buf)
   return attached[buf] ~= nil
 end
 
----The window last entered or left. While a new window is announced (WinNew) that is the one that
----was current before it, whether the new one is entered (`:split`) or not (`nvim_open_win()`).
----@type integer|nil
-local last_window
-
----Neovim gives a new window the options of the window it is split from, and a window that shows a
----buffer for the first time those of another window showing it, rubric's values among them: take
----over the saved values of that window too. It shows the same buffer in both cases (a new window
----starts with the buffer of the one it is split from). It is mostly the last window, but may be
----another one (`nvim_open_win()` with `win`), and Neovim does not tell which. Only while that
----buffer is rendered: otherwise the values are not rubric's.
----@param win integer
-local function inherit_winopts(win)
-  local winopts = require("rubric.winopts")
-  local buf = vim.api.nvim_win_get_buf(win)
-  if not attached[buf] then
-    return
-  end
-  if last_window and vim.api.nvim_win_is_valid(last_window) and vim.api.nvim_win_get_buf(last_window) == buf then
-    winopts.copy(last_window, win)
-  end
-  -- The first copy counts: a window that has saved values keeps them.
-  for _, other in ipairs(vim.fn.win_findbuf(buf)) do
-    winopts.copy(other, win)
-  end
-end
-
----Windows on `buf` that no event told of (opened with `noautocmd`) may have got rubric's values from
----another window: take over its saved values, before rubric's are saved as the user's or left behind.
+---Set the options of the windows of `buf`, or give the user's back when it is not rendered.
 ---@param buf integer
-local function inherit_unannounced(buf)
-  for _, win in ipairs(vim.fn.win_findbuf(buf)) do
-    if not require("rubric.winopts").is_announced(win) then
-      inherit_winopts(win)
-    end
-  end
-end
-
-local function sync_windows(buf)
-  local winopts = require("rubric.winopts")
-  inherit_unannounced(buf)
-  for _, win in ipairs(vim.fn.win_findbuf(buf)) do
-    winopts.sync(win, attached[buf] ~= nil)
-  end
+---@param anew? boolean it is rendered from now on
+local function sync_windows(buf, anew)
+  require("rubric.winopts").sync(vim.fn.win_findbuf(buf), attached[buf] ~= nil, anew)
 end
 
 ---Draw every rendered buffer that a window shows: the revealed line follows the current window.
@@ -327,13 +288,11 @@ end
 -- without a CursorMoved when the window's cursor was at that position before. And the window may
 -- be the current one only while the event runs. So look at the revealed lines once more when the
 -- command is over.
-local function on_win_enter()
+---@param got_buffer boolean the window shows the buffer from now on
+local function on_win_enter(got_buffer)
   local win = vim.api.nvim_get_current_win()
   local buf = vim.api.nvim_win_get_buf(win)
-  inherit_winopts(win)
-  local winopts = require("rubric.winopts")
-  winopts.sync(win, attached[buf] ~= nil)
-  winopts.shown(win, buf)
+  require("rubric.winopts").entered(win, attached[buf] ~= nil, got_buffer)
   render_visible()
   check_reveals_later()
 end
@@ -393,13 +352,7 @@ local function watch_windows(win, buf, state)
     if attached[buf] ~= state or not vim.api.nvim_buf_is_loaded(buf) then
       return
     end
-    for _, other in ipairs(vim.fn.win_findbuf(buf)) do
-      if not winopts.is_announced(other) then
-        inherit_winopts(other)
-        winopts.apply_unannounced(other, not owns_conceals(buf, state))
-        winopts.shown(other, buf)
-      end
-    end
+    winopts.sync_unannounced(vim.fn.win_findbuf(buf), not owns_conceals(buf, state))
     -- The lines the window shows may not be drawn yet.
     render(buf)
   end)
@@ -540,22 +493,25 @@ local function create_global_autocmds()
       M.on_loaded(args.buf)
     end,
   })
-  add({ "BufWinEnter", "WinEnter" }, on_win_enter)
+  add("BufWinEnter", function()
+    on_win_enter(true)
+  end)
+  add("WinEnter", function()
+    on_win_enter(false)
+  end)
   add({ "WinScrolled", "WinResized" }, on_scrolled)
   -- Not `winnr("#")`: it does not find the window a new tab page is split from (`:tab split`), and
   -- is not the current window when a new one is not entered.
-  last_window = vim.api.nvim_get_current_win()
-  add({ "WinEnter", "WinLeave" }, function()
-    last_window = vim.api.nvim_get_current_win()
-  end)
   local winopts = require("rubric.winopts")
+  winopts.visited(vim.api.nvim_get_current_win())
+  add({ "WinEnter", "WinLeave" }, function()
+    winopts.visited(vim.api.nvim_get_current_win())
+  end)
   for _, win in ipairs(vim.api.nvim_list_wins()) do
-    winopts.shown(win, vim.api.nvim_win_get_buf(win))
+    winopts.shown(win)
   end
   add("WinNew", function()
-    local win = vim.api.nvim_get_current_win()
-    inherit_winopts(win)
-    winopts.shown(win, vim.api.nvim_win_get_buf(win))
+    winopts.opened(vim.api.nvim_get_current_win())
   end)
   -- Also for disabled buffers: unloading detaches rubric's own parser, which must not be reused.
   vim.api.nvim_create_autocmd("BufUnload", {
@@ -572,12 +528,15 @@ local function create_global_autocmds()
       strip_syntax_later(args.buf)
     end,
   })
+  add("BufLeave", function()
+    winopts.keep(vim.api.nvim_get_current_win())
+  end)
   -- No window shows the buffer any more, but for the one leaving it.
   vim.api.nvim_create_autocmd("BufWinLeave", {
     group = global_group,
     callback = function(args)
       for _, win in ipairs(vim.fn.win_findbuf(args.buf)) do
-        winopts.leave(win, attached[args.buf] ~= nil)
+        winopts.leave(win)
       end
     end,
   })
@@ -585,8 +544,10 @@ local function create_global_autocmds()
   vim.api.nvim_create_autocmd("WinClosed", {
     group = global_group,
     callback = function(args)
+      local win = tonumber(args.match) or -1
+      winopts.closing(win)
       vim.schedule(function()
-        winopts.forget(tonumber(args.match) or -1)
+        winopts.forget(win)
       end)
     end,
   })
@@ -728,8 +689,6 @@ function M.detach(buf, unloading)
   if not state then
     return
   end
-  -- While the buffer still counts as rendered.
-  inherit_unannounced(buf)
   attached[buf] = nil
   stop_timer(state)
   pcall(vim.api.nvim_del_augroup_by_name, buffer_group(buf))
@@ -807,7 +766,7 @@ function M.enable(buf, auto)
   local state = attached[buf]
   watch_text(buf, state)
   require("rubric.keymaps").apply(buf)
-  sync_windows(buf)
+  sync_windows(buf, true)
   render(buf)
   check_reveals_later()
   strip_syntax_later(buf)
