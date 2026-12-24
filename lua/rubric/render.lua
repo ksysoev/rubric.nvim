@@ -1,5 +1,6 @@
 ---@brief The drawing core: parse the visible part of a buffer and draw its elements as extmarks.
---- Only the lines each window shows, plus MARGIN lines around them, are drawn. Parsing is
+--- Only the lines each window shows, plus MARGIN lines around them, are drawn. The inline elements
+--- of these lines are parsed, and of all rows of a table that reaches into them. Parsing is
 --- asynchronous (LanguageTree:parse() with a callback), so a large file does not block the UI.
 --- The cursor line of the current window gets no marks at all: it shows its original text.
 --- Elements live in lua/rubric/elements/ and draw through a rubric.render.Context.
@@ -458,23 +459,128 @@ local function warn_parse_error(buf, err)
   end
 end
 
----Parse the visible part of `buf` and draw it. `on_done`, if given, is called with the revealed
----row once the marks are drawn: at once when the tree is up to date, later otherwise.
----An error while drawing is caught and reported once, and `on_done` is still called.
+---The rows to parse to draw `ranges`: from the first range to the last one.
+---@param ranges { [1]: integer, [2]: integer }[] one at least
+---@return { [1]: integer, [2]: integer } 0-based, end exclusive
+local function span(ranges)
+  return { ranges[1][1], ranges[#ranges][2] }
+end
+
+---The rows to parse to draw `ranges` with every table in them measured: span(), and all rows of
+---the tables that reach into a range.
+---@param buf integer
+---@param root TSNode root of the `markdown` tree
+---@param ranges { [1]: integer, [2]: integer }[] one at least
+---@param keeps_conceals boolean|nil no table is drawn then
+---@return { [1]: integer, [2]: integer } 0-based, end exclusive
+local function span_with_tables(buf, root, ranges, keeps_conceals)
+  local rows = span(ranges)
+  if keeps_conceals or not require("rubric.config").get().tables.enabled then
+    return rows
+  end
+  local tables = require("rubric.elements.tables")
+  for _, range in ipairs(ranges) do
+    local first, last = tables.widen(root, buf, range[1], range[2])
+    rows = { math.min(rows[1], first), math.max(rows[2], last) }
+  end
+  return rows
+end
+
+---Parse the visible part of `buf`, and the whole of the tables in it, and draw the visible part.
+---The blocks are parsed first: they tell how far the tables reach. `on_done`, if given, is called
+---with the revealed row once the marks are drawn: at once when the tree is up to date, later
+---otherwise. An error while drawing is caught and reported once, and `on_done` is still called.
 ---@param buf integer
 ---@param is_current fun(): boolean whether the buffer should still be drawn when parsing ends
 ---@param on_done? fun(reveal: integer|nil)
 ---@param keeps_conceals? boolean the buffer keeps the conceals of Neovim's own Markdown highlighting (lua/rubric/attach.lua): the elements that need them gone, or that add screen lines, leave it alone
 function M.render(buf, is_current, on_done, keeps_conceals)
-  local ranges = M.ranges(buf)
-  if #ranges == 0 then
+  if #M.ranges(buf) == 0 then
     return
   end
   local parser = get_parser(buf)
   if not parser then
     return
   end
-  parser:parse({ ranges[1][1], ranges[#ranges][2] }, function(err, trees)
+
+  local function done()
+    if on_done then
+      on_done(M.reveal_row(buf))
+    end
+  end
+
+  -- An error that leaves a parse callback keeps its range marked as being parsed in the
+  -- LanguageTree, so no later parse of it would draw: the callbacks below catch theirs.
+  local function draw_now()
+    -- Ranges and the cursor are read now: they may have moved while the parse ran.
+    local tree = parser:trees()[1]
+    if tree then
+      local ok, err = pcall(draw, buf, parser, tree, M.ranges(buf), M.reveal_row(buf), keeps_conceals)
+      if not ok then
+        warn_draw_error("the buffer", err)
+      end
+    end
+    done()
+  end
+
+  ---Parse the inline elements of `rows`, then call `on_parsed`, unless the buffer is not to be
+  ---drawn any more. For use in a parse callback: throws no error of the parse.
+  ---@param rows { [1]: integer, [2]: integer }
+  ---@param on_parsed fun(err: any) `err` is nil when the rows are parsed
+  local function parse_rows(rows, on_parsed)
+    local ok, parse_err = pcall(parser.parse, parser, rows, function(err, trees)
+      if vim.api.nvim_buf_is_valid(buf) and is_current() then
+        on_parsed(not trees and (err or "no tree") or err)
+      end
+    end)
+    if not ok then
+      on_parsed(parse_err)
+    end
+  end
+
+  ---Parse what drawing needs, and draw. `parsed` are the rows parsed so far.
+  ---@param parsed { [1]: integer, [2]: integer }|nil
+  local function parse_and_draw(parsed)
+    local ranges, tree = M.ranges(buf), parser:trees()[1]
+    if #ranges == 0 or not tree then
+      draw_now()
+      return
+    end
+    local near = span(ranges)
+    local ok, wanted = pcall(span_with_tables, buf, tree:root(), ranges, keeps_conceals)
+    if not ok then
+      -- Drawing fails in the same way, and reports it.
+      wanted = near
+    end
+    if parsed and parsed[1] <= wanted[1] and parsed[2] >= wanted[2] then
+      draw_now()
+      return
+    end
+    parse_rows(wanted, function(err)
+      if not err then
+        -- Not drawn yet if a window was scrolled to other rows meanwhile, or a table grew.
+        parse_and_draw(wanted)
+        return
+      end
+      warn_parse_error(buf, err)
+      if wanted[1] == near[1] and wanted[2] == near[2] then
+        done()
+        return
+      end
+      -- E.g. a table too long to parse within 'redrawtime': draw it with what is parsed of it.
+      -- The next draw goes on from there.
+      parse_rows(near, function(near_err)
+        if near_err then
+          done()
+        else
+          draw_now()
+        end
+      end)
+    end)
+  end
+
+  -- No range: only the blocks are parsed.
+  parser:parse(nil, function(err, trees)
     if not vim.api.nvim_buf_is_valid(buf) or not is_current() then
       return
     end
@@ -482,25 +588,10 @@ function M.render(buf, is_current, on_done, keeps_conceals)
       -- E.g. "TIMEOUT" past 'redrawtime'. Keep the marks drawn before, and report the attempt
       -- as done, so moving the cursor on the same line does not parse again and again.
       warn_parse_error(buf, err)
-      if on_done then
-        on_done(M.reveal_row(buf))
-      end
+      done()
       return
     end
-    -- Ranges and the cursor are read again: they may have moved while the parse ran.
-    local reveal = M.reveal_row(buf)
-    local tree = parser:trees()[1]
-    if tree then
-      -- An error that leaves this callback keeps the range marked as being parsed in the
-      -- LanguageTree, so no later parse of it would draw: catch it here.
-      local ok, draw_err = pcall(draw, buf, parser, tree, M.ranges(buf), reveal, keeps_conceals)
-      if not ok then
-        warn_draw_error("the buffer", draw_err)
-      end
-    end
-    if on_done then
-      on_done(reveal)
-    end
+    parse_and_draw()
   end)
 end
 

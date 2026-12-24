@@ -419,10 +419,10 @@ URLs the inline elements hide are not counted, the glyph of a link or an
 image is, and a wide character (CJK, most emoji) counts as two columns. An
 escaped pipe (`\|`) is part of its cell, and is shown as written. The width
 does not depend on the cursor: the columns stay when the cursor line shows
-its original text. Only the lines near a window are parsed (about 100 above
-and below it), so in a longer table the cells of the rows further away are
-measured as written, markup included, until a window comes near them: a
-column may get narrower then.
+its original text. Nor does it depend on the rows the window shows: every
+row of a table is measured, however long the table is. Only when a table is so
+long that parsing it takes more than 'redrawtime' are the cells not parsed
+yet measured as written, markup included, until a later draw.
 
 The cursor line shows its original text, as everywhere; the other rows stay
 drawn. The top and bottom borders are lines of their own, above the header
