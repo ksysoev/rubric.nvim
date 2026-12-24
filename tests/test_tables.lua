@@ -688,6 +688,18 @@ T["special buffers"]["get no tables when rendered for their filetype, and get th
   expect_no_errors()
 end
 
+-- How many marks of the current buffer are a table's: its border lines, and what has one of its
+-- highlight groups.
+local function table_marks()
+  local count = 0
+  for _, mark in ipairs(all_marks()) do
+    if mark:find("virt_lines", 1, true) or mark:find("RubricTable", 1, true) then
+      count = count + 1
+    end
+  end
+  return count
+end
+
 T["cache"] = MiniTest.new_set()
 
 -- Draw the current buffer now, as after an edit (which is drawn after a delay).
@@ -850,6 +862,274 @@ T["cache"]["draws a table that takes too long to parse, and measures it again on
   expect_no_errors()
 end
 
+-- Note the rows a table is measured over from now on, `{ first, last }` (0-based, inclusive) of each
+-- time, and the last row parsed.
+local function note_measured()
+  child.lua([[
+    _G.measured, _G.parsed_to = {}, 0
+    local inline = require("rubric.elements.inline")
+    local render = inline.render
+    inline.render = function(ctx)
+      -- Only a recorder notes marks.
+      if ctx.marks then
+        table.insert(_G.measured, { ctx.first, ctx.last - 1 })
+      end
+      return render(ctx)
+    end
+    local LanguageTree = require("vim.treesitter.languagetree")
+    local parse = LanguageTree.parse
+    LanguageTree.parse = function(self, range, on_parse)
+      if on_parse and type(range) == "table" and type(range[2]) == "number" then
+        _G.parsed_to = math.max(_G.parsed_to, range[2])
+      end
+      return parse(self, range, on_parse)
+    end
+  ]])
+end
+
+-- What was noted since the last call.
+local function take_measured()
+  return child.lua([[
+    local noted = { rows = _G.measured, parsed_to = _G.parsed_to }
+    _G.measured, _G.parsed_to = {}, 0
+    return noted
+  ]])
+end
+
+-- Draw the current buffer now, and wait until it is drawn.
+local function draw_and_wait()
+  child.lua([[
+    _G.drawn = false
+    require("rubric.render").render(vim.api.nvim_get_current_buf(), function()
+      return true
+    end, function()
+      _G.drawn = true
+    end)
+  ]])
+  helpers.wait(child, "_G.drawn")
+end
+
+T["cache"]["measures only the rows of a long table that an edit changes"] = function()
+  child.o.wrap = false
+  open_long_table()
+  helpers.wait(child, WAIT_MARKS:format(3, 3))
+  note_measured()
+  local function edit(first, last, lines)
+    child.api.nvim_buf_set_lines(0, first, last, false, lines)
+    draw_and_wait()
+    return take_measured()
+  end
+  -- A row changed: the others, the links far down included, are neither measured nor parsed.
+  local noted = edit(9, 10, { "| *ten* | 10 |" })
+  eq(noted.rows, { { 9, 9 } })
+  eq(noted.parsed_to < 200, true)
+  eq(texts(3)[1], "4 text [  ]")
+  -- It makes its column wider, and narrower again.
+  eq(edit(9, 10, { "| *longer* | 10 |" }).rows, { { 9, 9 } })
+  eq(texts(3)[1], "4 text [    ]")
+  eq(edit(9, 10, { "| *ten* | 10 |" }).rows, { { 9, 9 } })
+  eq(texts(3)[1], "4 text [  ]")
+  -- Rows added, removed and moved.
+  eq(edit(20, 20, { "| `x` | 1 |", "| y | 2 |" }).rows, { { 20, 21 } })
+  eq(edit(5, 7, {}).rows, {})
+  noted = edit(0, 0, { "Text", "" })
+  eq(noted.rows, {})
+  eq(noted.parsed_to < 200, true)
+  eq(texts(5)[1], "4 text [  ]")
+  -- The header.
+  eq(edit(2, 3, { "| **Name** | Qty |" }).rows, { { 2, 2 } })
+  -- A change of the options measures every row again.
+  setup({ links = { glyph = "to: " } })
+  draw_and_wait()
+  eq(take_measured().rows, { { 2, 301 } })
+  expect_no_errors()
+end
+
+T["cache"]["measures nothing when the window scrolls or the cursor moves in a long table"] = function()
+  child.o.wrap = false
+  open_long_table()
+  helpers.wait(child, WAIT_MARKS:format(3, 3))
+  note_measured()
+  for _, move in ipairs({ "5G", "150Gzt", "151Gzt", "G", "gg" }) do
+    child.cmd("normal! " .. move)
+    draw_and_wait()
+  end
+  eq(take_measured().rows, {})
+  eq(texts(3)[1], "4 text [  ]")
+  expect_no_errors()
+end
+
+T["cache"]["measures the rows with links again when the link definitions change"] = function()
+  child.o.wrap = false
+  open_lines({ "| A | B |", "|---|---|", "| [name][ref] | x |", "| y | z |", "", "text" })
+  local as_written = texts(3)
+  child.api.nvim_buf_set_lines(0, 5, 6, false, { "[ref]: http://a.b" })
+  draw_and_wait()
+  local as_link = texts(3)
+  eq(vim.deep_equal(as_link, as_written), false)
+  child.api.nvim_buf_set_lines(0, 5, 6, false, { "[other]: http://a.b" })
+  draw_and_wait()
+  eq(texts(3), as_written)
+  child.api.nvim_buf_set_lines(0, 5, 6, false, { "[ref]: http://a.b" })
+  draw_and_wait()
+  eq(texts(3), as_link)
+  expect_no_errors()
+end
+
+T["cache"]["does not keep the size of a row with a cell that has no tree"] = function()
+  child.o.wrap = false
+  child.lua([[
+    local tables = require("rubric.elements.tables")
+    local render = tables.render
+    tables.render = function(ctx)
+      _G.inline_parser = ctx.inline_parser
+      return render(ctx)
+    end
+  ]])
+  open_lines({ "| A | B |", "|---|---|", "| [n](http://a.b/c) | x |", "| *y* | z |", "", "text" })
+  local drawn = texts(3)
+  -- As after a parse that threw before it got to the link.
+  child.lua([[
+    for index, region in pairs(_G.inline_parser:included_regions()) do
+      if region[1][1] == 2 and region[1][2] == 2 then
+        _G.inline_parser:trees()[index] = nil
+      end
+    end
+    require("rubric.elements.tables").forget(vim.api.nvim_get_current_buf())
+  ]])
+  draw_and_wait()
+  -- The link is measured as written, until it has a tree.
+  eq(vim.deep_equal(texts(3), drawn), false)
+  child.lua("_G.inline_parser:invalidate(true)")
+  child.api.nvim_buf_set_lines(0, 5, 6, false, { "other" })
+  draw_and_wait()
+  eq(texts(3), drawn)
+  expect_no_errors()
+end
+
+T["cache"]["does not keep the size of a row measured after a parse that threw"] = function()
+  child.o.wrap = false
+  child.lua([[
+    local tables = require("rubric.elements.tables")
+    local render = tables.render
+    tables.render = function(ctx)
+      _G.inline_parser = ctx.inline_parser
+      return render(ctx)
+    end
+  ]])
+  open_lines({ "| A | B |", "|---|---|", "| x*y*zzzzzzzzzz | c |", "| w | z |", "", "text" })
+  -- The cell keeps the tree of its old text while the parse of the new one throws.
+  child.lua([[
+    local parser = _G.inline_parser
+    local parse_regions = parser._parse_regions
+    parser._parse_regions = function()
+      _G.thrown = (_G.thrown or 0) + 1
+      error("no parse")
+    end
+    _G.repair = function()
+      parser._parse_regions = parse_regions
+    end
+  ]])
+  child.api.nvim_buf_set_lines(0, 2, 3, false, { "| [n](http://abc.de) | c |" })
+  draw_and_wait()
+  eq(child.lua_get("_G.thrown > 0"), true)
+  child.lua("_G.repair()")
+  child.api.nvim_buf_set_lines(0, 5, 6, false, { "other" })
+  draw_and_wait()
+  -- The column is as wide as `↗ n`.
+  eq(screen_rows(2, 4), { "├─────┼───┤", "│ ↗ n │ c │", "│ w   │ z │" })
+  expect_no_errors()
+end
+
+T["wrap"]["does not count 'showbreak' in a row wider than the window it was measured in"] = function()
+  child.o.columns = 60
+  child.o.showbreak = ">>>>>>>>"
+  open_lines({ "| a | b |", "|---|---|", "| [link](http://" .. ("x"):rep(80) .. ") | c |", "", "text" })
+  eq(table_marks(), 0)
+  child.o.columns = 107
+  draw_and_wait()
+  eq(table_marks() > 0, true)
+  expect_no_errors()
+end
+
+T["cache"]["draws after any edit what it draws from the start"] = function()
+  child.o.wrap = false
+  child.o.columns = 80
+  setup({ quotes = { glyph = "▌ ", repeat_linebreak = false }, bullets = { glyphs = { "*", "🔹" } } })
+  open_lines({ "text" })
+  local result = child.lua([[
+    local render = require("rubric.render")
+    local tables = require("rubric.elements.tables")
+    local buf = vim.api.nvim_get_current_buf()
+    -- The Park-Miller generator: the same edits on every Neovim.
+    local seed = 50
+    local function random(n)
+      seed = seed * 16807 % 2147483647
+      return seed % n + 1
+    end
+    local LINES = {
+      "| a | b |", "|---|---|", "|:-:|--:|", "| *it* | `code` |", "| [l](u) | 漢字 |", "| [x][r] | [r] |",
+      "a | b", "| a |", "| a | b | c |", "| a\\|b |  |", "|  x|y  |", "| a	b | c |", "|	a | b |",
+      "- | a | b |", "  | a | b |", "  |---|---|", "  | **b** | c |", "- - | a | b |", "    | a | b |", "    |---|---|",
+      "> | a | b |", "> |---|---|", "> | [x][r] | d |", "> - | a | b |", ">   |---|---|", ">   | e | f |",
+      "- [x] | a | b |", "- [-] | a | b |", "", "", "text", "# H", "[r]: http://a.b", "[R x]: http://a.b", "|  |  |",
+    }
+    local STARTS = {
+      { "| a | b |", "|---|---|", "| *c* | [x][r] |" },
+      { "> | a | b |", "> |---|---|", "> | [x][r] | d |" },
+      { "- | a | b |", "  |---|---|", "  | **b** | c |" },
+      { "- x", "  - | a | b |", "    |---|---|", "    | a | b |" },
+      { "", "[r]: http://a.b", "" },
+    }
+    local function drawn_marks()
+      local done = false
+      render.render(buf, function() return true end, function() done = true end)
+      if not vim.wait(5000, function() return done end, 1) then
+        error("not drawn")
+      end
+      return vim.api.nvim_buf_get_extmarks(buf, render.ns, 0, -1, { details = true })
+    end
+    -- The ids of the marks differ from one draw to the next.
+    local function plain(marks)
+      return vim.tbl_map(function(mark)
+        return { mark[2], mark[3], mark[4] }
+      end, marks)
+    end
+    local with_borders = 0
+    for step = 1, 600 do
+      local count = vim.api.nvim_buf_line_count(buf)
+      local at = random(count) - 1
+      local kind = random(6)
+      if count > 60 then
+        vim.api.nvim_buf_set_lines(buf, at, math.min(at + 20, count), false, {})
+      elseif kind == 1 then
+        vim.api.nvim_buf_set_lines(buf, at, at + 1, false, {})
+      elseif kind == 2 then
+        local start = vim.list_extend({ "" }, STARTS[random(#STARTS)])
+        vim.api.nvim_buf_set_lines(buf, at, at, false, start)
+      elseif kind == 3 then
+        vim.api.nvim_buf_set_lines(buf, at, at, false, { LINES[random(#LINES)] })
+      else
+        vim.api.nvim_buf_set_lines(buf, at, at + 1, false, { LINES[random(#LINES)] })
+      end
+      local after_edit = plain(drawn_marks())
+      for _, mark in ipairs(after_edit) do
+        with_borders = with_borders + (mark[3].virt_lines and 1 or 0)
+      end
+      -- Not at every step: what is kept lives on for some edits.
+      if step % 4 == 0 then
+        tables.forget(buf)
+        if not vim.deep_equal(after_edit, plain(drawn_marks())) then
+          return { step = step, lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false) }
+        end
+      end
+    end
+    return { step = "all", borders = with_borders > 500 }
+  ]])
+  eq(result, { step = "all", borders = true })
+  expect_no_errors()
+end
+
 T["options"]["parse only the rows near the window with tables off"] = function()
   child.lua([[
     local LanguageTree = require("vim.treesitter.languagetree")
@@ -869,18 +1149,6 @@ T["options"]["parse only the rows near the window with tables off"] = function()
   setup({ tables = { enabled = true } })
   helpers.wait(child, "_G.last >= 300")
   expect_no_errors()
-end
-
--- How many marks of the current buffer are a table's: its border lines, and what has one of its
--- highlight groups.
-local function table_marks()
-  local count = 0
-  for _, mark in ipairs(all_marks()) do
-    if mark:find("virt_lines", 1, true) or mark:find("RubricTable", 1, true) then
-      count = count + 1
-    end
-  end
-  return count
 end
 
 T["malformed"]["leaves a table whose later rows are a parse error as text"] = function()

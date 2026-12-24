@@ -193,13 +193,12 @@ end
 
 ---Read a row node. The cells are the text between the separators tree-sitter found, taken from
 ---the line: the range of a cell node holds some of the whitespace around the content.
----@param buf integer
 ---@param node TSNode a pipe_table_header, pipe_table_delimiter_row or pipe_table_row
 ---@param kind rubric.tables.RowKind
+---@param line string the text of the row
 ---@return rubric.tables.Row
-local function read_row(buf, node, kind)
+local function read_row(node, kind, line)
   local row, start_col = node:range()
-  local line = vim.api.nvim_buf_get_lines(buf, row, row + 1, false)[1] or ""
   local end_col = #line - #line:match("%s*$")
   local col = math.min((line:find("%S", start_col + 1) or #line + 1) - 1, end_col)
 
@@ -246,6 +245,28 @@ local function read_row(buf, node, kind)
   }
 end
 
+---`read`, a row read before, as the row `row`: itself when it is still there, else a copy which
+---shares its cells.
+---@param read rubric.tables.Row
+---@param row integer 0-based
+---@return rubric.tables.Row
+local function at_row(read, row)
+  if read.row == row then
+    return read
+  end
+  ---@type rubric.tables.Row
+  return {
+    row = row,
+    kind = read.kind,
+    col = read.col,
+    end_col = read.end_col,
+    pipes = read.pipes,
+    cells = read.cells,
+    leading = read.leading,
+    trailing = read.trailing,
+  }
+end
+
 ---The alignment of each column, from the cells of a delimiter row (`:--`, `:-:`, `--:`, `---`).
 ---@param node TSNode a pipe_table_delimiter_row
 ---@return rubric.tables.Align[]
@@ -271,9 +292,11 @@ end
 ---delimiter row are body rows of the first).
 ---@param buf integer
 ---@param node TSNode a pipe_table
+---@param known? fun(kind: rubric.tables.RowKind, line: string): rubric.tables.Row|nil a row of this kind and text read before, from a table in the same quotes and list items: it is not read again
 ---@return rubric.tables.Table
-function M.read(buf, node)
-  local start_row = node:range()
+function M.read(buf, node, known)
+  local start_row, _, end_row = node:range()
+  local lines = vim.api.nvim_buf_get_lines(buf, start_row, end_row + 1, false)
   ---@type rubric.tables.Table
   local tbl = {
     first = start_row,
@@ -288,7 +311,10 @@ function M.read(buf, node)
   for child in node:iter_children() do
     local kind = ROW_KINDS[child:type()]
     if kind then
-      local row = read_row(buf, child, kind)
+      local at = child:range()
+      local line = lines[at - start_row + 1] or ""
+      local read = known and known(kind, line)
+      local row = read and at_row(read, at) or read_row(child, kind, line)
       tbl.rows[#tbl.rows + 1] = row
       tbl.columns = math.max(tbl.columns, #row.cells)
       if kind == "delimiter" then
@@ -348,7 +374,7 @@ end
 ---The width of each column of `tbl`: that of its widest cell in the header and the body rows
 ---(the delimiter row is not content), and 1 at least.
 ---@param tbl rubric.tables.Table
----@param measure? fun(row: rubric.tables.Row, cell: rubric.tables.Cell): integer the width of a cell; default: the display width of its text
+---@param measure? fun(row: rubric.tables.Row, cell: rubric.tables.Cell, column: integer): integer the width of a cell; default: the display width of its text
 ---@return integer[]
 function M.widths(tbl, measure)
   measure = measure or function(_, cell)
@@ -361,7 +387,7 @@ function M.widths(tbl, measure)
   for _, row in ipairs(tbl.rows) do
     if row.kind ~= "delimiter" then
       for column, cell in ipairs(row.cells) do
-        widths[column] = math.max(widths[column], measure(row, cell))
+        widths[column] = math.max(widths[column], measure(row, cell, column))
       end
     end
   end
