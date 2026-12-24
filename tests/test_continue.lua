@@ -486,6 +486,67 @@ T["Enter"]["after an abbreviation that fails works the next time"] = function()
   eq(lines(), { "- a the", "- the" })
 end
 
+T["Enter"]["after an abbreviation that reads the next key continues the list"] = function()
+  child.cmd([[
+    function! Eatchar(pat)
+      let c = nr2char(getchar(0))
+      return (c =~ a:pat) ? '' : c
+    endfunction
+    function! Eatcharstr(pat)
+      let c = getcharstr(0)
+      return (c =~ a:pat) ? '' : c
+    endfunction
+  ]])
+  local cases = {
+    [[iabbrev <silent> teh the<C-R>=Eatchar('\s')<CR>]],
+    [[iabbrev <silent> teh the<C-R>=Eatcharstr('\s')<CR>]],
+    -- The key is dropped, whatever it is.
+    [[iabbrev <silent> teh the<C-R>=Eatchar('.')<CR>]],
+    [[iabbrev <expr> teh 'the' .. Eatchar('\s')]],
+  }
+  for _, abbreviation in ipairs(cases) do
+    child.cmd("iabclear")
+    child.cmd(abbreviation)
+    open({ "- a" })
+    child.type_keys("A", " teh", "<CR>", "x", "<Esc>")
+    eq({ abbreviation, lines() }, { abbreviation, { "- a the", "- x" } })
+    -- With the next keys typed ahead, as in a macro.
+    open({ "- a" })
+    child.type_keys("A teh<CR>x teh<CR>y<Esc>")
+    eq({ abbreviation, lines() }, { abbreviation, { "- a the", "- x the", "- y" } })
+  end
+  eq(helpers.notifications(child), {})
+end
+
+T["Enter"]["expands an abbreviation once"] = function()
+  child.cmd("iabbrev teh the")
+  child.cmd("iabbrev the THE")
+  child.cmd("iabbrev foo foo foo")
+  open({ "- a" })
+  child.type_keys("A", " teh", "<CR>", "foo", "<CR>", "x", "<Esc>")
+  eq(lines(), { "- a the", "- foo foo", "- x" })
+end
+
+T["Enter"]["after an abbreviation leaves the mappings of CTRL-] as they were"] = function()
+  child.cmd("iabbrev teh the")
+  child.cmd([[iabbrev <expr> zz execute('throw "boom"')]])
+  open({ "- a" })
+  child.type_keys("A", " teh", "<CR>", "<Esc>")
+  eq(child.fn.maparg("<C-]>", "i"), "")
+  -- The error drops the keys that follow, and type_keys() throws it.
+  pcall(child.type_keys, "A", " zz", "<CR>")
+  child.type_keys("<Esc>")
+  eq(child.fn.maparg("<C-]>", "i"), "")
+
+  open({ "- a" })
+  child.cmd("inoremap <C-]> global")
+  child.cmd("inoremap <buffer> <C-]> local")
+  child.type_keys("A", " teh", "<CR>", "<C-]>", "<Esc>")
+  eq(child.api.nvim_get_current_line(), "- local")
+  child.cmd("iunmap <buffer> <C-]>")
+  eq(child.fn.maparg("<C-]>", "i"), "global")
+end
+
 T["Enter"]["continues the list during a completion without a popup menu"] = function()
   child.o.completeopt = "menu"
   open({ "uniqueword", "- uniq" })

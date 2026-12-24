@@ -735,6 +735,50 @@ local function split(buf, row, col, line, place)
   end
 end
 
+---Undo what expand() did to the mappings; nil when there is nothing to undo.
+---@type fun()|nil
+local restore_filler
+
+---Feed CTRL-], which expands the abbreviation before the cursor, and then a run of enter(). The
+---abbreviation may read the key that triggered it, with getchar() (`Eatchar()` in
+---|abbreviations|). It must not get the `<Cmd>` of that run, or the rest would be typed as text:
+---a second CTRL-] is there to be read. That one does nothing when the abbreviation returns it as
+---text to insert. When it is not read it would expand an abbreviation again, in the text the
+---first one gave, so it is mapped to nothing until enter() runs. getchar() does not map keys.
+local function expand()
+  if restore_filler then
+    restore_filler()
+  end
+  local buf = vim.api.nvim_get_current_buf()
+  local own = vim.fn.maparg("<C-]>", "i", false, true)
+  vim.api.nvim_buf_set_keymap(buf, "i", "<C-]>", "", { noremap = true, nowait = true })
+  restore_filler = function()
+    restore_filler = nil
+    if not vim.api.nvim_buf_is_valid(buf) then
+      return
+    end
+    pcall(vim.api.nvim_buf_del_keymap, buf, "i", "<C-]>")
+    if own.buffer == 1 then
+      vim.api.nvim_buf_call(buf, function()
+        vim.fn.mapset("i", false, own)
+      end)
+    end
+  end
+  -- An error in the abbreviation drops the keys: enter() does not run then.
+  vim.schedule(function()
+    if restore_filler then
+      restore_filler()
+    end
+  end)
+
+  -- Each is put before the ones already fed.
+  local run = "<Cmd>lua require('rubric.continue').enter('expanded')<CR>"
+  local ctrl_rsb = vim.keycode("<C-]>")
+  vim.api.nvim_feedkeys(vim.keycode(run), "in", false)
+  vim.api.nvim_feedkeys(ctrl_rsb, "im", false)
+  vim.api.nvim_feedkeys(ctrl_rsb, "in", false)
+end
+
 ---Enter in Insert mode: the right side of `<Plug>(rubric-list-enter)`. Continues the list item
 ---or quote of the cursor line, also from a wrapped line of the item. The key does what it does without rubric when an entry of the
 ---popup menu is selected, outside Insert mode (Replace mode has the same mappings), after CTRL-X,
@@ -743,6 +787,9 @@ end
 ---@param step? string a later run, which enter() feeds itself. "closed": the popup menu was
 ---closed; "expanded": the abbreviation before the cursor is expanded too
 function M.enter(step)
+  if step == "expanded" and restore_filler then
+    restore_filler()
+  end
   local keymaps = require("rubric.keymaps")
   local buf = vim.api.nvim_get_current_buf()
   local mode = vim.api.nvim_get_mode().mode
@@ -771,14 +818,13 @@ function M.enter(step)
   -- Without an abbreviation nothing is fed: keys in the typeahead can be read by something else.
   -- With the menu open, CTRL-Y closes it first and keeps the text as it is: none of its entries
   -- is selected.
-  local keys
   if menu then
-    keys = "<C-y><Cmd>lua require('rubric.continue').enter('closed')<CR>"
-  elseif step ~= "expanded" and mode == "i" and M.abbreviated(line, col) then
-    keys = "<C-]><Cmd>lua require('rubric.continue').enter('expanded')<CR>"
-  end
-  if keys then
+    local keys = "<C-y><Cmd>lua require('rubric.continue').enter('closed')<CR>"
     vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes(keys, true, true, true), "in", false)
+    return
+  end
+  if step ~= "expanded" and mode == "i" and M.abbreviated(line, col) then
+    expand()
     return
   end
   if place.empty then
