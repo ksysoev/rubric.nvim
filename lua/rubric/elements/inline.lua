@@ -132,7 +132,7 @@ end
 ---dropped; a link's text has none, so a `]` it ends with (`[foo\]]`) is its own. A NUL byte is
 ---given as a line break, which no label has once its whitespace is collapsed: Neovim turns a Lua
 ---string with a NUL into a Blob, which tolower() rejects (E976).
----@param ctx rubric.render.Context
+---@param ctx { buf: integer }
 ---@param node TSNode a `link_label`, `link_text` or `image_description` node
 ---@return string
 local function label_of(ctx, node)
@@ -149,10 +149,10 @@ end
 local definitions
 
 ---The labels the buffer defines (`[label]: url`), normalized. Read from the whole document,
----once per change.
----@param ctx rubric.render.Context
+---once per change. What a reference shows depends on them, and on nothing else outside its text.
+---@param ctx { buf: integer, root: TSNode } a context, or its buffer and the root of its `markdown` tree
 ---@return table<string, boolean>
-local function defined_labels(ctx)
+function M.defined_labels(ctx)
   local tick = vim.api.nvim_buf_get_changedtick(ctx.buf)
   if definitions and definitions.buf == ctx.buf and definitions.tick == tick then
     return definitions.labels
@@ -194,7 +194,7 @@ local function has_target(ctx, node, text)
   if is_footnote(ctx, text, label) then
     return false
   end
-  return defined_labels(ctx)[label_of(ctx, label or text)] == true
+  return M.defined_labels(ctx)[label_of(ctx, label or text)] == true
 end
 
 local EMPHASIS_KEYS = { emphasis = "italic", strong_emphasis = "bold", strikethrough = "strikethrough" }

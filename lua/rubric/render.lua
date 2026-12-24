@@ -1,6 +1,7 @@
 ---@brief The drawing core: parse the visible part of a buffer and draw its elements as extmarks.
 --- Only the lines each window shows, plus MARGIN lines around them, are drawn. The inline elements
---- of these lines are parsed, and of all rows of a table that reaches into them. Parsing is
+--- of these lines are parsed, and of the rows not measured yet of a table that reaches into them.
+--- Parsing is
 --- asynchronous (LanguageTree:parse() with a callback), so a large file does not block the UI.
 --- The cursor line of the current window gets no marks at all: it shows its original text.
 --- Elements live in lua/rubric/elements/ and draw through a rubric.render.Context.
@@ -57,7 +58,8 @@ end
 ---@field buf integer
 ---@field root TSNode root of the `markdown` tree
 ---@field inline TSNode[] roots of the `markdown_inline` trees that touch the rows to draw, in buffer order
----@field roots rubric.render.InlineRoot[] roots of every `markdown_inline` tree parsed so far
+---@field inline_parser vim.treesitter.LanguageTree|nil the `markdown_inline` parser, with every tree parsed so far
+---@field complete boolean every row the elements asked for is parsed: false when that took longer than 'redrawtime'
 ---@field first integer first row to draw, 0-based
 ---@field last integer row after the last one to draw, 0-based exclusive
 ---@field reveal integer|nil row that shows its original text
@@ -185,42 +187,28 @@ function M.clear(buf)
   end
 end
 
----The root of a `markdown_inline` tree, with its range.
----@class rubric.render.InlineRoot
----@field node TSNode
----@field first integer first row
----@field col integer column it starts at on its first row
----@field last integer row after the root, exclusive
-
----The roots of the `markdown_inline` trees of `parser` (one per paragraph, heading text or table
----cell), each with its range. Only the regions parsed so far have a tree.
----@param parser vim.treesitter.LanguageTree the `markdown` parser
----@return rubric.render.InlineRoot[]
-local function inline_roots(parser)
-  local child = parser:children().markdown_inline
-  local roots = {}
-  if not child then
-    return roots
-  end
-  -- pairs(): the list of trees has holes where a region is not parsed yet.
-  for _, tree in pairs(child:trees()) do
-    local node = tree:root()
-    local start_row, start_col, end_row = node:range()
-    roots[#roots + 1] = { node = node, first = start_row, col = start_col, last = end_row + 1 }
-  end
-  return roots
-end
-
----The inline roots that touch the rows `first` to `last` (exclusive), in buffer order.
----@param roots rubric.render.InlineRoot[]
+---The roots of the `markdown_inline` trees that touch the rows `first` to `last` (exclusive), in
+---buffer order: one per paragraph, heading text or table cell. Only the regions parsed so far have
+---a tree. A long table has a tree for each of its cells, so the rows are compared with the regions
+---the parser keeps as plain tables: asking every tree for its root and range is some 30 times
+---slower.
+---@param parser vim.treesitter.LanguageTree|nil the `markdown_inline` parser
 ---@param first integer
 ---@param last integer
 ---@return TSNode[]
-local function inline_between(roots, first, last)
+local function inline_between(parser, first, last)
+  if not parser then
+    return {}
+  end
+  ---@type { node: TSNode, first: integer, col: integer }[]
   local found = {}
-  for _, root in ipairs(roots) do
-    if root.first < last and root.last > first then
-      found[#found + 1] = root
+  local trees = parser:trees()
+  -- pairs(): the list of trees has holes where a region is not parsed yet.
+  for index, region in pairs(parser:included_regions()) do
+    local tree = trees[index]
+    local from, to = region[1], region[#region]
+    if tree and from and from[1] < last and to[4] >= first then
+      found[#found + 1] = { node = tree:root(), first = from[1], col = from[2] }
     end
   end
   table.sort(found, function(a, b)
@@ -278,8 +266,9 @@ function Context:recorder(first, last)
   return setmetatable({
     buf = self.buf,
     root = self.root,
-    inline = inline_between(self.roots, first, last),
-    roots = self.roots,
+    inline = inline_between(self.inline_parser, first, last),
+    inline_parser = self.inline_parser,
+    complete = self.complete,
     first = first,
     last = last,
     config = self.config,
@@ -316,11 +305,12 @@ end
 ---@param ranges { [1]: integer, [2]: integer }[]
 ---@param reveal integer|nil
 ---@param keeps_conceals boolean|nil
-local function draw(buf, parser, tree, ranges, reveal, keeps_conceals)
+---@param complete boolean whether every row the elements asked for is parsed
+local function draw(buf, parser, tree, ranges, reveal, keeps_conceals, complete)
   M.clear(buf)
   local config = require("rubric.config").get()
   local root = tree:root()
-  local roots = inline_roots(parser)
+  local inline_parser = parser:children().markdown_inline
   local contexts = {}
   ---@type table<string, boolean>
   local drawn = {}
@@ -328,8 +318,9 @@ local function draw(buf, parser, tree, ranges, reveal, keeps_conceals)
     contexts[i] = setmetatable({
       buf = buf,
       root = root,
-      inline = inline_between(roots, range[1], range[2]),
-      roots = roots,
+      inline = inline_between(inline_parser, range[1], range[2]),
+      inline_parser = inline_parser,
+      complete = complete,
       first = range[1],
       last = range[2],
       reveal = reveal,
@@ -472,8 +463,8 @@ local function span(ranges)
   return { ranges[1][1], ranges[#ranges][2] }
 end
 
----The rows to parse to draw `ranges` with every table in them measured: span(), and all rows of
----the tables that reach into a range.
+---The rows to parse to draw `ranges` with every table in them measured: span(), and the rows not
+---measured yet of the tables that reach into a range.
 ---@param buf integer
 ---@param root TSNode root of the `markdown` tree
 ---@param ranges { [1]: integer, [2]: integer }[] one at least
@@ -492,8 +483,8 @@ local function span_with_tables(buf, root, ranges, keeps_conceals)
   return rows
 end
 
----Parse the visible part of `buf`, and the whole of the tables in it, and draw the visible part.
----The blocks are parsed first: they tell how far the tables reach. `on_done`, if given, is called
+---Parse the visible part of `buf`, and the rows not measured yet of the tables in it, and draw the
+---visible part. The blocks are parsed first: they tell how far the tables reach. `on_done`, if given, is called
 ---with the revealed row once the marks are drawn: at once when the tree is up to date, later
 ---otherwise. An error while drawing is caught and reported once, and `on_done` is still called.
 ---A call made while an earlier one of the same buffer still parses takes its place: the earlier one
@@ -528,11 +519,12 @@ function M.render(buf, is_current, on_done, keeps_conceals)
 
   -- An error that leaves a parse callback keeps its range marked as being parsed in the
   -- LanguageTree, so no later parse of it would draw: the callbacks below catch theirs.
-  local function draw_now()
+  ---@param complete boolean whether every row the elements asked for is parsed
+  local function draw_now(complete)
     -- Ranges and the cursor are read now: they may have moved while the parse ran.
     local tree = parser:trees()[1]
     if tree then
-      local ok, err = pcall(draw, buf, parser, tree, M.ranges(buf), M.reveal_row(buf), keeps_conceals)
+      local ok, err = pcall(draw, buf, parser, tree, M.ranges(buf), M.reveal_row(buf), keeps_conceals, complete)
       if not ok then
         warn_draw_error("the buffer", err)
       end
@@ -560,7 +552,7 @@ function M.render(buf, is_current, on_done, keeps_conceals)
   local function parse_and_draw(parsed)
     local ranges, tree = M.ranges(buf), parser:trees()[1]
     if #ranges == 0 or not tree then
-      draw_now()
+      draw_now(false)
       return
     end
     local near = span(ranges)
@@ -570,7 +562,7 @@ function M.render(buf, is_current, on_done, keeps_conceals)
       wanted = near
     end
     if parsed and parsed[1] <= wanted[1] and parsed[2] >= wanted[2] then
-      draw_now()
+      draw_now(ok)
       return
     end
     parse_rows(wanted, function(err)
@@ -590,7 +582,7 @@ function M.render(buf, is_current, on_done, keeps_conceals)
         if near_err then
           done()
         else
-          draw_now()
+          draw_now(false)
         end
       end)
     end)
