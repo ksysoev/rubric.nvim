@@ -284,7 +284,7 @@ T["leaving insert mode"]["does nothing in a buffer rubric does not render"] = fu
 end
 
 T["leaving insert mode"]["is silent on a broken table and in a buffer that is not modifiable"] = function()
-  local broken = { "| e |", "|---|", "|| ffff |" }
+  local broken = { "| e || f |", "|---|---|---|", "| ffff |" }
   open(broken)
   child.api.nvim_win_set_cursor(0, { 1, 2 })
   child.type_keys("i", "<Esc>")
@@ -344,36 +344,91 @@ T[":Rubric table align"]["reports that there is no table"] = function()
 end
 
 T[":Rubric table align"]["leaves a broken table alone"] = function()
-  -- A row of empty cells after the first body row: tree-sitter does not read the table whole.
-  local broken = { "| e |", "|---|", "|| ffff |" }
+  -- An empty cell without a space between two others in the header: tree-sitter does not read it.
+  local broken = { "| e || f |", "|---|---|---|", "| ffff |" }
   open(broken)
   child.cmd("%Rubric table align")
   eq(lines(), broken)
   eq(helpers.notifications(child), error_note("no table to align"))
   -- A table next to it is aligned.
-  open({ "| a |", "|-|", "| bbb |", "", "| e |", "|---|", "|| ffff |" })
+  open({ "| a |", "|-|", "| bbb |", "", "| e || f |", "|---|---|---|", "| ffff |" })
   child.cmd("%Rubric table align")
-  eq(lines(), { "| a   |", "|-----|", "| bbb |", "", "| e |", "|---|", "|| ffff |" })
+  eq(lines(), { "| a   |", "|-----|", "| bbb |", "", "| e || f |", "|---|---|---|", "| ffff |" })
   eq(#helpers.notifications(child), 1)
 end
 
-T[":Rubric table align"]["leaves a table that could not be read once aligned"] = function()
-  -- The row `| | |` is read as written, and ends the table in a parse error once it is padded.
-  local fragile = { "| a | b |", "|--|--|", "| long cell | 1 | extra |", "| | |", "| x | y |" }
-  open(fragile)
-  local tick = changedtick()
-  child.cmd("%Rubric table align")
-  eq(lines(), fragile)
-  eq(changedtick(), tick)
-  -- When insert mode is left too.
-  child.api.nvim_win_set_cursor(0, { 3, 3 })
-  child.type_keys("i", "<Esc>")
-  eq(lines(), fragile)
-  -- A table next to it is aligned, and nothing is reported: the table was read.
-  open(vim.iter({ fragile, "", RAW }):flatten():totable())
-  child.cmd("%Rubric table align")
-  eq(lines(), vim.iter({ fragile, "", ALIGNED }):flatten():totable())
+T[":Rubric table align"]["aligns tables with rows tree-sitter cannot read"] = function()
+  local cases = {
+    -- A row of empty cells after the first body row.
+    {
+      { "| a | b |", "|-|-|", "| 1 | 22 |", "| | |", "| 3 | 4 |" },
+      {
+        "| a | b  |",
+        "|---|----|",
+        "| 1 | 22 |",
+        "|   |    |",
+        "| 3 | 4  |",
+      },
+    },
+    -- A body row of dashes.
+    {
+      { "> | a | b |", "> |-|-|", "> | 1 | 22 |", "> |-|-|" },
+      {
+        "> | a | b  |",
+        "> |---|----|",
+        "> | 1 | 22 |",
+        "> | - | -  |",
+      },
+    },
+    -- An empty cell without a space.
+    {
+      { "|| b |", "|-|-|", "| 1 ||", "| x || z |" },
+      {
+        "|   | b |   |",
+        "|---|---|---|",
+        "| 1 |   |   |",
+        "| x |   | z |",
+      },
+    },
+  }
+  for _, case in ipairs(cases) do
+    for _, filetype in ipairs({ "markdown", "text" }) do
+      open(case[1], filetype)
+      align_all()
+      eq(lines(), case[2])
+    end
+    open(case[1])
+    child.api.nvim_win_set_cursor(0, { 3, 5 })
+    child.type_keys("i", "<Esc>")
+    eq(lines(), case[2])
+  end
   eq(helpers.notifications(child), {})
+end
+
+T[":Rubric table align"]["writes nothing into text that only looks like such rows"] = function()
+  local texts = {
+    -- A delimiter row that is none.
+    { "| a | b |", "|---|---||", "| 1 | 2 |" },
+    { "| a | b |", "|---||---|", "| 1 | 2 |" },
+    -- Code with two pipes.
+    { "| op | m |", "|---|---|", "| `a || b` | or |" },
+  }
+  for _, text in ipairs(texts) do
+    open(text)
+    child.cmd("%Rubric table align")
+    eq(lines(), text)
+  end
+  eq(#helpers.notifications(child), #texts)
+  -- A row of dashes with another number of cells than the line above it starts no table.
+  open({ "a | b", "|---|", "| c | d |", "|---|---|", "| 1 | 22 |" })
+  align_all()
+  eq(lines(), { "a | b", "|---|", "| c | d  |", "|---|----|", "| 1 | 22 |" })
+end
+
+T[":Rubric table align"]["reads a line with a NUL byte as one line"] = function()
+  open({ "a\0b", "", "| a |", "|-|", "| bb |", "| |" }, "text")
+  align_all()
+  eq(lines(), { "a\0b", "", "| a  |", "|----|", "| bb |", "|    |" })
 end
 
 T[":Rubric table align"]["writes nothing when the table is aligned"] = function()

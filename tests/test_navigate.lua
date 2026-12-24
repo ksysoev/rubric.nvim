@@ -101,7 +101,12 @@ T["moving"]["adds a row of empty cells after the last cell, and goes on in it"] 
   child.type_keys(in_mode == "i" and "i" or "", "<Tab>")
   eq(lines(), with(ALIGNED, NEW_ROW, "", "text"))
   eq(cursor(), { 4, 2 })
-  -- tree-sitter cannot read a table with such a row: the moves still work.
+  -- tree-sitter cannot read a table with such a row: the moves work, and it is drawn whole.
+  helpers.wait(
+    child,
+    "#vim.api.nvim_buf_get_extmarks(0, vim.api.nvim_get_namespaces().rubric, { 2, 0 }, { 2, -1 }, {}) > 0"
+  )
+  eq(vim.tbl_contains(helpers.mark_rows(child), 0), true)
   child.type_keys("<Tab>")
   eq(cursor(), { 4, 9 })
   child.type_keys("<Tab>")
@@ -176,6 +181,14 @@ T["cells"]["rows of empty cells anywhere are rows"] = function()
   eq(cursor(), { 4, 2 })
   child.type_keys("<Tab>", "<Tab>", "<Tab>", "<Tab>")
   eq(cursor(), { 6, 2 })
+end
+
+T["cells"]["a header of empty cells is one"] = function()
+  open({ "||||", "|---|---|---|" })
+  put_cursor(1, 0)
+  child.type_keys("<Tab>")
+  eq(lines(), { "|   |   |   |", "|---|---|---|" })
+  eq(cursor(), { 1, 2 })
 end
 
 T["cells"]["a new row keeps the marks of a quote and the indentation of a list"] = function()

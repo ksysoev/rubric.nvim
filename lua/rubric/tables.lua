@@ -132,63 +132,226 @@ local function read_cell(line, from, to)
   return { from = from, to = to, col = col, end_col = col + #text, text = text }
 end
 
----Whether `line` has nothing but separators and whitespace from the byte column `col` on: a row
----of empty cells.
----@param line string
----@param col integer
----@return boolean
-local function has_empty_cells(line, col)
-  return line:find("^[|%s]*|[|%s]*$", col + 1) ~= nil
+---The byte columns of the `|` separators of `text`. An escaped pipe (`\\|`) is not one.
+---@param text string
+---@return integer[]
+local function separators(text)
+  local pipes = {}
+  for pipe in text:gsub("\\%p", "xx"):gmatch("()|") do
+    pipes[#pipes + 1] = pipe - 1
+  end
+  return pipes
 end
 
----The lines of a buffer with other text in the body rows tree-sitter cannot read: a row of empty
----cells after the first body row is a parse error, and a row of dashes (`| - | - |`) is read as the
----delimiter row of another table. A tree of the lines returned has all rows of the table, each on
----its row and starting at its column. Read the table from the buffer with find(): it takes the
----cells from the buffer's lines.
+---`text` with `char` in place of the byte at the byte column `col`.
+---@param text string
+---@param col integer
+---@param char string
+---@return string
+local function put_char(text, col, char)
+  return text:sub(1, col) .. char .. text:sub(col + 2)
+end
+
+---The number of cells of a row.
+---@param text string the row
+---@return integer
+local function count_cells(text)
+  local pipes = separators(text)
+  local leading = text:find("^%s*|") and 1 or 0
+  local trailing = #pipes > leading and not text:find("%S", pipes[#pipes] + 2) and 1 or 0
+  return #pipes + 1 - leading - trailing
+end
+
+---Whether a code span of `text` has two pipes next to each other (`a || b`). They separate cells, as
+---any pipe does, but are most likely meant as code: such a row is not made readable, so that
+---aligning its table does not write into the code.
+---@param text string
+---@return boolean
+local function has_pipes_in_code(text)
+  for _, code in text:gmatch("(`+)(.-)%1") do
+    if code:find("||", 1, true) then
+      return true
+    end
+  end
+  return false
+end
+
+---A body row without separators right next to each other: a space stands for all but the first of
+---them. It has fewer cells then, which tree-sitter allows in a body row.
+---@param text string the row
+---@return string
+local function split_pipes(text)
+  local pipes = separators(text)
+  for index = 2, #pipes do
+    if pipes[index] == pipes[index - 1] + 1 then
+      text = put_char(text, pipes[index], " ")
+    end
+  end
+  return text
+end
+
+---A header with text in its first and its last cell, when these are written `||`. It keeps the
+---number of its cells, which must be that of the delimiter row.
+---@param text string the header
+---@return string
+local function fill_ends(text)
+  if text:find("^||") then
+    text = put_char(text, 0, "x")
+  end
+  local pipes = separators(text)
+  local last = pipes[#pipes]
+  if last and pipes[#pipes - 1] == last - 1 and not text:find("%S", last + 2) then
+    text = put_char(text, last, "x")
+  end
+  return text
+end
+
+---Whether `line` may be a delimiter row: it has dashes, and else only colons and separators.
+---@param line string|nil
+---@return boolean
+local function is_dashes(line)
+  return line ~= nil and line:find("^[%s>]*[|:%s]*%-[|:%-%s]*$") ~= nil
+end
+
+---What stands before the text of a line: its indentation, the marks of quotes and list markers.
+---@param line string
+---@return string before
+---@return integer quotes the number of quote marks
+---@return integer marked bytes up to the end of the last list marker; 0 without one
+local function read_prefix(line)
+  local col, quotes, marked = #line:match("^%s*"), 0, 0
+  while true do
+    local quote = line:match("^>%s*", col + 1)
+    local marker = line:match("^[-*+]%s+", col + 1) or line:match("^%d+[.)]%s+", col + 1)
+    if quote then
+      col, quotes = col + #quote, quotes + 1
+    elseif marker then
+      col = col + #marker
+      marked = col
+    else
+      return line:sub(1, col), quotes, marked
+    end
+  end
+end
+
+---Whether `text`, a line without a pipe right below a row of a table, is a row of it too: it is not
+---blank and starts no other block.
+---@param text string the line without its prefix
+---@return boolean
+local function is_plain_row(text)
+  return text:find("%S") ~= nil
+    and not text:find("^#+%s")
+    and not text:find("^```")
+    and not text:find("^~~~")
+    and not text:find("^<")
+    and not text:find("^[-*_%s]+$")
+end
+
+---The lines of a buffer with other text in the table rows tree-sitter cannot read: a row of empty
+---cells after the first body row is a parse error, a row of dashes (`| - | - |`) is read as the
+---delimiter row of another table, and an empty cell needs a space (`| a ||`). A tree of the lines
+---returned has all rows of the table, and the text of the cells keeps its place, so the nodes are
+---where they would be in the buffer (only a row of empty cells changes its length). Read the table from the buffer with
+---find(): it takes the cells from the buffer's lines.
 ---@param lines string[]
 ---@return string[]|nil filled nil when there is no such row
 function M.fill_rows(lines)
   local filled
   -- The lines with a pipe right above, in the same quote and list item: how many, and whether a
   -- delimiter row is among them. `indent` is where the text of the list item starts, if any.
-  local above, delimiter, depth, indent = 0, false, 0, 0
+  -- `cells` is the number of cells of the line right above.
+  local above, delimiter, depth, indent, cells = 0, false, 0, 0, 0
   for index, line in ipairs(lines) do
-    local prefix, text = line:match("^([%s>]*)(.*)$")
-    local _, quotes = prefix:gsub(">", "")
-    if not text:find("|", 1, true) or text:find("^#+%s") then
-      -- A line with no pipe, or a heading: what follows is no row of a table above it.
+    local before, quotes, marked = read_prefix(line)
+    local row = line:sub(#before + 1)
+    local inside = marked == 0 and quotes == depth and #before >= indent
+    if not row:find("|", 1, true) and delimiter and inside and is_plain_row(row) then
+      cells = 1
+    elseif not row:find("|", 1, true) or row:find("^#+%s") then
+      -- What follows is no row of a table above it.
       above, delimiter, indent = 0, false, 0
     else
-      local marker = text:match("^[-*+]%s+") or text:match("^%d+[.)]%s+")
-      if marker or quotes ~= depth or #prefix < indent then
+      if not inside then
         above, delimiter = 0, false
-        indent = marker and #prefix + #marker or 0
-      elseif above == 0 and quotes == 0 and #prefix > 1 then
+        indent = marked
+      elseif above == 0 and quotes == 0 and #before > 1 then
         -- The table may be in a list item that starts above it: its text is indented by 2 at least.
         indent = 2
       end
-      local new
-      if text:find("^|[|%s]*$") then
-        local _, pipes = text:gsub("|", "")
+      local new = row
+      if row:find("^|[|%s]*$") then
+        local _, pipes = row:gsub("|", "")
         new = "|" .. ("x|"):rep(math.max(pipes - 1, 1))
-      elseif above > 0 and text:find("-", 1, true) and text:find("^[|:%-%s]*$") then
-        -- The first one below a line is the delimiter row, any other one a body row.
-        if delimiter then
-          -- As long as the row, so that its pipes stay in place.
-          new = text:gsub("[:%-]", "x")
-        end
-        delimiter = true
+      elseif delimiter and is_dashes(row) then
+        new = row:gsub("[:%-]", "x")
       end
-      if new then
+      -- The first row of dashes with as many cells as the line above it is the delimiter row.
+      local body = delimiter
+      delimiter = delimiter or (above > 0 and is_dashes(row) and count_cells(row) == cells)
+      cells = count_cells(row)
+      if new:find("||", 1, true) and not has_pipes_in_code(new) then
+        if body then
+          new = split_pipes(new)
+        elseif is_dashes(lines[index + 1]) then
+          new = fill_ends(new)
+        end
+      end
+      if new ~= row then
         filled = filled or vim.list_slice(lines)
-        filled[index] = prefix .. new
+        filled[index] = before .. new
       end
       above = above + 1
     end
     depth = quotes
   end
   return filled
+end
+
+---The text of the lines of a buffer, for a string parser. A NUL byte is a line break in a line
+---Neovim returns: it is made one again, or the rows after it would be off.
+---@param lines string[]
+---@return string
+function M.source(lines)
+  local text = {}
+  for index, line in ipairs(lines) do
+    text[index] = line:gsub("\n", "\0")
+  end
+  return table.concat(text, "\n") .. "\n"
+end
+
+---Whether `node` and the next node are two tables with no line between them: rows of one table, of
+---which tree-sitter read a row of dashes as another delimiter row.
+---@param buf integer
+---@param node TSNode|nil
+---@param next TSNode|nil
+---@return boolean
+local function is_split(buf, node, next)
+  if not node or not next or node:type() ~= "pipe_table" or next:type() ~= "pipe_table" then
+    return false
+  end
+  local row = next:range()
+  local line = vim.api.nvim_buf_get_lines(buf, math.max(row - 1, 0), row, false)[1] or ""
+  return line:find("[^%s>]") ~= nil
+end
+
+---Whether the tables of `buf` between the rows `first` and `last` (exclusive) may have rows that
+---can only be read from the text of fill_rows(). A parse error counts wherever it is: what follows it
+---may be misread with no error of its own (a code fence that closes is taken for one that opens).
+---@param root TSNode root of the `markdown` tree of `buf`
+---@param buf integer
+---@param first integer 0-based
+---@param last integer 0-based, exclusive
+---@return boolean
+function M.needs_filling(root, buf, first, last)
+  if root:has_error() then
+    return true
+  end
+  for _, node in ipairs(M.nodes(root, buf, first, last)) do
+    if is_split(buf, node:prev_named_sibling(), node) or is_split(buf, node, node:next_named_sibling()) then
+      return true
+    end
+  end
+  return false
 end
 
 ---Read a row node. The cells are the text between the separators tree-sitter found, taken from
@@ -209,12 +372,9 @@ local function read_row(node, kind, line)
       pipes[#pipes + 1] = pipe_col
     end
   end
-  -- The tree may be one of other text for such a row (fill_rows()).
-  if has_empty_cells(line, col) then
-    pipes = {}
-    for pipe in line:gmatch("()|") do
-      pipes[#pipes + 1] = pipe - 1
-    end
+  -- The tree may be one of other text for such a row (fill_rows()): it lacks some separators.
+  if line:find("||", col + 1, true) or line:find("^|[|%s]*$", col + 1) then
+    pipes = separators(line)
   end
 
   local leading = pipes[1] == col

@@ -458,7 +458,8 @@ T["malformed"]["leaves a table whose rows start at different columns as text"] =
 end
 
 T["malformed"]["leaves a table with a parse error as text"] = function()
-  open_lines({ "text", "", "| a | b |", "|---|---|", "|| d |" })
+  -- A header needs a space in an empty cell between two others: tree-sitter counts its cells.
+  open_lines({ "text", "", "| a || b |", "|---|---|---|", "| c | d | e |" })
   eq(helpers.mark_rows(child), {})
   expect_no_errors()
 end
@@ -1073,6 +1074,7 @@ T["cache"]["draws after any edit what it draws from the start"] = function()
       "- | a | b |", "  | a | b |", "  |---|---|", "  | **b** | c |", "- - | a | b |", "    | a | b |", "    |---|---|",
       "> | a | b |", "> |---|---|", "> | [x][r] | d |", "> - | a | b |", ">   |---|---|", ">   | e | f |",
       "- [x] | a | b |", "- [-] | a | b |", "", "", "text", "# H", "[r]: http://a.b", "[R x]: http://a.b", "|  |  |",
+      "| - | - |", "| *a* ||", "|| b |", "  | - | - |", "> |  |  |",
     }
     local STARTS = {
       { "| a | b |", "|---|---|", "| *c* | [x][r] |" },
@@ -1151,41 +1153,195 @@ T["options"]["parse only the rows near the window with tables off"] = function()
   expect_no_errors()
 end
 
-T["malformed"]["leaves a table whose later rows are a parse error as text"] = function()
-  -- A row of empty cells after the first body row: tree-sitter ends the table before that body
-  -- row, and reads the rest as an error. Not half of the table is drawn.
-  local rows = { "| a | b |", "|---|---|", "| 1 | 2 |", "|   |   |", "| 3 | 4 |" }
-  open_lines(rows)
-  eq(helpers.mark_rows(child), {})
+T["unread rows"] = MiniTest.new_set()
+
+-- The number of border lines above and below tables: two for each table drawn.
+local function border_lines()
+  local count = 0
+  for _, mark in ipairs(all_marks()) do
+    count = count + (mark:find("virt_lines =", 1, true) and 1 or 0)
+  end
+  return count
+end
+
+T["unread rows"]["of empty cells are drawn, and all that follows them"] = function()
+  -- Tree-sitter ends the table before the first body row, and reads the rest of the buffer, the
+  -- heading included, as an error.
+  local rows = { "| a | b |", "|---|---|", "| 1 | 2 |", "|   |   |", "| *it* | 4 |" }
+  open_lines(vim.list_extend(vim.deepcopy(rows), { "", "# Title" }))
+  eq(screen_rows(1, 8), {
+    "│ a  │ b │",
+    "├────┼───┤",
+    "│ 1  │ 2 │",
+    "│    │   │",
+    "│ it │ 4 │",
+    "└────┴───┘",
+    "",
+    "◉ Title",
+  })
   for _, prefixes in ipairs({ { "> ", "> " }, { "- ", "  " } }) do
     local nested = {}
     for index, row in ipairs(rows) do
       nested[index] = prefixes[index == 1 and 1 or 2] .. row
     end
     open_lines(nested)
-    eq({ prefixes[1], table_marks() }, { prefixes[1], 0 })
+    eq(helpers.mark_rows(child), { 0, 1, 2, 3, 4 })
+    eq({ border_lines(), table.concat(marks(4), "\n"):find("below ", 1, true) ~= nil }, { 2, true })
   end
-  -- The same row right after the delimiter row is one of the table.
-  open_lines({ "| a | b |", "|---|---|", "|   |   |", "| 3 | 4 |" })
-  eq(helpers.mark_rows(child), { 0, 1, 2, 3 })
+  -- However the empty cells are written, and as the last row.
+  open_lines({ "| a | b |", "|---|---|", "| 1 | 2 |", "||", "|", "| | |" })
+  eq(screen_rows(4, 7), { "│   │   │", "│   │   │", "│   │   │", "└───┴───┘" })
   expect_no_errors()
 end
 
-T["malformed"]["leaves a table with a body row of dashes as text, not as two tables"] = function()
+T["unread rows"]["of dashes are drawn as rows of one table"] = function()
   -- Tree-sitter reads `| - | - |` as the delimiter row of a second table, whose header is the
   -- row before it.
-  open_lines({ "| a | b |", "|---|---|", "| 1 | 2 |", "| - | - |", "| 3 | 4 |" })
-  eq(helpers.mark_rows(child), {})
+  open_lines({ "| a | b |", "|---|---|", "| 1 | 2 |", "| - | - |", "| *3* | 4 |", "|---|:-:|" })
+  eq(screen_rows(1, 7), {
+    "│ a   │ b   │",
+    "├─────┼─────┤",
+    "│ 1   │ 2   │",
+    "│ -   │ -   │",
+    "│ 3   │ 4   │",
+    "│ --- │ :-: │",
+    "└─────┴─────┘",
+  })
   open_lines({ "> | a | b |", "> |---|---|", "> | 1 | 2 |", "> | - | - |", "> | 3 | 4 |" })
-  eq(table_marks(), 0)
+  eq(border_lines(), 2)
   -- Two tables with a line between them are two tables.
   open_lines({ "| a | b |", "|---|---|", "| 1 | 2 |", "", "| 1 | 2 |", "| - | - |", "| 3 | 4 |" })
-  eq(helpers.mark_rows(child), { 0, 1, 2, 4, 5, 6 })
+  eq({ helpers.mark_rows(child), border_lines() }, { { 0, 1, 2, 4, 5, 6 }, 4 })
   -- So are tables on consecutive rows of two list items, and of a quote and the text after it.
   open_lines({ "- | a | b |", "  | - | - |", "  | 1 | 2 |", "- | c | d |", "  | - | - |", "  | 3 | 4 |" })
-  eq(helpers.mark_rows(child), { 0, 1, 2, 3, 4, 5 })
+  eq({ helpers.mark_rows(child), border_lines() }, { { 0, 1, 2, 3, 4, 5 }, 4 })
   open_lines({ "> | a | b |", "> | - | - |", "> | 1 | 2 |", "| c | d |", "| - | - |", "| 3 | 4 |" })
-  eq(helpers.mark_rows(child), { 0, 1, 2, 3, 4, 5 })
+  eq({ helpers.mark_rows(child), border_lines() }, { { 0, 1, 2, 3, 4, 5 }, 4 })
+  expect_no_errors()
+end
+
+T["unread rows"]["with an empty cell without a space are drawn"] = function()
+  open_lines({ "|| b |", "|---|---|", "| *c* ||", "|| *d* |", "| e || `f` |", "| x\\|| y |" })
+  eq(screen_rows(1, 7), {
+    "│     │ b │   │",
+    "├─────┼───┼───┤",
+    "│ c   │   │   │",
+    "│     │ d │   │",
+    "│ e   │   │ f │",
+    "│ x\\| │ y │   │",
+    "└─────┴───┴───┘",
+  })
+  open_lines({ "| a ||", "|---|---|", "| 1 | 2 |" })
+  eq(
+    screen_rows(1, 4),
+    { "│ a │   │", "├───┼───┤", "│ 1 │ 2 │", "└───┴───┘" }
+  )
+  expect_no_errors()
+end
+
+T["unread rows"]["far below the window do not keep the table from being drawn"] = function()
+  local rows = { "Text", "", "| a | b |", "|---|---|" }
+  for index = 1, 400 do
+    rows[#rows + 1] = ("| r%d | %d |"):format(index, index)
+  end
+  open_lines(vim.list_extend(rows, { "|   |   |", "| x | y |" }))
+  child.cmd("normal! gg")
+  helpers.wait(
+    child,
+    "#vim.api.nvim_buf_get_extmarks(0, vim.api.nvim_get_namespaces().rubric, { 2, 0 }, { 2, -1 }, {}) > 0"
+  )
+  eq(screen_rows(3, 5), {
+    "┌──────┬─────┐",
+    "│ a    │ b   │",
+    "├──────┼─────┤",
+  })
+  child.cmd("normal! G")
+  helpers.wait(
+    child,
+    "#vim.api.nvim_buf_get_extmarks(0, vim.api.nvim_get_namespaces().rubric, { 405, 0 }, { 405, -1 }, {}) > 0"
+  )
+  eq(border_lines(), 1)
+  expect_no_errors()
+end
+
+T["unread rows"]["are read in nested blocks, and around rows with one pipe or none"] = function()
+  for _, lines in ipairs({
+    { "- - | a | b |", "    |---|---|", "    | 1 | 2 |", "    | - | - |", "    | 3 ||" },
+    { "- > | a | b |", "  > |---|---|", "  > | 1 | 2 |", "  > | - | - |", "  > |   |   |" },
+    { "a |", "|---|", "| 1 |", "| - |", "| 2 |" },
+    { "| a | b |", "|---|---|", "| 1 | 2 |", "foo", "| - | - |", "| 3 ||" },
+  }) do
+    open_lines(lines)
+    local rows = {}
+    for row = 0, #lines - 1 do
+      rows[#rows + 1] = row
+    end
+    eq({ lines[1], helpers.mark_rows(child), border_lines() }, { lines[1], rows, 2 })
+  end
+  expect_no_errors()
+end
+
+T["unread rows"]["far above the window do not change what is drawn there"] = function()
+  local rows = { "| a | b |", "|---|---|", "| 1 | 2 |", "| | |", "| c | d |", "" }
+  vim.list_extend(rows, { "```", "| x | y |", "|---|---|", "| 1 | 2 |", "```" })
+  for index = 1, 200 do
+    vim.list_extend(rows, { "", "# Title " .. index })
+  end
+  open_lines(vim.list_extend(rows, { "", "see [foo][bar]", "", "[bar]: http://a.b" }))
+  child.cmd("normal! gg")
+  child.cmd("redraw")
+  draw_and_wait()
+  child.cmd("normal! G")
+  child.cmd("redraw")
+  draw_and_wait()
+  local screen = helpers.screen_text(child)
+  eq({ screen:find("◉ Title 200", 1, true) ~= nil, screen:find("[bar]\n", 1, true) }, { true, nil })
+  eq(#helpers.marks_on(child, #rows - 3) > 0, true)
+  expect_no_errors()
+end
+
+T["unread rows"]["are measured once, and follow an edit made while they are parsed"] = function()
+  local rows = { "| a | b |", "|---|---|" }
+  for index = 1, 400 do
+    rows[#rows + 1] = ("| *r%d* | %d |"):format(index, index)
+  end
+  rows[#rows + 1] = "|   |   |"
+  open_lines(vim.list_extend(rows, { "", "# Title" }))
+  local result = child.lua([[
+    local render, tables = require("rubric.render"), require("rubric.tables")
+    local buf = vim.api.nvim_get_current_buf()
+    local function draw(meanwhile)
+      local done = false
+      render.render(buf, function() return true end, function() done = true end)
+      if meanwhile then
+        meanwhile()
+      end
+      if not vim.wait(5000, function() return done end, 1) then
+        error("not drawn")
+      end
+    end
+    local function drawn()
+      return vim.tbl_map(function(mark)
+        return { mark[2], mark[3], mark[4] }
+      end, vim.api.nvim_buf_get_extmarks(buf, render.ns, 0, -1, { details = true }))
+    end
+    draw()
+    -- The same text again: nothing is read anew.
+    local reads, fill_rows = 0, tables.fill_rows
+    tables.fill_rows = function(...)
+      reads = reads + 1
+      return fill_rows(...)
+    end
+    draw()
+    local again = reads
+    draw(function()
+      vim.api.nvim_buf_set_lines(buf, 0, 0, false, { "Text", "" })
+    end)
+    local meanwhile = drawn()
+    draw()
+    return { again = again, same = #meanwhile > 0 and vim.deep_equal(meanwhile, drawn()) }
+  ]])
+  eq(result, { again = 0, same = true })
   expect_no_errors()
 end
 
@@ -1382,7 +1538,7 @@ T["model"]["measures the columns by the text of their cells, or by a given measu
 end
 
 T["model"]["finds the tables that have a row in a range, and marks a broken one"] = function()
-  open_lines({ "| a |", "|---|", "| b |", "", "text", "", "| c |", "|---|", "", "| e |", "|---|", "|| f |" })
+  open_lines({ "| a |", "|---|", "| b |", "", "text", "", "| c |", "|---|", "", "| e || f |", "|---|---|---|", "| g |" })
   eq(#read_tables(), 3)
   local function firsts(first, last)
     return vim.tbl_map(function(tbl)
