@@ -146,7 +146,7 @@ end
 ---without a row of it being wrapped.
 ---@param diagram rubric.mermaid.Diagram
 ---@param slots rubric.elements.mermaid.Slot[]
----@param left integer the screen column the block starts at
+---@param left integer the screen column the diagram starts at, after the quote bars as drawn
 ---@param limit integer
 ---@return boolean
 local function fits(diagram, slots, left, limit)
@@ -168,8 +168,8 @@ end
 ---@param block rubric.elements.code.Block
 ---@param diagram rubric.mermaid.Diagram
 ---@param slots rubric.elements.mermaid.Slot[]
----@param left integer the screen column the block starts at
-local function place(ctx, block, diagram, slots, left)
+---@param before [string, string?][] virtual text before the rows below the block: its indentation and quote bars
+local function place(ctx, block, diagram, slots, before)
   ---@type table<integer, boolean>
   local drawn = {}
   for index, slot in ipairs(slots) do
@@ -189,8 +189,6 @@ local function place(ctx, block, diagram, slots, left)
   -- scrolls wrongly then. So the rows of a diagram taller than its block hang below the block's
   -- last line, and the lines a shorter diagram leaves over are hidden with nothing hung on them.
   if diagram.height > #slots then
-    -- They continue the block's last line, in the quotes it is in.
-    local before = require("rubric.elements.quotes").prefix(ctx, block.last, left)
     ---@type [string, string?][][]
     local below = {}
     for index = #slots + 1, diagram.height do
@@ -234,12 +232,15 @@ function M.draw(ctx, block)
   local slots = slots_of(ctx, block, diagram, left)
   -- Less the cell 'list' shows at the end of a line, where it does.
   local limit = require("rubric.util").wrap_width(ctx.buf)
-  if limit and not fits(diagram, slots, left, limit) then
+  -- The block's first line has the `>` of every quote around it, and the diagram starts where the
+  -- block does on it.
+  local before, before_width = require("rubric.elements.quotes").prefix(ctx, block.first, block.col)
+  if limit and not fits(diagram, slots, before_width, limit) then
     -- Wrapped, the drawing would be torn apart. Not an error: it is drawn where lines do not wrap.
     ctx:once(narrow)
     return "fallback"
   end
-  place(ctx, block, diagram, slots, left)
+  place(ctx, block, diagram, slots, before)
   return "drawn"
 end
 

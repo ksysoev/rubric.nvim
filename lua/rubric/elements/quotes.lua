@@ -189,15 +189,17 @@ local function render_bars(ctx, callouts, node)
   end
 end
 
----The start of a virtual line that continues `row` below it: blank, with the bars of the row's
+---The first `col` bytes of `row` as a virtual line shows them: blank, with the bars of the row's
 ---quotes in the columns the row shows them in. It is read from the tree, so it does not matter
 ---whether the bars of `row` are drawn yet, or by which context.
 ---@param ctx rubric.render.Context
 ---@param row integer
----@param width integer screen columns of the row's text to stand for: its indentation and quote marks
----@return [string, string?][] chunks virtual text; empty for a width of 0
-function M.prefix(ctx, row, width)
+---@param col integer the column after the row's indentation and quote marks
+---@return [string, string?][] chunks virtual text; empty for a column of 0
+---@return integer width screen columns of `chunks`
+function M.prefix(ctx, row, col)
   local config = ctx.config.quotes
+  local text = ctx:line(row):sub(1, col)
   ---@type rubric.elements.quotes.Bar[]
   local bars = {}
   if config.enabled then
@@ -212,31 +214,28 @@ function M.prefix(ctx, row, width)
 
   ---@type [string, string?][]
   local chunks = {}
-  -- The columns filled so far, and those that glyphs wider than the `>` add to the row.
-  local filled, added = 0, 0
-  local function fill(column)
+  -- `column` is where the row shows the text after the last bar, `filled` how far `chunks` reach:
+  -- further, after a wide glyph that is drawn over the text.
+  local column, filled, from = 0, 0, 1
+  ---@param to integer the last byte of the text to leave blank
+  local function blank(to)
+    column = column + require("rubric.util").display_width(text:sub(from, to), column)
     if column > filled then
       chunks[#chunks + 1] = { (" "):rep(column - filled) }
       filled = column
     end
   end
-  local line = ctx:line(row)
   for _, bar in ipairs(bars) do
-    local column = require("rubric.util").display_width(line:sub(1, bar.col))
-    if column >= width then
-      break
-    end
-    fill(column + added)
+    blank(bar.col)
     chunks[#chunks + 1] = bar.chunk
     local glyph_width = vim.api.nvim_strwidth(bar.chunk[1])
     filled = filled + glyph_width
-    if not config.repeat_linebreak then
-      -- Inline, the glyph moves the rest of the row; an overlay covers what is there.
-      added = added + glyph_width - 1
-    end
+    -- Inline, the glyph moves the rest of the row; an overlay stands on the `>`.
+    column = column + (config.repeat_linebreak and 1 or glyph_width)
+    from = bar.col + 2
   end
-  fill(width + added)
-  return chunks
+  blank(#text)
+  return chunks, filled
 end
 
 ---Draw the quote bars and the callout headers between `ctx.first` and `ctx.last`.

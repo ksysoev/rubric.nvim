@@ -474,10 +474,15 @@ T["diagram"]["lines up below its block with a quote glyph of any width"] = funct
     { quotes = { glyph = "" }, column = 1 },
     { quotes = { glyph = "▌▌", repeat_linebreak = true }, column = 2 },
     { quotes = { repeat_linebreak = true }, column = 2 },
+    -- A tab after the `>` ends at the same column whatever the glyph.
+    { quotes = {}, mark = ">\t", column = 4 },
+    { quotes = { glyph = "▌▌" }, mark = ">\t", column = 4 },
+    { quotes = { glyph = "" }, mark = ">\t", column = 4 },
   }) do
     child.setup()
     setup({ quotes = case.quotes })
-    drawn_buffer(tall_block("> "))
+    child.o.tabstop = 4
+    drawn_buffer(tall_block(case.mark or "> "))
     child.cmd("redraw")
     eq(#parts(3).below, 4)
     -- The top and bottom of both boxes: the first on lines of the block, the second below it.
@@ -516,6 +521,37 @@ T["diagram"]["keeps the bars below its block when another range holds the block'
   for _, chunks in ipairs(below) do
     eq({ chunks[1], chunks[2] }, { { "┃", "RubricQuote" }, { " " } })
   end
+end
+
+T["diagram"]["keeps the bars below a closing fence that is indented more than its block"] = function()
+  drawn_buffer({ "> > ```mermaid", "> > graph TD", "> > A --> B", ">    > ```" })
+  local below = parts(3).below
+  eq(#below, 4)
+  eq(text_of(below[4]), "┃ ┃ └───┘")
+end
+
+T["diagram"]["fits a window with the bars before the rows below its block"] = function()
+  -- The widest rows are below the block.
+  local lines = { "> ```mermaid", "> graph TD", "> A-->B-->C" }
+  for _, id in ipairs({ "D", "E", "F", "G", "H", "I", "J" }) do
+    lines[#lines + 1] = "> C-->" .. id
+  end
+  lines[#lines + 1] = "> ```"
+  setup({ quotes = { glyph = "▌▌" } })
+  child.o.columns = 60
+  drawn_buffer(lines)
+  local width = 0
+  for _, chunks in ipairs(parts(10).below) do
+    width = math.max(width, vim.fn.strdisplaywidth(text_of(chunks)))
+  end
+  child.o.columns = width
+  child.cmd("redraw")
+  local drawn = parts(10).below
+  child.o.columns = width - 1
+  child.cmd("redraw")
+  eq(parts(10).below, nil)
+  -- In the narrowest window that has room for them, they are drawn.
+  eq(drawn ~= nil, true)
 end
 
 T["diagram"]["has no bars below its block with quotes.enabled = false"] = function()

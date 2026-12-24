@@ -60,9 +60,10 @@ end
 ---Lua string with one into a Blob, which strdisplaywidth() rejects (E976). In a buffer line it
 ---keeps the NUL as a line break, and shows either as `^@`.
 ---@param text string
+---@param col? integer the screen column `text` starts at, which the width of a tab in it goes by (default: 0)
 ---@return integer
-function M.display_width(text)
-  return vim.fn.strdisplaywidth((text:gsub("%z", "\n")))
+function M.display_width(text, col)
+  return vim.fn.strdisplaywidth((text:gsub("%z", "\n")), col or 0)
 end
 
 ---What the number of screen cells a character takes depends on, as one string: 'ambiwidth', 'emoji'
