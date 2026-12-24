@@ -163,7 +163,9 @@ longer than the window has its band end at the window's edge. The fence
 lines of such a block end a few columns before it: Neovim wraps a line by
 all of its text, the hidden fence included, and a longer band would put an
 empty screen line below them. In a window with 'nowrap' the band is as wide
-as the longest line, and scrolls sideways with the text.
+as the longest line, and scrolls sideways with the text. The width of a
+line depends on 'tabstop', 'vartabstop', 'ambiwidth' and 'emoji': the band
+is drawn again when one of them is set.
 
                                                          *rubric-code-syntax*
 Regex syntax fallback ~

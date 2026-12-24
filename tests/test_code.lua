@@ -377,14 +377,9 @@ T["width"]["block keeps typed text before the padding"] = function()
   eq(parts(4).padding.chunks, { { (" "):rep(2), "RubricCode" } })
 end
 
-T["width"]["block measures tabs by the buffer's own 'tabstop' when another buffer is current"] = function()
-  setup({ code = { width = "block" } })
-  buffer({ "text", "", "```", "\tab", "123456", "```" })
-  child.bo.tabstop = 2
-  local buf = child.api.nvim_get_current_buf()
-  -- The padding of "\tab": 2 columns to the 6 of the longest line with a 'tabstop' of 2. With
-  -- the 8 of the new buffer the line would be the longest one, and have no padding.
-  local padding = ([[(function()
+-- The number of padding columns on the row 3 (0-based) of `buf`, as an expression for the child.
+local function padding_of(buf)
+  return ([[(function()
     local ns = vim.api.nvim_get_namespaces().rubric
     for _, mark in ipairs(vim.api.nvim_buf_get_extmarks(%d, ns, { 3, 0 }, { 3, -1 }, { details = true })) do
       if mark[4].virt_text then
@@ -393,12 +388,57 @@ T["width"]["block measures tabs by the buffer's own 'tabstop' when another buffe
     end
     return 0
   end)()]]):format(buf)
+end
+
+T["width"]["block measures tabs by the buffer's own 'tabstop' when another buffer is current"] = function()
+  setup({ code = { width = "block" } })
+  buffer({ "text", "", "```", "\tab", "123456", "```" })
+  child.bo.tabstop = 2
+  local buf = child.api.nvim_get_current_buf()
+  -- The padding of "\tab": 2 columns to the 6 of the longest line with a 'tabstop' of 2. With
+  -- the 8 of the new buffer the line would be the longest one, and have no padding.
+  local padding = padding_of(buf)
   helpers.wait(child, padding .. " == 2")
   child.cmd("new")
   eq(child.bo.tabstop, 8)
   child.lua([[require("rubric.render").render(..., function() return true end)]], { buf })
   child.lua("vim.wait(200)")
   eq(child.lua_get(padding), 2)
+end
+
+T["width"]["block is measured again when an option that changes the width of its text is set"] = function()
+  setup({ code = { width = "block" } })
+  buffer({ "text", "", "```", "\ta🇦", "1234567890123", "```" })
+  local buf = child.api.nvim_get_current_buf()
+  local padding = padding_of(buf)
+  -- Another buffer is current from here on: no TextChanged comes for this one, and it is not
+  -- drawn by anything but the options.
+  child.cmd("new")
+  -- Past the draw that the change of the text asked for.
+  child.lua("vim.wait(300)")
+  -- Neovim's Markdown filetype plugin sets a 'tabstop' of 4.
+  eq(child.lua_get(padding), 6)
+  child.lua("vim.bo[...].tabstop = 8", { buf })
+  helpers.wait(child, padding .. " == 2")
+  child.lua("vim.bo[...].vartabstop = '2'", { buf })
+  helpers.wait(child, padding .. " == 8")
+  child.o.emoji = false
+  helpers.wait(child, padding .. " == 9")
+  eq(child.api.nvim_get_current_buf() ~= buf, true)
+  expect_no_errors()
+end
+
+T["width"]["block is measured again when 'tabstop' is set in the current buffer"] = function()
+  setup({ code = { width = "block" } })
+  buffer({ "text", "", "```", "\tab", "1234567890123", "```" })
+  local padding = padding_of(child.api.nvim_get_current_buf())
+  -- Neovim fires a late TextChanged for the change of the text, which draws too: let it pass.
+  child.type_keys("<Ignore>")
+  child.lua("vim.wait(300)")
+  eq(child.lua_get(padding), 7)
+  child.cmd("set tabstop=8")
+  helpers.wait(child, padding .. " == 3")
+  expect_no_errors()
 end
 
 T["width"]["block is no wider than a window that wraps"] = function()
