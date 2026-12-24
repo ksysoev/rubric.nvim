@@ -1140,6 +1140,24 @@ T["window options"]["set while the buffer is rendered are not saved"] = function
   eq(winopts(), { 1, "n" })
 end
 
+equal["stay in a window opened without autocommands, after another one left the buffer"] = MiniTest.new_set({
+  parametrize = { { "split | close" }, { "enew | buffer #" } },
+}, {
+  test = function(leave)
+    child.cmd("set hidden")
+    child.cmd("setlocal conceallevel=1 concealcursor=n")
+    open_headings()
+    child.cmd(leave)
+    child.cmd("Rubric disable")
+    eq(winopts(), { 1, "n" })
+    local win = open_unentered(0, without_autocommands(FLOAT))
+    child.api.nvim_set_option_value("conceallevel", 2, { scope = "local", win = win })
+    child.api.nvim_set_option_value("concealcursor", "v", { scope = "local", win = win })
+    child.api.nvim_set_current_win(win)
+    eq(winopts(), { 2, "v" })
+  end,
+})
+
 -- Whether lua/rubric/winopts.lua keeps anything under the key `id`, a window or a buffer, in the
 -- tables of its state: neither is reused by Neovim, so that is not seen otherwise.
 local function is_kept(id)

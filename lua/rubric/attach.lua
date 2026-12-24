@@ -284,10 +284,11 @@ end
 -- without a CursorMoved when the window's cursor was at that position before. And the window may
 -- be the current one only while the event runs. So look at the revealed lines once more when the
 -- command is over.
-local function on_win_enter()
+---@param got_buffer boolean the window shows the buffer from now on
+local function on_win_enter(got_buffer)
   local win = vim.api.nvim_get_current_win()
   local buf = vim.api.nvim_win_get_buf(win)
-  require("rubric.winopts").entered(win, attached[buf] ~= nil)
+  require("rubric.winopts").entered(win, attached[buf] ~= nil, got_buffer)
   render_visible()
   check_reveals_later()
 end
@@ -475,7 +476,12 @@ local function create_global_autocmds()
       M.on_loaded(args.buf)
     end,
   })
-  add({ "BufWinEnter", "WinEnter" }, on_win_enter)
+  add("BufWinEnter", function()
+    on_win_enter(true)
+  end)
+  add("WinEnter", function()
+    on_win_enter(false)
+  end)
   add({ "WinScrolled", "WinResized" }, on_scrolled)
   -- Not `winnr("#")`: it does not find the window a new tab page is split from (`:tab split`), and
   -- is not the current window when a new one is not entered.

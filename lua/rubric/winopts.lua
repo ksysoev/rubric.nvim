@@ -304,8 +304,13 @@ end
 ---`win` was entered, or shows another buffer or one loaded again.
 ---@param win integer
 ---@param rendered boolean whether that buffer is rendered
-function M.entered(win, rendered)
+---@param got_buffer boolean it shows the buffer from now on, with the options Neovim gave it
+function M.entered(win, rendered, got_buffer)
   leaving[win] = nil
+  if not rendered and not got_buffer then
+    -- Opened without autocommands, it may have been given options since: they are its own.
+    announce(win)
+  end
   M.sync({ win }, rendered)
   if vim.api.nvim_win_is_valid(win) then
     M.shown(win)
