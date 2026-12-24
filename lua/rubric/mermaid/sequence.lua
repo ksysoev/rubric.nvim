@@ -6,11 +6,12 @@
 --- `-)` and `--)`, messages of a participant to itself, `activate` and `deactivate` with the
 --- `+` and `-` of a message, notes (`Note left of`, `right of`, `over` one or two
 --- participants), the blocks `loop`, `alt` with `else`, `opt`, `par` with `and`, `critical`
---- with `option` and `break`, nested or not, `autonumber`, `;` between statements and `%%`
---- comment lines. Keywords are read in any case, as in Mermaid. `link`, `links`, `properties`,
---- `details`, `accTitle` and `accDescr` draw nothing and are left out. Anything else is an
---- error that names the line and the construct, never a guess: a diagram rubric cannot draw
---- right is left as its source. Errors are returned, not thrown.
+--- with `option` and `break`, nested or not, `autonumber`, `;` between statements, `%%`
+--- comment lines and `#` comments to the end of a line. Keywords are read in any case, as in
+--- Mermaid. `link`, `links`, `properties` and `details` draw nothing but the participant they
+--- name; `accTitle` and `accDescr` draw nothing and are left out. Anything else is an error
+--- that names the line and the construct, never a guess: a diagram rubric cannot draw right is
+--- left as its source. Errors are returned, not thrown.
 ---
 --- `autonumber` is applied here: the number of a message is the start of its text. As in
 --- Mermaid, every message counts, also the ones before `autonumber` and after `autonumber off`.
@@ -86,6 +87,7 @@ M.KEYWORD = "sequenceDiagram"
 ---The size of a diagram, for the limits of what is drawn.
 ---@class rubric.mermaid.sequence.Counts
 ---@field items integer its messages and notes
+---@field activations integer its `activate` and `deactivate` statements
 ---@field blocks integer
 ---@field depth integer how deep its blocks are nested: 1 for a block in no other
 
@@ -144,10 +146,14 @@ local UNSUPPORTED = {
   par_over = "`par_over` blocks are",
 }
 
----Statements that draw nothing in the diagram: links and properties of a participant's menu, and
----the texts for screen readers.
+---Statements that draw nothing in the diagram: the texts for screen readers.
 ---@type table<string, boolean>
-local IGNORED = { link = true, links = true, properties = true, details = true, acctitle = true, accdescr = true }
+local IGNORED = { acctitle = true, accdescr = true }
+
+---Statements that draw nothing but the participant they name: the links and the properties of
+---its menu.
+---@type table<string, boolean>
+local MENUS = { link = true, links = true, properties = true, details = true }
 
 ---@param state rubric.mermaid.sequence.State
 ---@param message string
@@ -191,6 +197,34 @@ local function trim(text)
       return text
     end
   end
+end
+
+---`line` without its comment: a `#` that starts no entity code (`#59;`, `#quot;`) and what
+---follows it, as in Mermaid, whatever the statement.
+---@param line string
+---@return string
+local function without_comment(line)
+  local pos = 1
+  while true do
+    local hash = line:find("#", pos, true)
+    if not hash then
+      return line
+    end
+    local _, last = line:find("^#%w+;", hash)
+    if not last then
+      return line:sub(1, hash - 1)
+    end
+    pos = last + 1
+  end
+end
+
+---`statement` with the no-break spaces before its `:` as spaces: they stand between its words
+---there, as white space does. Its text, after the `:`, keeps them.
+---@param statement string
+---@return string
+local function spaced(statement)
+  local colon = statement:find(":", 1, true) or #statement + 1
+  return (statement:sub(1, colon - 1):gsub(NBSP, " ")) .. statement:sub(colon)
 end
 
 ---The statements of a line: its parts between `;`. The `;` that ends an entity code (`#59;`)
@@ -308,6 +342,8 @@ local function activation(kind)
         return nil, err
       end
     end
+    local counts = state.sequence.counts
+    counts.activations = counts.activations + 1
     table.insert(state.items, { kind = kind, actor = rest })
     return true
   end
@@ -438,6 +474,19 @@ local function autonumber(state, rest)
   return true
 end
 
+---Read a `link`, `links`, `properties` or `details` statement: `link A: Docs @ https://…`.
+---Nothing of it is drawn, but the participant it names is one of the diagram, as in Mermaid.
+---@type rubric.mermaid.sequence.Handler
+local function menu(state, rest)
+  local id = rest:match("^([^:]*):")
+  id = id and trim(id)
+  if not id or not is_id(id) then
+    return cannot_parse(state)
+  end
+  participant(state, id)
+  return true
+end
+
 ---What reads the rest of a statement, by the keyword it starts with, in lower case.
 ---@type table<string, rubric.mermaid.sequence.Handler>
 local HANDLERS = {
@@ -510,6 +559,9 @@ local function message(state)
   local from = trim(head:sub(1, first - 1))
   local sign, to = head:sub(first + #arrow[1]):match("^%s*([%+%-]?)(.*)$")
   to = trim(to)
+  if from:find("%(%)$") or to:find("^%(%)") then
+    return unsupported(state, "central connections are")
+  end
   -- Mermaid ends a name where an arrow starts: with a second arrow, this is no message.
   if not is_id(from) or not is_id(to) or find_arrow(to) then
     return cannot_parse(state)
@@ -559,11 +611,16 @@ local function read_statement(state)
     if IGNORED[keyword] and not find_arrow(statement:match("^[^:]*")) then
       return true
     end
+    -- So is one with an arrow right after the word: a name further on may hold one (`linux-x86`).
+    local rest = trim(statement:sub(after))
+    if MENUS[keyword] and find_arrow(rest) ~= 1 then
+      return menu(state, rest)
+    end
     if UNSUPPORTED[keyword] then
       return unsupported(state, UNSUPPORTED[keyword])
     end
     if HANDLERS[keyword] and following ~= ":" and following ~= "{" then
-      return HANDLERS[keyword](state, trim(statement:sub(after)))
+      return HANDLERS[keyword](state, rest)
     end
   end
   return message(state)
@@ -590,7 +647,7 @@ end
 ---@return rubric.mermaid.sequence.State
 local function new_state()
   ---@type rubric.mermaid.Sequence
-  local sequence = { participants = {}, items = {}, counts = { items = 0, blocks = 0, depth = 0 } }
+  local sequence = { participants = {}, items = {}, counts = { items = 0, activations = 0, blocks = 0, depth = 0 } }
   return {
     sequence = sequence,
     by_id = {},
@@ -614,11 +671,11 @@ function M.parse(lines)
   local header = false
   for lnum, line in ipairs(lines) do
     local text = trim(line)
-    -- Only a whole line is a comment in Mermaid.
+    -- Only a whole line is a `%%` comment in Mermaid.
     if text ~= "" and not vim.startswith(text, "%%") then
       state.lnum = lnum
-      for _, statement in ipairs(split_statements(text)) do
-        state.statement = statement
+      for _, statement in ipairs(split_statements(without_comment(text))) do
+        state.statement = header and spaced(statement) or statement
         local ok, err
         if header then
           ok, err = read_statement(state)

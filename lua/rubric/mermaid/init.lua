@@ -48,6 +48,14 @@ M.MAX_PARTICIPANTS = 30
 M.MAX_SEQUENCE_ITEMS = 200
 M.MAX_BLOCKS = 50
 M.MAX_BLOCK_DEPTH = 8
+---The most rows of a sequence diagram that are drawn, as `sequence_rows()` counts them. The
+---limits above bound neither the lines of a text (`<br>`) nor the parts of a block (`else`,
+---`and`, `option`), and each is a row over all the participants: a diagram of tens of thousands
+---of them takes seconds.
+M.MAX_SEQUENCE_ROWS = 1000
+---The most `activate` and `deactivate` statements of a sequence diagram: they take no row, so
+---no other limit counts them.
+M.MAX_ACTIVATIONS = 1000
 
 ---The ranks that the long links of `graph` add to the layout: a link of length n crosses n - 1
 ---ranks between its ends, each a point to place like a node. A link with text is at least two
@@ -90,6 +98,42 @@ local function draw_flowchart(lines)
   return canvas
 end
 
+---The rows that `items` take at most, as the layout places them
+---(lua/rubric/mermaid/sequence_layout.lua): a row for each line of a text, one or two for the
+---line of a message, the borders of a note and of a block, a line for each part of a block, and
+---a blank row above a note, a block and a message without text, which the layout leaves out
+---where there is one already.
+---@param items rubric.mermaid.sequence.Item[]
+---@return integer
+local function item_rows(items)
+  local rows = 0
+  for _, item in ipairs(items) do
+    if item.kind == "message" then
+      rows = rows + math.max(#item.text, 1) + (item.from == item.to and 2 or 1)
+    elseif item.kind == "note" then
+      rows = rows + #item.text + 3
+    elseif item.kind == "block" then
+      rows = rows + 2
+      for _, section in ipairs(item.sections) do
+        rows = rows + 1 + math.max(item_rows(section.items), 1)
+      end
+    end
+  end
+  return rows
+end
+
+---The rows the drawing of `sequence` has at most: the boxes of its participants, a blank row
+---below them, its items, and the row the lifelines end on.
+---@param sequence rubric.mermaid.Sequence
+---@return integer
+local function sequence_rows(sequence)
+  local box = 0
+  for _, participant in ipairs(sequence.participants) do
+    box = math.max(box, #participant.label + 2)
+  end
+  return box + 1 + item_rows(sequence.items) + 1
+end
+
 ---@param lines string[]
 ---@return rubric.mermaid.Canvas|nil
 ---@return string|nil err
@@ -108,6 +152,13 @@ local function draw_sequence(lines)
   end
   if counts.depth > M.MAX_BLOCK_DEPTH then
     return nil, ("too large to draw (blocks nested %d deep)"):format(counts.depth)
+  end
+  if counts.activations > M.MAX_ACTIVATIONS then
+    return nil, ("too large to draw (%d activations)"):format(counts.activations)
+  end
+  local rows = sequence_rows(sequence)
+  if rows > M.MAX_SEQUENCE_ROWS then
+    return nil, ("too large to draw (%d rows)"):format(rows)
   end
   return require("rubric.mermaid.sequence_layout").draw(sequence)
 end

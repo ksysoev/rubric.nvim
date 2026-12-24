@@ -381,9 +381,10 @@ T["block"]["reads a block in a block, and what follows them"] = function()
   eq(model.items[2], message("A", "B", { "Out" }))
 end
 
-T["block"]["counts the messages and notes, the blocks and their depth"] = function()
+T["block"]["counts the messages and notes, the activations, the blocks and their depth"] = function()
   local model = parse({ "A->>B: 1", "loop", "alt", "A->>B: 2", "Note over A: n", "end", "end", "opt", "end" })
-  eq(model.counts, { items = 3, blocks = 3, depth = 2 })
+  eq(model.counts, { items = 3, activations = 0, blocks = 3, depth = 2 })
+  eq(parse({ "A->>+B: 1", "activate A", "deactivate A", "deactivate B" }).counts.activations, 3)
 end
 
 T["block"]["takes a part only in its own kind of block"] = function()
@@ -479,6 +480,85 @@ T["other statements"]["leaves out the statements that draw nothing"] = function(
   for _, statement in ipairs(ignored) do
     eq({ statement, parse({ "participant A", statement, "A->>B: Hi" }) }, { statement, plain })
   end
+end
+
+T["other statements"]["adds the participant a link, links, properties or details statement names"] = function()
+  local model = parse("link linux-x86: Docs @ https://example.com")
+  eq(ids(model), { "linux-x86" })
+  eq(model.items, {})
+  eq(ids(parse({ "link Alice: Docs @ https://example.com", "Bob->>Alice: hi" })), { "Alice", "Bob" })
+  for _, word in ipairs({ "link", "links", "properties", "details" }) do
+    local named = parse({ word .. " web-x: a -) b", "A->>B: Hi" })
+    eq({ word, ids(named) }, { word, { "web-x", "A", "B" } })
+    eq({ word, #named.items }, { word, 1 })
+  end
+  -- The texts for screen readers name no participant.
+  eq(ids(parse({ "accTitle: Alice", "accDescr: Bob", "A->>B: Hi" })), { "A", "B" })
+end
+
+T["other statements"]["does not read a link, links, properties or details statement without a name"] = function()
+  eq(err_of("link Alice"), 'line 2: cannot parse "link Alice"')
+  eq(err_of("link: Docs @ x"), 'line 2: cannot parse "link: Docs @ x"')
+  eq(err_of("links"), 'line 2: cannot parse "links"')
+  eq(err_of("properties A,B: {}"), 'line 2: cannot parse "properties A,B: {}"')
+  eq(err_of("details : more"), 'line 2: cannot parse "details : more"')
+end
+
+T["other statements"]["ends a statement at a `#` that starts no entity code"] = function()
+  local declared = parse({ "participant A # the client", "actor B as Bob#the other", "A->>B: Hi" })
+  eq(ids(declared), { "A", "B" })
+  eq(declared.participants[2].label, { "Bob" })
+  eq(parse("A->>B: see issue #42 now").items, { message("A", "B", { "see issue" }) })
+  eq(parse({ "loop retry #3", "A->>B: x", "end # of the loop" }).items[1].sections[1].label, "retry")
+  eq(parse({ "A->>B: x", "Note over A: careful # really", "# a whole line" }).items[2].text, { "careful" })
+  -- The comment lasts to the end of the line, over a `;` too.
+  eq(#parse("A->>B: one # two; B->>A: three").items, 1)
+  eq(#parse("A->>B: one #59; B->>A: two").items, 1)
+  -- A message cut before its `:` is no message.
+  eq(err_of("A->>B # nothing: x"), 'line 2: cannot parse "A->>B"')
+  local model = assert(sequence.parse({ "sequenceDiagram # a comment", "A->>B: Hi" }))
+  eq(#model.items, 1)
+end
+
+T["other statements"]["keeps the entity codes of a text with a comment after it"] = function()
+  eq(parse("A->>B: a#59;b #quot;c#quot; #9829; # the rest").items, { message("A", "B", { 'a;b "c" ♥' }) })
+  eq(parse("A->>B: #35;1 # one").items, { message("A", "B", { "#1" }) })
+  eq(parse("participant A as #quot;A#quot;#x").participants[1].label, { '"A"' })
+end
+
+T["other statements"]["does not draw central connections"] = function()
+  local reason = "line 2: central connections are not supported yet"
+  eq(err_of("Alice->>()John: Hello John"), reason)
+  eq(err_of("Alice()->>John: How are you?"), reason)
+  eq(err_of("John()->>()Alice: Great!"), reason)
+  eq(err_of("Alice ()-->> + () John: x"), reason)
+end
+
+T["other statements"]["takes a no-break space between the words of a statement as a space"] = function()
+  local nbsp = "\194\160"
+  local declared = parse("participant A" .. nbsp .. "as" .. nbsp .. "Alice")
+  eq(ids(declared), { "A" })
+  eq(declared.participants[1].label, { "Alice" })
+  eq(parse("actor" .. nbsp .. "B").participants[1], { id = "B", label = { "B" }, actor = true })
+  local model = parse({
+    "Note" .. nbsp .. "over A: x",
+    "Note left" .. nbsp .. "of" .. nbsp .. "A: y",
+    "loop" .. nbsp .. "retry",
+    "autonumber" .. nbsp .. "10" .. nbsp .. "5",
+    "A->>" .. nbsp .. "+B: one",
+    "deactivate" .. nbsp .. "B",
+    "end",
+    "autonumber" .. nbsp .. "off",
+    "link" .. nbsp .. "C: Docs @ x",
+  })
+  eq(ids(model), { "A", "B", "C" })
+  eq(model.items[1], { kind = "note", place = "over", actors = { "A" }, text = { "x" } })
+  eq(model.items[2], { kind = "note", place = "left", actors = { "A" }, text = { "y" } })
+  eq(model.items[3].type, "loop")
+  eq(model.items[3].sections[1].label, "retry")
+  eq(model.items[3].sections[1].items[1], message("A", "B", { "10. one" }, { activate = true }))
+  -- The text after the `:` keeps its characters.
+  eq(parse("A->>B: one" .. nbsp .. "two").items[1].text, { "one" .. nbsp .. "two" })
 end
 
 T["participants"] = MiniTest.new_set()
@@ -1575,10 +1655,13 @@ T["layout"]["draws the example of the README and of the help"] = function()
 end
 
 T["layout"]["does not draw a diagram without participants"] = function()
-  eq({ layout.draw({ participants = {}, items = {}, counts = { items = 0, blocks = 0, depth = 0 } }) }, {
-    nil,
-    "the diagram is empty",
-  })
+  eq(
+    { layout.draw({ participants = {}, items = {}, counts = { items = 0, activations = 0, blocks = 0, depth = 0 } }) },
+    {
+      nil,
+      "the diagram is empty",
+    }
+  )
 end
 
 T["render()"] = MiniTest.new_set({ hooks = { pre_case = mermaid.reset } })
@@ -1657,6 +1740,56 @@ T["render()"]["does not draw a diagram of too many blocks, or of blocks nested t
   eq({ mermaid.render(nested(mermaid.MAX_BLOCK_DEPTH + 1)) }, { nil, "too large to draw (blocks nested 9 deep)" })
 end
 
+-- Render `source` and give what render() returns, or fail when it took longer than a second.
+local function render_in_time(source)
+  local start = vim.uv.hrtime()
+  local diagram, err = mermaid.render(source)
+  local elapsed = (vim.uv.hrtime() - start) / 1e6
+  if elapsed > 1000 then
+    error(("rendering took %.0f ms"):format(elapsed), 0)
+  end
+  return diagram, err
+end
+
+T["render()"]["does not draw a diagram of too many rows"] = function()
+  -- The parts of a block, the lines of a text and the activations are counted by no other limit.
+  local parts = "sequenceDiagram\nalt\nA->>B: x\n" .. ("else\n"):rep(5000) .. "end"
+  eq({ render_in_time(parts) }, { nil, "too large to draw (10010 rows)" })
+  local text = "sequenceDiagram\nA->>B: x" .. ("<br>x"):rep(5000)
+  eq({ render_in_time(text) }, { nil, "too large to draw (5007 rows)" })
+  local messages = "sequenceDiagram" .. ("\nA->>B: x" .. ("<br>x"):rep(500)):rep(mermaid.MAX_SEQUENCE_ITEMS)
+  eq({ render_in_time(messages) }, { nil, "too large to draw (100405 rows)" })
+  local notes = "sequenceDiagram\nNote over A: x" .. ("<br>x"):rep(5000)
+  eq({ render_in_time(notes) }, { nil, "too large to draw (5009 rows)" })
+  local labels = "sequenceDiagram\nparticipant A as x" .. ("<br>x"):rep(5000)
+  eq({ render_in_time(labels) }, { nil, "too large to draw (5005 rows)" })
+  local activations = "sequenceDiagram" .. ("\nactivate A"):rep(100000)
+  eq({ render_in_time(activations) }, { nil, "too large to draw (100000 activations)" })
+end
+
+T["render()"]["counts at least the rows a diagram is drawn on"] = function()
+  local sources = {
+    "sequenceDiagram\nA->>B: x",
+    "sequenceDiagram\nparticipant A as one<br>two\nA->>A: x<br>y\nA->>B:\nNote over A,B: a<br>b",
+    "sequenceDiagram\nA->>B: x\nalt one\nA->>B: x\nelse two\nelse three\nNote left of A: n\nend\nB->>A: y",
+    "sequenceDiagram\nloop\nopt\nA->>B: x\nend\nend\npar\nand\nend",
+  }
+  for _, source in ipairs(sources) do
+    -- With a message more, of as many lines as make the drawing `rows` high.
+    local function filled(rows)
+      local lines = rows - assert(mermaid.render(source)).height - 1
+      return mermaid.render(source .. "\nA->>B: " .. ("x<br>"):rep(lines - 1) .. "x")
+    end
+    local limit = mermaid.MAX_SEQUENCE_ROWS
+    eq({ source, assert(filled(limit - 10)).height }, { source, limit - 10 })
+    for rows = limit - 9, limit do
+      local diagram = filled(rows)
+      eq({ source, rows, diagram and diagram.height or rows }, { source, rows, rows })
+    end
+    eq({ source, (filled(limit + 1)) }, { source, nil })
+  end
+end
+
 T["render()"]["draws the largest diagrams it accepts without a long pause"] = function()
   -- A message for every row over all the columns, in the deepest blocks, with notes over all
   -- the lifelines: a few tens of milliseconds each on a developer's machine. The bound leaves
@@ -1683,7 +1816,17 @@ T["render()"]["draws the largest diagrams it accepts without a long pause"] = fu
     open = open + 1
   end
   vim.list_extend(blocks, vim.split(("end "):rep(open), " ", { trimempty = true }))
+  -- As many rows as are drawn, of messages over all the columns, each with its participants active.
+  local rows = { large(mermaid.MAX_PARTICIPANTS, 0, 1) }
+  local count = mermaid.MAX_SEQUENCE_ITEMS
+  -- The rows of the boxes, of the blank ones around the messages, and of a line for each message.
+  local lines = mermaid.MAX_SEQUENCE_ROWS - 5 - count
+  for index = 1, count do
+    local text = ("Line<br>"):rep(math.floor(lines / count) + (index <= lines % count and 1 or 0) - 1)
+    rows[#rows + 1] = ("P1->>+P%d: %sLine"):format(mermaid.MAX_PARTICIPANTS, text)
+  end
   local cases = {
+    table.concat(rows, "\n"),
     large(mermaid.MAX_PARTICIPANTS, mermaid.MAX_SEQUENCE_ITEMS, 1),
     large(mermaid.MAX_PARTICIPANTS, mermaid.MAX_SEQUENCE_ITEMS, mermaid.MAX_PARTICIPANTS - 1),
     table.concat(blocks, "\n"),
@@ -1694,6 +1837,7 @@ T["render()"]["draws the largest diagrams it accepts without a long pause"] = fu
     local elapsed = (vim.uv.hrtime() - start) / 1e6
     assert(diagram, err)
     eq(#diagram.lines, diagram.height)
+    eq({ index, diagram.height }, { index, index == 1 and mermaid.MAX_SEQUENCE_ROWS or diagram.height })
     if elapsed > 1000 then
       error(("drawing the large diagram %d took %.0f ms"):format(index, elapsed), 0)
     end

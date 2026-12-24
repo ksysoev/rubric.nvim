@@ -546,8 +546,12 @@ Supported in a sequence diagram so far:
   counts, numbered or not;
 • `;` between statements, and comment lines that start with `%%`. Keywords
   are read in any case (`note over`, `Loop`);
-• `link`, `links`, `properties`, `details`, `accTitle` and `accDescr`
-  statements are read and left out: they draw nothing.
+• `#` comments: as in Mermaid, a `#` that starts no entity code ends its
+  line, in any statement (`A->>B: Hi # not drawn`). Write `#35;` for a `#`
+  in a text; `#quot;`, `#59;` and the other entity codes are text;
+• `link`, `links`, `properties` and `details` statements draw nothing but
+  the participant they name, which gets its column there when no statement
+  named it before; `accTitle` and `accDescr` are read and left out.
 
 With the cursor anywhere in the block, the whole block shows its source, as
 a code block with a band on every line and its fences. Moving out draws the
@@ -577,11 +581,11 @@ not drawn either, as its line would not reach the frame from outside: with
 `a --> x --> b` and `a`, `b` in `S`, `x --> S` gives the reason `mermaid: a
 link to a subgraph would not end at its frame`. In a sequence diagram, that
 goes for `box`, `rect`, `create` and `destroy`, `title`, `par_over`, an
-`accDescr` of several lines, bidirectional arrows (`<<->>`), participant
-types (`A@{ ... }`), a `deactivate` (or a `-`) for a participant that is not
-active, an `else`, `and` or `option` outside its kind of block, and a block
-without its `end`. A diagram is drawn as a
-whole or not at all. The reason
+`accDescr` of several lines, bidirectional arrows (`<<->>`), central
+connections (`A->>()B`, `A()->>B`), participant types (`A@{ ... }`), a
+`deactivate` (or a `-`) for a participant that is not active, an `else`,
+`and` or `option` outside its kind of block, and a block without its `end`.
+A diagram is drawn as a whole or not at all. The reason
 is written to the log (|rubric-log|) once for each text. With
 `code.enabled = false` such a block is left as text.
 
@@ -622,7 +626,14 @@ with more than 30 participants or more than 200 messages and notes
 (`mermaid: too large to draw (40 participants, 12 messages and notes)`),
 with more than 50 blocks (`mermaid: too large to draw (60 blocks)`), or with
 blocks nested more than 8 deep (`mermaid: too large to draw (blocks nested 9
-deep)`): its drawing would be hundreds of columns wide or of rows long.
+deep)`): its drawing would be hundreds of columns wide or of rows long. Nor
+is one drawn with more than 1000 `activate` and `deactivate` statements
+(`mermaid: too large to draw (1200 activations)`), or whose drawing would be
+more than 1000 rows long (`mermaid: too large to draw (1500 rows)`): every
+line of a text (`<br>`) and every part of a block (`else`, `and`, `option`)
+is a row, and no other limit counts them. The rows are counted before the
+diagram is laid out, a blank row too many here and there, so a drawing of a
+few rows less than 1000 may be left out too.
 
 Drawing is immediate, and a drawn diagram is kept until the text of its
 block changes. See |rubric-config-mermaid|; `:checkhealth rubric` lists the

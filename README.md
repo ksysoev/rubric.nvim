@@ -227,8 +227,10 @@ shows as
   `Note over A` and `Note over A,B`; the blocks `loop`, `alt` with `else`, `opt`, `par` with `and`, `critical` with
   `option` and `break`, each closed by `end`, nested or not, as frames titled with their kind and text, their parts
   divided by dotted lines; `autonumber` (also `autonumber 10 5` and `autonumber off`), which numbers the messages;
-  `;` between statements and `%%` comment lines. Keywords are read in any case. `link`, `links`, `properties`,
-  `details`, `accTitle` and `accDescr` are read and left out.
+  `;` between statements, `%%` comment lines, and `#` comments, which end a line at a `#` that starts no entity code
+  (`A->>B: Hi # not drawn`, but `#35;` and `#quot;` are text). Keywords are read in any case. `link`, `links`,
+  `properties` and `details` draw nothing but the participant they name; `accTitle` and `accDescr` are read and left
+  out.
 - With the cursor anywhere in the block, the whole block shows its source, as a code block. The diagram is virtual
   text on the lines of the block (and below its last line, when the diagram is taller than the block): the buffer is
   not changed, and the diagram is not searched or yanked.
@@ -238,7 +240,7 @@ shows as
   matter, self-loops, two links of different kinds between the same nodes, links between a subgraph and its own
   nodes or a link to a subgraph whose other end can only be beside its frame, empty subgraphs, and a block that does
   not parse. In a sequence diagram: `box`, `rect`, `create` and `destroy`, `title`, `par_over`, bidirectional arrows
-  (`<<->>`), participant types (`A@{ … }`), a `deactivate` of a participant that is not active, and an `else`, `and`
+  (`<<->>`), central connections (`A->>()B`, `A()->>B`), participant types (`A@{ … }`), a `deactivate` of a participant that is not active, and an `else`, `and`
   or `option` outside its block. The
   reason is written to the log too. Nothing is ever drawn from a part of a diagram.
 - A diagram wider than the window stays a code block while the window wraps its lines; with `nowrap` it is drawn,
@@ -246,8 +248,9 @@ shows as
   diagram must fit the window together with the source line it stands on.
 - A diagram of more than 100 nodes, 100 edges or 50 subgraphs, or whose long links (`---->`) together cross more than
   100 ranks, stays a code block (`mermaid: too large to draw (…)`): it is laid out while the editor waits. So does a
-  sequence diagram of more than 30 participants, 200 messages and notes, or 50 blocks, or with blocks nested more
-  than 8 deep.
+  sequence diagram of more than 30 participants, 200 messages and notes, 50 blocks or 1000 `activate` and
+  `deactivate` statements, with blocks nested more than 8 deep, or whose drawing would be more than 1000 rows long
+  (lines of text, parts of blocks).
 - Diagrams need box-drawing characters that are one cell wide: with `ambiwidth=double` (or a `setcellwidths()` that
   widens them) the blocks stay code blocks, with the reason `mermaid: needs single-width box characters`.
 - Where two lines cross, one passes over the other (`─│─`); a `┼` is a junction of one line.
