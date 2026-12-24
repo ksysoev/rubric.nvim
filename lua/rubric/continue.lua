@@ -272,6 +272,15 @@ local function content_col(item, digits, filled)
   return item.indent + marker + pad
 end
 
+---Whether a line with `text` can go on a paragraph of an item without the indentation of the item
+---(a lazy continuation line). A line that starts another block ends the item instead.
+---@param text string the line without its indentation and the `>` around the list
+---@return boolean
+local function is_lazy(text)
+  local item = parse(text)
+  return not (item or is_rule(text) or fence_run(text) or text:find("^#+[ \t]") or text:find("^#+$") or text:find("^<"))
+end
+
 ---The index in `line` where spaces that move it right go, for a line of an item.
 ---@param line string
 ---@param at rubric.continue.Shape its shape, read up to the `>` around the list
@@ -299,7 +308,7 @@ end
 ---indentation, all are still in the item, and its indented code is still code.
 ---@param buf integer
 ---@param row integer the row of the item, 0-based
----@param last integer the row after its last line
+---@param last integer the row to stop at: the lines before it are read up to the end of the item
 ---@param quote integer the number of `>` around the list
 ---@param old integer
 ---@param new integer
@@ -315,16 +324,17 @@ local function keep_inside(buf, row, last, quote, old, new)
   local moves = own_item ~= nil and own_item.list
   local inside = {} ---@type { row: integer, col: integer }[]
   local fence = fence_run(own_text)
-  local inner ---@type integer|nil the column of the content of the nested item above
+  -- The column of the content of the nested item above.
+  local inner = moves and own_item and content_col(parse((" "):rep(old) .. own_text) or own_item, own_item.digits)
+    or nil
   local blank = false
   for index = 2, #lines do
     local line = lines[index]
     local at = shape(line, quote)
-    if at.pos > #line then
-      if at.quote < quote then
-        -- A blank line without the `>` ends the quote, and the item with it.
-        break
-      end
+    if at.quote < quote then
+      -- The quote ends, and the item with it.
+      break
+    elseif at.pos > #line then
       blank = true
     else
       local text = line:sub(at.pos)
@@ -333,7 +343,7 @@ local function keep_inside(buf, row, last, quote, old, new)
       item = item and item.list and item.quote == 0 and item or nil
       if at.indent < old then
         -- Only the next line of a paragraph may have less indentation. Any other ends the item.
-        if blank or fence or item then
+        if blank or fence or not is_lazy(text) then
           break
         end
       else
@@ -342,7 +352,7 @@ local function keep_inside(buf, row, last, quote, old, new)
         if not fence then
           if depth < 4 then
             inner = item and content_col(item, item.digits)
-          elseif inner and blank and at.indent < inner then
+          elseif inner and at.indent < inner then
             inner = nil
           end
           code = depth >= 4 and not inner
@@ -387,7 +397,6 @@ local function renumber(buf, row, source)
   -- The item whose lines are being passed: its row, and the columns of its content.
   local open_row = row
   local old, new = content_col(source, source.digits), content_col(first, first.digits, true)
-  local last = row + #lines
   for offset = 2, #lines do
     local line = lines[offset]
     -- A quote in an item is a line of the item: only the `>` around the list are read.
@@ -397,7 +406,7 @@ local function renumber(buf, row, source)
       local item = parse(line)
       local sibling = item and item.number and item.quote == first.quote and item.indent == first.indent
       if not item or not sibling or item.delim ~= first.delim then
-        last = item_row
+        -- The lines after one of a paragraph (`text`) may be in the item: keep_inside() finds its end.
         break
       end
       keep_inside(buf, open_row, item_row, first.quote, old, new)
@@ -414,7 +423,7 @@ local function renumber(buf, row, source)
       expected = expected + 1
     end
   end
-  keep_inside(buf, open_row, last, first.quote, old, new)
+  keep_inside(buf, open_row, row + #lines, first.quote, old, new)
 end
 
 ---The item that the list of `item`, on row `row` of `buf`, is nested in: the nearest list item

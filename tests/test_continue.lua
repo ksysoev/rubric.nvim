@@ -242,7 +242,11 @@ T["Enter"]["keeps nested lines in an item whose number gets longer"] = function(
     { { "    > - q", "", "       code" }, { "     > - q", "", "        code" } },
     { { "    10. n", "", "       code" }, { "     10. n", "", "        code" } },
     { { "", "       \tcode" }, { "", "       \tcode" } },
-    -- The lines after the end of the item are not in it.
+    -- A paragraph goes on without indentation, and the item with it. Other lines end the item.
+    { { "text", "   - n" }, { "text", "    - n" } },
+    { { "# H", "   more" }, { "# H", "   more" } },
+    { { "text", "", "text", "   more" }, { "text", "", "text", "   more" } },
+    { { "- x", "   more" }, { "- x", "   more" } },
     { { "", "  para", "", "   more" }, { "", "  para", "", "   more" } },
     { { "  - x", "    - y" }, { "  - x", "    - y" } },
     { { "   ```", "  text", "   more" }, { "    ```", "  text", "   more" } },
@@ -269,6 +273,7 @@ T["Enter"]["keeps nested lines in an item whose number gets longer"] = function(
     -- A list or a code block that starts on the line of the item moves with it.
     { { "8. a", "9. - b", "     - c" }, { "8. a", "9. ", "10. - b", "      - c" } },
     { { "8. a", "9. ```make", "   \tb", "   ```" }, { "8. a", "9. ", "10. ```make", "    \tb", "    ```" } },
+    { { "8. a", "9. 1. b", "\t\t- c" }, { "8. a", "9. ", "10. 1. b", "\t\t - c" } },
     -- The lines of a list indented with tabs keep their levels.
     { { "98. a", "99. b", "\t10. n", "\t\t- m" }, { "98. a", "99. ", "100. b", "\t 10. n", "\t\t - m" } },
     -- The content stays at the tab stop, which is counted from the start of the line.
