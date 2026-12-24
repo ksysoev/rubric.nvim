@@ -130,11 +130,16 @@ end
 
 local LABEL_HL = { "RubricCode", "RubricCodeLabel" }
 
--- Wait until tree-sitter has a tree of `lang` over `row` of the current buffer.
+-- Wait until tree-sitter has a tree of `lang` over `row` of the current buffer. Neovim's parser is
+-- parsed here, as its highlighter (off in these cases) does: rubric draws from a parser of its own.
 local function wait_injected(lang, row)
   helpers.wait(
     child,
-    ("vim.treesitter.get_parser(0):language_for_range({ %d, 0, %d, 1 }):lang() == %q"):format(row, row, lang)
+    ("(function() local parser = vim.treesitter.get_parser(0); parser:parse(true); return parser:language_for_range({ %d, 0, %d, 1 }):lang() end)() == %q"):format(
+      row,
+      row,
+      lang
+    )
   )
 end
 
@@ -433,6 +438,213 @@ T["width"]["block is measured again when 'tabstop' is set in the current buffer"
   eq(child.lua_get(padding), 7)
   child.cmd("set tabstop=8")
   helpers.wait(child, padding .. " == 3")
+  expect_no_errors()
+end
+
+-- Everything rubric has drawn in `buf`, without the ids of the marks.
+local function drawn(buf)
+  return child.lua(
+    [[
+      local buf = ...
+      local out = {}
+      local ns = vim.api.nvim_get_namespaces().rubric
+      for _, mark in ipairs(vim.api.nvim_buf_get_extmarks(buf, ns, 0, -1, { details = true })) do
+        out[#out + 1] = vim.inspect({ mark[2], mark[3], mark[4] })
+      end
+      table.sort(out)
+      return out
+    ]],
+    { buf }
+  )
+end
+
+-- Expect `buf` to have the marks a fresh draw gives it.
+local function expect_fresh(buf)
+  local before = drawn(buf)
+  child.lua(
+    [[
+      local buf = ...
+      _G.fresh = false
+      require("rubric.render").render(buf, function() return true end, function() _G.fresh = true end)
+    ]],
+    { buf }
+  )
+  helpers.wait(child, "_G.fresh")
+  eq(before, drawn(buf))
+end
+
+-- Let the draws pass that the change of the text and its late TextChanged ask for.
+local function settle()
+  child.type_keys("<Ignore>")
+  child.lua("vim.wait(300)")
+  child.cmd("redraw")
+  child.lua("vim.wait(50)")
+end
+
+-- Count the draws from here on in `_G.draws`.
+local function count_draws()
+  child.lua([[
+    local render = require("rubric.render")
+    local original = render.render
+    _G.draws = 0
+    render.render = function(...)
+      _G.draws = _G.draws + 1
+      return original(...)
+    end
+  ]])
+end
+
+-- Neovim has no OptionSet event for an option set in an autocommand that is not `nested`.
+T["width"]["without an OptionSet event"] = MiniTest.new_set()
+
+T["width"]["without an OptionSet event"]["is measured again for an option a User autocommand sets"] = MiniTest.new_set({
+  parametrize = {
+    { "tabstop", 8, 2, true },
+    { "tabstop", 8, 2, false },
+    { "vartabstop", "2", 8, true },
+    { "vartabstop", "2", 8, false },
+    { "emoji", false, 7, true },
+    { "emoji", false, 7, false },
+  },
+}, {
+  test = function(option, value, columns, current)
+    setup({ code = { width = "block" } })
+    buffer({ "text", "", "```", "\ta🇦", "1234567890123", "```" })
+    local buf = child.api.nvim_get_current_buf()
+    if not current then
+      child.cmd("new")
+    end
+    settle()
+    local padding = padding_of(buf)
+    eq(child.lua_get(padding), 6)
+    child.lua(
+      [[
+        local buf, option, value = ...
+        _G.option_sets = 0
+        vim.api.nvim_create_autocmd("OptionSet", { callback = function() _G.option_sets = _G.option_sets + 1 end })
+        vim.api.nvim_create_autocmd("User", {
+          pattern = "Widths",
+          callback = function()
+            if option == "emoji" then
+              vim.o.emoji = value
+            else
+              vim.bo[buf][option] = value
+            end
+          end,
+        })
+      ]],
+      { buf, option, value }
+    )
+    count_draws()
+    child.cmd("doautocmd User Widths")
+    child.cmd("redraw")
+    helpers.wait(child, ("%s == %d"):format(padding, columns))
+    settle()
+    eq(child.lua_get("{ _G.option_sets, _G.draws }"), { 0, 1 })
+    expect_fresh(buf)
+    expect_no_errors()
+  end,
+})
+
+T["width"]["without an OptionSet event"]["is measured again when a FileType autocommand sets 'tabstop'"] = function()
+  setup({ code = { width = "block" } })
+  buffer({ "text", "", "```", "\tab", "1234567890123", "```" })
+  settle()
+  local buf = child.api.nvim_get_current_buf()
+  eq(child.lua_get(padding_of(buf)), 7)
+  child.cmd("autocmd FileType markdown setlocal tabstop=8")
+  child.cmd("set ft=markdown")
+  -- Neovim's Markdown filetype plugin leaves an E31 there when it is loaded again.
+  child.v.errmsg = ""
+  child.cmd("redraw")
+  helpers.wait(child, padding_of(buf) .. " == 3")
+  expect_fresh(buf)
+  expect_no_errors()
+end
+
+T["width"]["without an OptionSet event"]["is measured again when a BufEnter autocommand sets 'tabstop'"] = function()
+  setup({ code = { width = "block" } })
+  buffer({ "text", "", "```", "\tab", "1234567890123", "```" })
+  local buf = child.api.nvim_get_current_buf()
+  child.cmd("new")
+  settle()
+  eq(child.lua_get(padding_of(buf)), 7)
+  child.cmd(("autocmd BufEnter <buffer=%d> setlocal tabstop=8"):format(buf))
+  child.cmd("wincmd p")
+  eq(child.api.nvim_get_current_buf(), buf)
+  child.cmd("redraw")
+  helpers.wait(child, padding_of(buf) .. " == 3")
+  expect_fresh(buf)
+  expect_no_errors()
+end
+
+T["width"]["without an OptionSet event"]["is measured again when an autocommand sets 'ambiwidth'"] = function()
+  setup({ code = { width = "block" } })
+  buffer({ "text", "", "```", "±±", "123456", "```" })
+  settle()
+  local buf = child.api.nvim_get_current_buf()
+  eq(child.lua_get(padding_of(buf)), 4)
+  child.cmd("autocmd User Widths set ambiwidth=double")
+  child.cmd("doautocmd User Widths")
+  child.cmd("redraw")
+  helpers.wait(child, padding_of(buf) .. " == 2")
+  expect_fresh(buf)
+  expect_no_errors()
+end
+
+T["width"]["without an OptionSet event"]["is drawn again for 'ambiwidth' with the default options"] = function()
+  -- The band runs to the window's edge, but a diagram's glyphs do not fit their cells any more.
+  buffer({ "text", "", "```", "±±", "```", "", "```mermaid", "graph LR", "A --> B", "```" })
+  settle()
+  local buf = child.api.nvim_get_current_buf()
+  local before = drawn(buf)
+  count_draws()
+  child.cmd("autocmd User Widths set ambiwidth=double")
+  child.cmd("doautocmd User Widths")
+  child.cmd("redraw")
+  helpers.wait(child, "_G.draws == 1")
+  eq(vim.deep_equal(before, drawn(buf)), false)
+  expect_fresh(buf)
+  expect_no_errors()
+end
+
+T["width"]["without an OptionSet event"]["is measured again after setcellwidths()"] = MiniTest.new_set({
+  parametrize = { { "call setcellwidths([[0xb1, 0xb1, 2]])" }, { "doautocmd User Widths" } },
+}, {
+  test = function(command)
+    setup({ code = { width = "block" } })
+    buffer({ "text", "", "```", "±±", "123456", "```" })
+    settle()
+    local buf = child.api.nvim_get_current_buf()
+    eq(child.lua_get(padding_of(buf)), 4)
+    child.cmd("autocmd User Widths call setcellwidths([[0xb1, 0xb1, 2]])")
+    child.cmd(command)
+    child.cmd("redraw")
+    helpers.wait(child, padding_of(buf) .. " == 2")
+    expect_fresh(buf)
+    expect_no_errors()
+  end,
+})
+
+T["width"]["draws once for an option set, and not for a redraw with the same widths"] = function()
+  setup({ code = { width = "block" } })
+  buffer({ "text", "", "```", "\tab", "1234567890123", "```" })
+  settle()
+  local padding = padding_of(child.api.nvim_get_current_buf())
+  count_draws()
+  child.cmd("redraw!")
+  child.lua("vim.wait(50)")
+  child.cmd("redraw!")
+  child.lua("vim.wait(50)")
+  eq(child.lua_get("_G.draws"), 0)
+  -- The window is drawn before the draw OptionSet asked for is made: still one.
+  child.cmd("set tabstop=8 | redraw")
+  helpers.wait(child, padding .. " == 3")
+  settle()
+  eq(child.lua_get("_G.draws"), 1)
+  child.cmd("set ambiwidth=double | redraw")
+  settle()
+  eq(child.lua_get("_G.draws"), 2)
   expect_no_errors()
 end
 

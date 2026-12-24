@@ -164,8 +164,8 @@ lines of such a block end a few columns before it: Neovim wraps a line by
 all of its text, the hidden fence included, and a longer band would put an
 empty screen line below them. In a window with 'nowrap' the band is as wide
 as the longest line, and scrolls sideways with the text. The width of a
-line depends on 'tabstop', 'vartabstop', 'ambiwidth' and 'emoji': the band
-is drawn again when one of them is set.
+line depends on 'tabstop', 'vartabstop', 'ambiwidth', 'emoji' and
+|setcellwidths()|: the band is drawn again when one of them changes.
 
                                                          *rubric-code-syntax*
 Regex syntax fallback ~
@@ -618,14 +618,21 @@ A row with fewer cells than the table has columns gets empty cells; the
 table has as many columns as its longest row, so the cells of a longer row
 are all shown. Rows may leave out the pipes at their ends: the borders are
 drawn there too. Without a delimiter row there is no table, and the text
-stays as written. So does a table tree-sitter cannot read (an empty cell
-written `||`), one whose rows do not all start at the same column, and one
-with a tab inside the text of a cell: a tab is as wide as its place on the
-screen makes it. (Tabs around the text of a cell are padding, and hidden.)
-A table tree-sitter reads only a part of stays as written too, all of it:
-one with a row of nothing but empty cells after its first body row (the rest
-is a parse error), and one with a body row of dashes such as `| - | - |`
-(read as the delimiter row of a second table).
+stays as written. So does a table whose rows do not all start at the same
+column, and one with a tab inside the text of a cell: a tab is as wide as its
+place on the screen makes it. (Tabs around the text of a cell are padding, and
+hidden.)
+
+                                                          *rubric-tables-unread*
+Some rows tree-sitter cannot read: one of nothing but empty cells after the
+first body row, a body row of dashes such as `| - | - |` (which it takes for
+the delimiter row of a second table), and one with an empty cell written
+without a space (`| a ||`). rubric reads these too, from a copy of the text
+with other characters in their place. The buffer does not change. Neovim's
+own tree-sitter highlighting does not do so: its colors may be off from such
+a row on. A table stays as written when its header has `||` between two texts
+(`| a || b |`), or when a code span in it has `||`: escape these pipes
+(`\|\|`) to keep them in their cell.
 
 Tables are not drawn in a special buffer ('buftype' set) that is rendered
 because of its filetype, such as the floating windows of LSP hover and of
@@ -907,6 +914,12 @@ The rules:
   `u` takes the alignment back and keeps what was typed, a second `u` takes
   the typing back.
 • The window does not scroll.
+• Marks stay on their line, and the signs and highlights of other plugins on
+  their text. In a long table (more than 50 places to change), which is
+  written as a whole to be fast, undoing the alignment removes the signs of
+  |sign_place()|, and redoing it moves or removes extmarks and signs. A
+  plugin that updates them when the text changes sets them again. An
+  extmark there with several highlight groups keeps the last one only.
 
 Leaving insert mode means reaching Normal mode, with <Esc> or otherwise,
 from Insert or Replace mode. CTRL-O, which runs one Normal mode command and
@@ -917,12 +930,9 @@ line is aligned, and only in the buffers rubric renders. The mark of the
 last insert (|'^|) stays at its column, so |gi| after an alignment may
 start at another place of the text.
 
-A table tree-sitter cannot read whole is left alone, as it is left
-undrawn: one with a row of empty cells (`||`) after its first body row,
-for instance. |:Rubric-table-align| then reports that there is no table to
-align; leaving insert mode reports nothing. A table that could not be read
-whole once it is aligned is left alone too, with no report: some rows of
-empty cells are read as they are written, and no longer when padded.
+A table that cannot be read whole (|rubric-tables-unread|) is left alone, as
+it is left undrawn. |:Rubric-table-align| then reports that there is no table
+to align; leaving insert mode reports nothing.
 
                                                      *rubric-table-navigation*
 Table cell navigation ~
@@ -944,17 +954,11 @@ The rules:
   typed before it and the text typed after it are steps of their own.
 • A count before the key is ignored.
 
-A new row has only empty cells, which tree-sitter cannot read as a row of the
-table. The moves work in it, but until text is typed in the row the table is
-not drawn, and leaving insert mode does not align it. A table with a body row
-of dashes only (`| - | - |`) is not drawn or aligned that way either.
-
 Everywhere else the keys do what they do without rubric: outside tables, in
 fenced code blocks, in Replace mode, after CTRL-X, in an insert from Visual
 block mode, in a prompt buffer and in a buffer that is not modifiable. A
-global mapping of the key runs there. So do they in a table tree-sitter cannot
-read whole: one with no space in an empty cell next to a cell with text
-(`| a ||`), for instance.
+global mapping of the key runs there. So do they in a table that cannot be
+read whole (|rubric-tables-unread|).
 
 In Normal mode <Tab> is the same key as CTRL-I in many terminals. CTRL-I then
 moves to the next cell in a table too, and goes on in the jump list

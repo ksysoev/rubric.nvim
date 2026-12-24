@@ -91,6 +91,9 @@ M.CACHE_SIZE = 64
 ---@type table<string, rubric.mermaid.Entry>
 local cache = {}
 local cached = 0
+---What the width of the text in the cached drawings depended on (`util.cell_env()`).
+---@type string|nil
+local cached_env
 local stats = { hits = 0, misses = 0 }
 
 ---Why nothing is drawn while a box-drawing character takes two screen cells.
@@ -161,7 +164,8 @@ local function unfit()
 end
 
 ---Draw a Mermaid diagram as text. The result is cached by `text`; the reason a text cannot be
----drawn is logged when it enters the cache, so once per text. No diagram is drawn while the
+---drawn is logged when it enters the cache, so once per text. The cache is dropped when the widths
+---of characters change ('emoji', setcellwidths()): a drawing is laid out by them. No diagram is drawn while the
 ---box-drawing characters are not one screen cell wide: that reason is logged once per session.
 ---@param text string the diagram's source, its lines joined by "\n"
 ---@return rubric.mermaid.Diagram|nil diagram the same table for the same text, while it is cached
@@ -170,6 +174,10 @@ function M.render(text)
   local reason = unfit()
   if reason then
     return nil, reason
+  end
+  local env = require("rubric.util").cell_env()
+  if env ~= cached_env then
+    cache, cached, cached_env = {}, 0, env
   end
   local entry = cache[text]
   if entry then

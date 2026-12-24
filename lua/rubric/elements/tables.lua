@@ -3,17 +3,16 @@
 --- and aligned as the delimiter row says. A column is as wide as its widest cell as it is shown:
 --- markup the inline elements hide is not counted, the glyphs they add are. The cursor line shows
 --- its original text. A table that would not fit a window that wraps its lines is left as text.
---- The model of a table is lua/rubric/tables.lua. A table is read and measured once, and again
---- when its buffer's text, the options or the parsed part of its cells change; a draw lays out
---- only the rows in range.
+--- The model of a table is lua/rubric/tables.lua. A row is read and measured once, however often
+--- the table is drawn: again only when its text, the options or, for a row with links, the link
+--- definitions change. A change of the text elsewhere costs a table no more than going through its
+--- rows, and a scroll step or a move of the cursor not even that. Only the rows in range are laid
+--- out.
 
 local M = {}
 
----One row as it will be drawn: its marks, and the screen columns they add to its line.
----@class rubric.elements.tables.Layout
----@field row integer
----@field marks { [1]: integer, [2]: vim.api.keyset.set_extmark }[] column and options, in placing order
----@field added integer screen columns of the inline virtual text of the marks
+---A mark of a row as it will be drawn: column and options.
+---@alias rubric.elements.tables.Mark { [1]: integer, [2]: vim.api.keyset.set_extmark }
 
 ---What the other elements show on one row, as a recorder noted it.
 ---@class rubric.elements.tables.Shown
@@ -26,7 +25,7 @@ local M = {}
 local ON_ROWS = { "rubric.elements.lists", "rubric.elements.quotes", "rubric.elements.inline" }
 
 ---What the other elements would show on the rows a recorder is for, by row, were none of them
----the cursor's. Cells without an inline tree (see signature_of()) have nothing.
+---the cursor's. Cells without an inline tree (see Reading) have nothing.
 ---@param recorder rubric.render.Recorder
 ---@return table<integer, rubric.elements.tables.Shown>
 local function shown_on(recorder)
@@ -56,6 +55,18 @@ local function shown_on(recorder)
   return shown
 end
 
+---The screen columns `text` takes, whatever the current window: strdisplaywidth() adds 'showbreak'
+---to a text wider than the window. Text with control characters is still left to it (a tab, and
+---its width with 'list'): see `lasting` of a Size.
+---@param text string
+---@return integer
+local function text_width(text)
+  if text:find("%c") then
+    return require("rubric.util").display_width(text)
+  end
+  return vim.api.nvim_strwidth(text)
+end
+
 ---The screen columns `cell` takes as it is shown: its text without what is hidden, with the
 ---glyphs added to it.
 ---@param line string the text of the cell's row
@@ -64,7 +75,7 @@ end
 ---@return integer
 local function displayed_width(line, cell, shown)
   if not shown or cell.col == cell.end_col then
-    return require("rubric.util").display_width(cell.text)
+    return text_width(cell.text)
   end
   local width = 0
   ---@type table<integer, boolean> by byte column
@@ -88,7 +99,7 @@ local function displayed_width(line, cell, shown)
       from = col + 1
     end
   end
-  width = width + require("rubric.util").display_width(table.concat(visible))
+  width = width + text_width(table.concat(visible))
   for _, glyph in ipairs(shown.glyphs) do
     if glyph.col >= cell.col and glyph.col < cell.end_col then
       width = width + glyph.width
@@ -112,23 +123,113 @@ local function horizontal(widths, left, fill, mid, right)
   return left .. table.concat(parts, mid) .. right
 end
 
+---A row as read and measured: all that drawing its table needs of it. It depends on nothing but
+---the row's text, the quotes and list items around the table, the options, and the link definitions
+---when `linked`; not on where the row is.
+---@class rubric.elements.tables.Size
+---@field row rubric.tables.Row the row as read, where it was then
+---@field indent integer screen columns before the row, as shown: with the bar of a quote and the bullet of a list item, which may be wider or narrower than the marks they stand for
+---@field flow integer screen columns Neovim wraps the row by before the table adds to it: all of its text, the hidden parts included, and the glyphs of the other elements
+---@field widths integer[] of each cell, as shown
+---@field before integer[] of each cell: the spaces before its content that can be its padding (of an empty cell, all its spaces)
+---@field after integer[] of each cell: the spaces after its content that can be its padding
+---@field tabbed boolean a cell has a tab in its text
+---@field linked boolean the row may have a reference link
+---@field lasting boolean the size holds for the next text too: not with a control character in the row, whose width goes by the current window
+
+---The spaces of `line` between two columns that can be the padding of a cell. Whitespace other
+---than spaces (a tab) is as wide as its place makes it: none of it can.
+---@param line string
+---@param from integer
+---@param to integer
+---@return integer
+local function spaces_between(line, from, to)
+  return line:sub(from + 1, to):find("[^ ]") and 0 or to - from
+end
+
+---Measure one row.
+---@param row rubric.tables.Row
+---@param line string the text of the row
+---@param shown rubric.elements.tables.Shown|nil what the other elements show on the row
+---@return rubric.elements.tables.Size
+local function size_of(row, line, shown)
+  local before_row = { from = 0, to = row.col, col = 0, end_col = row.col, text = line:sub(1, row.col) }
+  ---@type rubric.elements.tables.Size
+  local size = {
+    row = row,
+    indent = displayed_width(line, before_row, shown),
+    flow = text_width(line) + (shown and shown.added or 0),
+    widths = {},
+    before = {},
+    after = {},
+    tabbed = false,
+    linked = line:find("[", 1, true) ~= nil,
+    lasting = not line:find("%c"),
+  }
+  for column, cell in ipairs(row.cells) do
+    size.widths[column] = displayed_width(line, cell, shown)
+    if cell.col == cell.end_col then
+      size.before[column], size.after[column] = spaces_between(line, cell.from, cell.to), 0
+    else
+      size.before[column] = spaces_between(line, cell.from, cell.col)
+      size.after[column] = spaces_between(line, cell.end_col, cell.to)
+    end
+    size.tabbed = size.tabbed or cell.text:find("\t", 1, true) ~= nil
+  end
+  return size
+end
+
+---The spaces a cell is drawn with before and after its content. An empty cell has all of them
+---before.
+---@param tbl rubric.tables.Table
+---@param size rubric.elements.tables.Size of the cell's row
+---@param column integer
+---@param widths integer[] the width of each column
+---@return integer before
+---@return integer after
+local function padding_of(tbl, size, column, widths)
+  local cell = size.row.cells[column]
+  if cell.col == cell.end_col then
+    return widths[column] + 2, 0
+  end
+  local left, right = require("rubric.tables").padding(tbl.aligns[column], widths[column] - size.widths[column])
+  return left + 1, right + 1
+end
+
+---The screen columns layout_row() adds to a row: the borders the row has no separator for and
+---the padding it lacks.
+---@param tbl rubric.tables.Table
+---@param size rubric.elements.tables.Size
+---@param widths integer[]
+---@return integer
+local function added_to(tbl, size, widths)
+  local row = size.row
+  local added = (row.leading and 0 or 1) + (row.trailing and 0 or 1)
+  for column = 1, #row.cells do
+    local before, after = padding_of(tbl, size, column, widths)
+    added = added + math.max(before - size.before[column], 0) + math.max(after - size.after[column], 0)
+  end
+  for column = #row.cells + 1, tbl.columns do
+    added = added + widths[column] + 3
+  end
+  return added
+end
+
 ---Lay out the header or a body row: a border in place of each separator (and where the row has
 ---none at its ends), each cell padded to its column's width, and empty cells for the columns the
 ---row lacks. The spaces written around a cell are its padding as far as they go: only the ones
 ---too many are hidden and the missing ones added, so a table aligned in the source gets nothing
 ---but its borders, and the row grows by no more than it needs (Neovim wraps a row by its text,
----hidden or not, and what is added to it).
+---hidden or not, and what is added to it: added_to() counts the latter).
 ---@param config rubric.config.Tables
 ---@param tbl rubric.tables.Table
----@param row rubric.tables.Row
----@param line string the text of the row
+---@param size rubric.elements.tables.Size
 ---@param widths integer[]
----@param cell_width fun(row: rubric.tables.Row, cell: rubric.tables.Cell): integer
----@return rubric.elements.tables.Layout
-local function layout_row(config, tbl, row, line, widths, cell_width)
-  ---@type rubric.elements.tables.Layout
-  local layout = { row = row.row, marks = {}, added = 0 }
-  local marks = layout.marks
+---@return rubric.elements.tables.Mark[] in placing order
+local function layout_row(config, tbl, size, widths)
+  local row = size.row
+  ---@type rubric.elements.tables.Mark[]
+  local marks = {}
   local vertical = { config.border.vertical, config.highlight }
 
   -- Inline virtual text, by column: what is added at one column is one mark, in adding order.
@@ -144,20 +245,20 @@ local function layout_row(config, tbl, row, line, widths, cell_width)
       marks[#marks + 1] = { col, { virt_text = last.chunks, virt_text_pos = "inline", right_gravity = false } }
     end
     last.chunks[#last.chunks + 1] = chunk
-    layout.added = layout.added + vim.fn.strdisplaywidth(chunk[1])
   end
-  ---Show `count` spaces for the whitespace between the columns `from` and `to`.
+  ---Show `count` spaces for the whitespace between the columns `from` and `to`, of which `usable`
+  ---can stay.
   ---@param from integer
   ---@param to integer
   ---@param count integer
-  local function pad(from, to, count)
-    -- Whitespace other than spaces (a tab) is as wide as its place makes it: all of it is hidden.
-    local kept = line:sub(from + 1, to):find("[^ ]") and 0 or math.min(to - from, count)
-    if to - kept > from then
-      marks[#marks + 1] = { from, { end_col = to - kept, conceal = "" } }
+  ---@param usable integer
+  local function pad(from, to, count, usable)
+    local stay = math.min(usable, count)
+    if to - stay > from then
+      marks[#marks + 1] = { from, { end_col = to - stay, conceal = "" } }
     end
-    if count > kept then
-      add(from, { (" "):rep(count - kept) })
+    if count > stay then
+      add(from, { (" "):rep(count - stay) })
     end
   end
 
@@ -165,16 +266,15 @@ local function layout_row(config, tbl, row, line, widths, cell_width)
     add(row.col, vertical)
   end
   for column, cell in ipairs(row.cells) do
+    local before, after = padding_of(tbl, size, column, widths)
     if cell.col == cell.end_col then
-      pad(cell.from, cell.to, widths[column] + 2)
+      pad(cell.from, cell.to, before, size.before[column])
     else
-      local extra = widths[column] - cell_width(row, cell)
-      local left, right = require("rubric.tables").padding(tbl.aligns[column], extra)
-      pad(cell.from, cell.col, left + 1)
+      pad(cell.from, cell.col, before, size.before[column])
       if row.kind == "header" then
         marks[#marks + 1] = { cell.col, { end_col = cell.end_col, hl_group = config.header_highlight } }
       end
-      pad(cell.end_col, cell.to, right + 1)
+      pad(cell.end_col, cell.to, after, size.after[column])
     end
   end
   -- A separator shows the border as the character it is concealed with, not as virtual text over
@@ -189,7 +289,7 @@ local function layout_row(config, tbl, row, line, widths, cell_width)
     add(row.end_col, { (" "):rep(widths[column] + 2) })
     add(row.end_col, vertical)
   end
-  return layout
+  return marks
 end
 
 ---The characters of `text`, each with the byte column it starts at.
@@ -213,14 +313,14 @@ end
 ---@param row rubric.tables.Row
 ---@param line string the text of the row
 ---@param widths integer[]
----@return rubric.elements.tables.Layout
+---@return rubric.elements.tables.Mark[] in placing order
+---@return integer added screen columns the marks add to the row
 local function layout_delimiter(config, row, line, widths)
   local border = config.border
   local drawn = characters(horizontal(widths, border.left, border.horizontal, border.mid, border.right))
   local written = characters(line:sub(row.col + 1))
-  ---@type rubric.elements.tables.Layout
-  local layout = { row = row.row, marks = {}, added = 0 }
-  local marks = layout.marks
+  ---@type rubric.elements.tables.Mark[]
+  local marks = {}
   for index = 1, math.min(#drawn, #written) do
     local col = row.col + written[index].col
     local end_col = written[index + 1] and row.col + written[index + 1].col or #line
@@ -237,127 +337,276 @@ local function layout_delimiter(config, row, line, widths)
       #line,
       { virt_text = { { table.concat(rest), config.highlight } }, virt_text_pos = "inline", right_gravity = false },
     }
-    layout.added = #rest
   end
-  return layout
+  return marks, math.max(#drawn - #written, 0)
 end
 
----What is kept of a table from one draw to the next: the table as read, and what measuring it
----gave. Reading and measuring take every row of the table, drawing only the rows in range.
+---What measuring all rows of a table gave.
 ---@class rubric.elements.tables.Measured
----@field signature string the inline trees the cells were measured with
----@field tbl rubric.tables.Table
 ---@field drawable boolean false: the table is left as text, whatever the window
----@field shown table<integer, rubric.elements.tables.Shown> what the other elements show, by row
+---@field sizes table<integer, rubric.elements.tables.Size> by buffer row
 ---@field widths integer[] the width of each column
 ---@field indent integer screen columns before the table
 ---@field width integer screen columns of the table as drawn, its indentation included
 ---@field flow integer the most screen columns Neovim wraps a row of the table by: its text and what is added to it
 
----The tables measured in a buffer. All are dropped when anything they were measured with
----changes: the text, the options, or what strdisplaywidth() goes by.
+---A table at one `changedtick`: as read, with the sizes of the rows that are known. All cells of the
+---other rows are parsed before the table is drawn, unless that takes longer than 'redrawtime' or
+---fails (render.lua). A cell without a tree is measured as written, and again once
+---there are more trees: the size of its row is not known until then.
+---@class rubric.elements.tables.Reading
+---@field tbl rubric.tables.Table
+---@field group string what the sizes of its rows are kept under, see group_of()
+---@field sizes table<integer, rubric.elements.tables.Size> by buffer row: the known ones
+---@field from integer|nil the first row without a known size; nil when there is none
+---@field to integer|nil the last one
+---@field measured rubric.elements.tables.Measured|nil
+---@field trees integer|nil the number of inline trees `measured` was made with
+---@field complete boolean|nil the `complete` of the context `measured` was made for
+
+---The sizes of rows, by group and kind (see sizes_key()) and by text.
+---@alias rubric.elements.tables.Sizes table<string, table<string, rubric.elements.tables.Size>>
+
+---What is kept of a buffer's tables. All is dropped when the options change, or what
+---strdisplaywidth() goes by. When the text changes the tables are read again, with the sizes the
+---rows had at the last text the tables were drawn for: older ones are dropped, so no more is kept
+---than two texts have rows.
 ---@class rubric.elements.tables.Kept
 ---@field tick integer the buffer's `changedtick`
 ---@field config rubric.Config
----@field env string see measure_env()
----@field tables table<string, rubric.elements.tables.Measured> by the row and column the table's node starts at
+---@field env string see util.width_env()
+---@field tables table<string, rubric.elements.tables.Reading> by the row and column the table's node starts at
+---@field sizes rubric.elements.tables.Sizes of the rows seen at `tick`
+---@field labels table<string, boolean>|nil the link labels defined at `tick`; nil until a row with links asks
+---@field old_sizes rubric.elements.tables.Sizes of the rows seen at the tick before
+---@field old_labels table<string, boolean>|nil the link labels `old_sizes` were measured with
+---@field old_labels_hold boolean|nil whether these are the ones defined now; nil until asked
 
 ---@type table<integer, rubric.elements.tables.Kept>
 local kept = {}
 
----The options strdisplaywidth() measures the current buffer's text by, as one string.
----@return string
-local function measure_env()
-  return table.concat({
-    vim.bo.tabstop,
-    vim.bo.vartabstop,
-    vim.o.ambiwidth,
-    tostring(vim.o.emoji),
-    vim.json.encode(vim.fn.getcellwidths()),
-  }, "|")
-end
-
----The tables measured in the context's buffer that still hold. Called with that buffer current.
----@param ctx rubric.render.Context
----@return table<string, rubric.elements.tables.Measured>
-local function kept_tables(ctx)
-  local tick, env = vim.api.nvim_buf_get_changedtick(ctx.buf), measure_env()
-  local of_buf = kept[ctx.buf]
-  if not of_buf or of_buf.tick ~= tick or of_buf.config ~= ctx.config or of_buf.env ~= env then
-    of_buf = { tick = tick, config = ctx.config, env = env, tables = {} }
-    kept[ctx.buf] = of_buf
+---What is kept of the tables of `buf` that still holds.
+---@param buf integer
+---@param config rubric.Config
+---@return rubric.elements.tables.Kept
+local function kept_of(buf, config)
+  local tick, env = vim.api.nvim_buf_get_changedtick(buf), require("rubric.util").width_env(buf)
+  local of_buf = kept[buf]
+  if of_buf and of_buf.tick == tick and of_buf.config == config and of_buf.env == env then
+    return of_buf
   end
-  return of_buf.tables
+  local holds = of_buf and of_buf.config == config and of_buf.env == env
+  of_buf = {
+    tick = tick,
+    config = config,
+    env = env,
+    tables = {},
+    sizes = {},
+    old_sizes = holds and of_buf.sizes or {},
+    old_labels = holds and of_buf.labels or nil,
+  }
+  kept[buf] = of_buf
+  return of_buf
 end
 
----Which inline trees a recorder has. All cells of a table are parsed before it is drawn, unless
----that takes longer than 'redrawtime' (render.lua): the cells left are measured as written then,
----and again once they are parsed.
----@param recorder rubric.render.Recorder
+---What the sizes of a table's rows depend on besides their text: the quotes and list items around
+---the table.
+---@param node TSNode a pipe_table
 ---@return string
-local function signature_of(recorder)
+local function group_of(node)
   local parts = {}
-  for index, node in ipairs(recorder.inline) do
-    local row, col = node:range()
-    parts[index] = row .. ":" .. col
+  local parent = node:parent()
+  while parent do
+    local kind = parent:type()
+    if kind == "block_quote" or kind == "list" or kind == "list_item" then
+      parts[#parts + 1] = kind
+    end
+    parent = parent:parent()
   end
   return table.concat(parts, " ")
 end
 
----Measure `tbl`: whether it can be drawn at all, how wide its columns are, and how wide it and
----its rows get.
----@param ctx rubric.render.Context
----@param tbl rubric.tables.Table
----@param recorder rubric.render.Recorder for the rows of `tbl`
----@return rubric.elements.tables.Measured
-local function measure(ctx, tbl, recorder)
-  ---@type rubric.elements.tables.Measured
-  local measured =
-    { signature = "", tbl = tbl, drawable = false, shown = {}, widths = {}, indent = 0, width = 0, flow = 0 }
-  if tbl.broken then
-    return measured
-  end
-  local config = ctx.config.tables
-  local lines = vim.api.nvim_buf_get_lines(ctx.buf, tbl.first, tbl.last + 1, false)
-  ---@param row rubric.tables.Row
-  ---@return string
-  local function line_of(row)
-    return lines[row.row - tbl.first + 1] or ""
-  end
+---@param group string
+---@param kind rubric.tables.RowKind
+---@return string
+local function sizes_key(group, kind)
+  return group .. ":" .. kind
+end
 
-  local shown = shown_on(recorder)
-  ---The screen columns before `row` as they are shown: with the bar of a quote and the bullet of
-  ---a list item, which may be wider or narrower than the marks they stand for.
-  ---@param row rubric.tables.Row
-  ---@return integer
-  local function indent_of(row)
-    local line = line_of(row)
-    local before = { from = 0, to = row.col, col = 0, end_col = row.col, text = line:sub(1, row.col) }
-    return displayed_width(line, before, shown[row.row])
+---Keep the size of a row with the text `line` for the next tick.
+---@param of_buf rubric.elements.tables.Kept
+---@param key string see sizes_key()
+---@param line string
+---@param size rubric.elements.tables.Size
+local function keep_size(of_buf, key, line, size)
+  local sizes = of_buf.sizes[key]
+  if not sizes then
+    sizes = {}
+    of_buf.sizes[key] = sizes
   end
+  sizes[line] = size
+end
 
-  -- Every row must start at the screen column the header does: the borders are drawn from there.
-  local indent = indent_of(tbl.rows[1])
-  for _, row in ipairs(tbl.rows) do
-    if indent_of(row) ~= indent then
-      return measured
+---The buffer a table is in, and the root of its `markdown` tree: a context, or less.
+---@alias rubric.elements.tables.Source { buf: integer, root: TSNode }
+
+---The kept size of a row with the text `line`, if it still holds.
+---@param source rubric.elements.tables.Source
+---@param of_buf rubric.elements.tables.Kept
+---@param key string see sizes_key()
+---@param line string
+---@return rubric.elements.tables.Size|nil
+local function known_size(source, of_buf, key, line)
+  local size = of_buf.sizes[key] and of_buf.sizes[key][line]
+  if size then
+    return size
+  end
+  size = of_buf.old_sizes[key] and of_buf.old_sizes[key][line]
+  if not size then
+    return nil
+  end
+  if size.linked then
+    if of_buf.old_labels_hold == nil then
+      of_buf.labels = require("rubric.elements.inline").defined_labels(source)
+      of_buf.old_labels_hold = vim.deep_equal(of_buf.labels, of_buf.old_labels)
     end
-    -- A tab in a cell's text is as wide as its place on the screen makes it, and the padding
-    -- moves it: the cell has no width to pad to.
-    for _, cell in ipairs(row.cells) do
-      if cell.text:find("\t", 1, true) then
-        return measured
+    if not of_buf.old_labels_hold then
+      return nil
+    end
+  end
+  keep_size(of_buf, key, line, size)
+  return size
+end
+
+---The table of `node`, read once per tick.
+---@param source rubric.elements.tables.Source
+---@param of_buf rubric.elements.tables.Kept
+---@param node TSNode a pipe_table
+---@return rubric.elements.tables.Reading
+local function reading_of(source, of_buf, node)
+  local start_row, start_col = node:range()
+  local place = start_row .. ":" .. start_col
+  local reading = of_buf.tables[place]
+  if reading then
+    return reading
+  end
+  local group = group_of(node)
+  -- By buffer row: read() asks for the rows in order.
+  ---@type (rubric.elements.tables.Size|false)[]
+  local found = {}
+  local tbl = require("rubric.tables").read(source.buf, node, function(kind, line)
+    local size = known_size(source, of_buf, sizes_key(group, kind), line)
+    found[#found + 1] = size or false
+    return size and size.row
+  end)
+  reading = { tbl = tbl, group = group, sizes = {} }
+  -- A broken table is left as text: its rows need no sizes.
+  if not tbl.broken then
+    for index, row in ipairs(tbl.rows) do
+      if found[index] then
+        reading.sizes[row.row] = found[index]
+      else
+        reading.from = reading.from or row.row
+        reading.to = row.row
       end
     end
   end
+  of_buf.tables[place] = reading
+  return reading
+end
 
-  ---@param row rubric.tables.Row
-  ---@param cell rubric.tables.Cell
-  ---@return integer
-  local function cell_width(row, cell)
-    return displayed_width(line_of(row), cell, shown[row.row])
+---Whether every cell of `row` with content has an inline tree. The delimiter row has none.
+---@param row rubric.tables.Row
+---@param columns integer[]|nil the columns the trees on the row start at, in order
+---@return boolean
+local function is_parsed(row, columns)
+  if row.kind == "delimiter" then
+    return true
   end
-  local widths = require("rubric.tables").widths(tbl, cell_width)
+  local index = 1
+  for _, cell in ipairs(row.cells) do
+    if cell.col < cell.end_col then
+      while columns and columns[index] and columns[index] < cell.from do
+        index = index + 1
+      end
+      -- The tree of a cell may start in the whitespace before its content.
+      if not columns or not columns[index] or columns[index] > cell.col then
+        return false
+      end
+    end
+  end
+  return true
+end
+
+---The size of each row of a table, by buffer row: the known ones, and the others measured now.
+---Those with all their cells parsed are known from then on.
+---@param ctx rubric.render.Context
+---@param of_buf rubric.elements.tables.Kept
+---@param reading rubric.elements.tables.Reading not one of a broken table
+---@param recorder rubric.render.Recorder|nil for the rows `reading.from` to `reading.to`, if any
+---@return table<integer, rubric.elements.tables.Size>
+local function sizes_of(ctx, of_buf, reading, recorder)
+  local from, to = reading.from, reading.to
+  if not recorder or not from or not to then
+    return reading.sizes
+  end
+  local lines = vim.api.nvim_buf_get_lines(ctx.buf, from, to + 1, false)
+  local shown = shown_on(recorder)
+  ---@type table<integer, rubric.elements.tables.Size>
+  local passing = {}
+  reading.from, reading.to = nil, nil
+  for _, row in ipairs(reading.tbl.rows) do
+    if not reading.sizes[row.row] then
+      local line = lines[row.row - from + 1] or ""
+      local size = size_of(row, line, shown[row.row])
+      if ctx.complete and is_parsed(row, recorder.inline_columns[row.row]) then
+        reading.sizes[row.row] = size
+        if size.linked and not of_buf.labels then
+          of_buf.labels = require("rubric.elements.inline").defined_labels(ctx)
+        end
+        if size.lasting then
+          keep_size(of_buf, sizes_key(reading.group, row.kind), line, size)
+        end
+      else
+        passing[row.row] = size
+        reading.from = reading.from or row.row
+        reading.to = row.row
+      end
+    end
+  end
+  if not reading.from then
+    return reading.sizes
+  end
+  return vim.tbl_extend("error", passing, reading.sizes)
+end
+
+---Measure a table from the sizes of its rows: whether it can be drawn at all, how wide its columns
+---are, and how wide it and its rows get.
+---@param ctx rubric.render.Context
+---@param tbl rubric.tables.Table
+---@param sizes table<integer, rubric.elements.tables.Size> by buffer row; of a broken table, none
+---@return rubric.elements.tables.Measured
+local function measure(ctx, tbl, sizes)
+  ---@type rubric.elements.tables.Measured
+  local measured = { drawable = false, sizes = sizes, widths = {}, indent = 0, width = 0, flow = 0 }
+  if tbl.broken then
+    return measured
+  end
+
+  -- Every row must start at the screen column the header does: the borders are drawn from there.
+  -- A tab in a cell's text is as wide as its place on the screen makes it, and the padding moves
+  -- it: the cell has no width to pad to.
+  local indent = sizes[tbl.first].indent
+  for _, row in ipairs(tbl.rows) do
+    local size = sizes[row.row]
+    if size.indent ~= indent or size.tabbed then
+      return measured
+    end
+  end
+
+  local widths = require("rubric.tables").widths(tbl, function(row, _, column)
+    return sizes[row.row].widths[column]
+  end)
 
   local width = indent + tbl.columns + 1
   for _, column_width in ipairs(widths) do
@@ -369,34 +618,40 @@ local function measure(ctx, tbl, recorder)
   -- screen line, though the row as drawn fits.
   local flow = 0
   for _, row in ipairs(tbl.rows) do
-    local line = line_of(row)
-    local layout = row.kind == "delimiter" and layout_delimiter(config, row, line, widths)
-      or layout_row(config, tbl, row, line, widths, cell_width)
-    local on_row = shown[row.row]
-    flow = math.max(flow, require("rubric.util").display_width(line) + layout.added + (on_row and on_row.added or 0))
+    local size = sizes[row.row]
+    local added
+    if row.kind == "delimiter" then
+      added = select(2, layout_delimiter(ctx.config.tables, row, ctx:line(row.row), widths))
+    else
+      added = added_to(tbl, size, widths)
+    end
+    flow = math.max(flow, size.flow + added)
   end
 
   measured.drawable = true
-  measured.shown, measured.widths, measured.indent, measured.width, measured.flow = shown, widths, indent, width, flow
+  measured.widths, measured.indent, measured.width, measured.flow = widths, indent, width, flow
   return measured
 end
 
----The table of `node` as measured: as kept from an earlier draw while that holds.
+---The table of a reading as measured: as kept from an earlier draw while that holds.
 ---@param ctx rubric.render.Context
----@param tables_kept table<string, rubric.elements.tables.Measured>
----@param node TSNode a pipe_table
+---@param of_buf rubric.elements.tables.Kept
+---@param reading rubric.elements.tables.Reading
 ---@return rubric.elements.tables.Measured
-local function measured_of(ctx, tables_kept, node)
-  local start_row, start_col = node:range()
-  local key = start_row .. ":" .. start_col
-  local measured = tables_kept[key]
-  local tbl = measured and measured.tbl or require("rubric.tables").read(ctx.buf, node)
-  local recorder = ctx:recorder(tbl.first, tbl.last + 1)
-  local signature = signature_of(recorder)
-  if not measured or measured.signature ~= signature then
-    measured = measure(ctx, tbl, recorder)
-    measured.signature = signature
-    tables_kept[key] = measured
+local function measured_of(ctx, of_buf, reading)
+  local measured = reading.measured
+  if measured and not reading.from then
+    return measured
+  end
+  local recorder = reading.from and reading.to and ctx:recorder(reading.from, reading.to + 1) or nil
+  local trees = recorder and #recorder.inline
+  if not measured or reading.complete ~= ctx.complete or reading.trees ~= trees then
+    measured = measure(ctx, reading.tbl, sizes_of(ctx, of_buf, reading, recorder))
+    if reading.from and reading.to and trees then
+      -- The next draw counts the trees of the rows that are left.
+      trees = #ctx:recorder(reading.from, reading.to + 1).inline
+    end
+    reading.measured, reading.trees, reading.complete = measured, trees, ctx.complete
   end
   return measured
 end
@@ -404,24 +659,26 @@ end
 ---Draw the rows of a table that are the context's, or leave the table as text: when it is
 ---malformed in a way that cannot be drawn straight, or would not fit a window that wraps.
 ---@param ctx rubric.render.Context
----@param measured rubric.elements.tables.Measured
+---@param tbl rubric.tables.Table
+---@param measured rubric.elements.tables.Measured of `tbl`
 ---@param limit integer|nil screen columns of the narrowest window that wraps the buffer's lines
-local function render_table(ctx, measured, limit)
+local function render_table(ctx, tbl, measured, limit)
   if not measured.drawable or (limit and (measured.width > limit or measured.flow > limit)) then
     return
   end
   local config = ctx.config.tables
-  local tbl, widths, shown = measured.tbl, measured.widths, measured.shown
+  local widths = measured.widths
 
   for _, row in ipairs(tbl.rows) do
     if ctx:in_range(row.row) and row.row ~= ctx.reveal then
-      local line = ctx:line(row.row)
-      local layout = row.kind == "delimiter" and layout_delimiter(config, row, line, widths)
-        or layout_row(config, tbl, row, line, widths, function(_, cell)
-          return displayed_width(line, cell, shown[row.row])
-        end)
-      for _, mark in ipairs(layout.marks) do
-        ctx:mark(layout.row, mark[1], mark[2])
+      local marks
+      if row.kind == "delimiter" then
+        marks = layout_delimiter(config, row, ctx:line(row.row), widths)
+      else
+        marks = layout_row(config, tbl, measured.sizes[row.row], widths)
+      end
+      for _, mark in ipairs(marks) do
+        ctx:mark(row.row, mark[1], mark[2])
       end
     end
   end
@@ -458,6 +715,15 @@ local function border_fits(border)
   return true
 end
 
+---Whether `tbl` has a row between `first` and `last` (exclusive). Its node may reach further.
+---@param tbl rubric.tables.Table
+---@param first integer
+---@param last integer
+---@return boolean
+local function has_row_in(tbl, first, last)
+  return tbl.first < last and tbl.last >= first
+end
+
 ---Draw the tables that have a row between `ctx.first` and `ctx.last`.
 ---@param ctx rubric.render.Context
 local function draw(ctx)
@@ -466,18 +732,18 @@ local function draw(ctx)
     return
   end
   local limit = require("rubric.util").wrap_width(ctx.buf)
-  local tables_kept = kept_tables(ctx)
+  local of_buf = kept_of(ctx.buf, ctx.config)
   for _, node in ipairs(nodes) do
-    local measured = measured_of(ctx, tables_kept, node)
-    if measured.tbl.first < ctx.last and measured.tbl.last >= ctx.first then
-      render_table(ctx, measured, limit)
+    local reading = reading_of(ctx, of_buf, node)
+    if has_row_in(reading.tbl, ctx.first, ctx.last) then
+      render_table(ctx, reading.tbl, measured_of(ctx, of_buf, reading), limit)
     end
   end
 end
 
 ---The rows whose inline elements must be parsed to draw the rows `first` to `last` (exclusive):
----these, and all rows of each table that reaches into them. The width of a column goes by the
----cells of every row, however far from the windows.
+---these, and the rows not measured yet of each table that reaches into them. The width of a column
+---goes by the cells of every row, however far from the windows.
 ---@param root TSNode root of the `markdown` tree of `buf`
 ---@param buf integer
 ---@param first integer 0-based
@@ -486,10 +752,16 @@ end
 ---@return integer last exclusive
 function M.widen(root, buf, first, last)
   local from, to = first, last
-  for _, node in ipairs(require("rubric.tables").nodes(root, buf, first, last)) do
-    local start_row, _, end_row, end_col = node:range()
-    from = math.min(from, start_row)
-    to = math.max(to, end_col > 0 and end_row + 1 or end_row)
+  local nodes = require("rubric.tables").nodes(root, buf, first, last)
+  if #nodes == 0 then
+    return from, to
+  end
+  local of_buf = kept_of(buf, require("rubric.config").get())
+  for _, node in ipairs(nodes) do
+    local reading = reading_of({ buf = buf, root = root }, of_buf, node)
+    if reading.from and reading.to and has_row_in(reading.tbl, first, last) then
+      from, to = math.min(from, reading.from), math.max(to, reading.to + 1)
+    end
   end
   return from, to
 end
