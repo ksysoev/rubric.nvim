@@ -39,14 +39,14 @@ T["reports Mermaid rendering and the diagram types it supports"] = function()
   -- The heading of the section of the check registered as "mermaid".
   expect_line(report, "mermaid ~", "")
   expect_line(report, "OK", "Mermaid diagrams are rendered as text")
-  expect_line(report, "supported diagram types:", "flowchart (flowchart, graph)")
+  expect_line(report, "supported diagram types:", "flowchart (flowchart, graph); sequence (sequenceDiagram)")
 end
 
 T["reports that Mermaid rendering is off"] = function()
   child.lua([[require("rubric").setup({ mermaid = { enabled = false } })]])
   local report = checkhealth()
   expect_line(report, "Mermaid diagrams are not rendered", "`mermaid.enabled` is false")
-  expect_line(report, "supported diagram types:", "flowchart (flowchart, graph)")
+  expect_line(report, "supported diagram types:", "flowchart (flowchart, graph); sequence (sequenceDiagram)")
 end
 
 T["reports that the regex syntax fallback for code blocks is available"] = function()

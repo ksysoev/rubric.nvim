@@ -2,8 +2,11 @@
 --- out. `render()` finds the diagram's type from its first word, parses it, lays it out and
 --- draws it, all in Lua and at once, and remembers the result until the text changes. A diagram
 --- of a type rubric does not draw, or one it cannot parse, gives a short reason instead, which
---- is logged once. A diagram type is a parser and a layout (see TYPES); the model
---- (lua/rubric/mermaid/graph.lua) and the canvas (lua/rubric/mermaid/canvas.lua) are shared.
+--- is logged once. A diagram type is a parser and a layout (see TYPES): of flowcharts
+--- (lua/rubric/mermaid/flowchart.lua, layout.lua, with the model in graph.lua) and of sequence
+--- diagrams (lua/rubric/mermaid/sequence.lua, sequence_layout.lua). The canvas
+--- (lua/rubric/mermaid/canvas.lua) and the reading of labels (lua/rubric/mermaid/text.lua) are
+--- shared.
 --- Nothing here touches a buffer: lua/rubric/elements/mermaid.lua shows the drawing. See
 --- |rubric-mermaid|.
 
@@ -36,6 +39,15 @@ M.MAX_EDGES = 100
 ---rank it spans, and nested frames are put in line round after round: hundreds of them around a
 ---few nodes take a third of a second and a canvas of over a thousand rows.
 M.MAX_SUBGRAPHS = 50
+---The largest sequence diagram that is drawn: its participants, its messages and notes together,
+---its blocks, and how deep they are nested. Its layout takes a time that grows with the items
+---times the participants, a few tens of milliseconds at these sizes, but its drawing grows with
+---both too: a row or more for every item, a column of text for every participant, and four
+---columns for every level of blocks.
+M.MAX_PARTICIPANTS = 30
+M.MAX_SEQUENCE_ITEMS = 200
+M.MAX_BLOCKS = 50
+M.MAX_BLOCK_DEPTH = 8
 
 ---The ranks that the long links of `graph` add to the layout: a link of length n crosses n - 1
 ---ranks between its ends, each a point to place like a node. A link with text is at least two
@@ -78,10 +90,34 @@ local function draw_flowchart(lines)
   return canvas
 end
 
----The diagram types rubric draws.
+---@param lines string[]
+---@return rubric.mermaid.Canvas|nil
+---@return string|nil err
+local function draw_sequence(lines)
+  local sequence, err = require("rubric.mermaid.sequence").parse(lines)
+  if not sequence then
+    return nil, err
+  end
+  local counts = sequence.counts
+  if #sequence.participants > M.MAX_PARTICIPANTS or counts.items > M.MAX_SEQUENCE_ITEMS then
+    local reason = "too large to draw (%d participants, %d messages and notes)"
+    return nil, reason:format(#sequence.participants, counts.items)
+  end
+  if counts.blocks > M.MAX_BLOCKS then
+    return nil, ("too large to draw (%d blocks)"):format(counts.blocks)
+  end
+  if counts.depth > M.MAX_BLOCK_DEPTH then
+    return nil, ("too large to draw (blocks nested %d deep)"):format(counts.depth)
+  end
+  return require("rubric.mermaid.sequence_layout").draw(sequence)
+end
+
+---The diagram types rubric draws. The first one also gets a text that is of none of them: its
+---parser words the reason.
 ---@type rubric.mermaid.Type[]
 M.TYPES = {
   { name = "flowchart", keywords = { "flowchart", "graph" }, draw = draw_flowchart },
+  { name = "sequence", keywords = { "sequenceDiagram" }, draw = draw_sequence },
 }
 
 ---Texts remembered before the cache is emptied. An edited diagram is a new text on every

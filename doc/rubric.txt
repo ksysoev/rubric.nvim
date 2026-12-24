@@ -24,8 +24,8 @@ blocks.
 
 This plugin is in early development: it renders headings, lists, checkboxes,
 block quotes, callouts, horizontal rules, code blocks, simple Mermaid
-flowcharts, tables, emphasis, inline code, links and images so far. See the
-roadmap:
+flowcharts and sequence diagrams, tables, emphasis, inline code, links and
+images so far. See the roadmap:
 https://github.com/ksysoev/rubric.nvim/issues/1
 
 Requires Neovim >= 0.11, with its bundled tree-sitter parsers `markdown` and
@@ -266,10 +266,10 @@ buffer, rendered or not; `code.enabled = false` does not take it back, so
                                                               *rubric-mermaid*
 Mermaid diagrams ~
 A fenced code block whose language is `mermaid` (in any case) and that holds
-a simple flowchart is drawn as a text diagram in place of the block: boxes,
-lines and arrowheads made of box-drawing characters. rubric parses the
-diagram and lays it out itself, in Lua: no external tool and no image
-protocol is used. This block: >markdown
+a simple flowchart or a sequence diagram is drawn as a text diagram in place
+of the block: boxes, lines and arrowheads made of box-drawing characters.
+rubric parses the diagram and lays it out itself, in Lua: no external tool
+and no image protocol is used. This block: >markdown
     ```mermaid
     flowchart TD
       A[Start] --> B[Left]
@@ -292,7 +292,7 @@ protocol is used. This block: >markdown
           │ End │
           └─────┘
 <
-Supported so far:
+Supported in a flowchart so far:
 • the diagram types `flowchart` and `graph`, in the directions `TD` and `TB`
   (top-down, also when no direction is given), `BT`, `LR` and `RL`;
 • nodes: `A` (its id is its text, in a rectangle), or its text in the
@@ -458,6 +458,95 @@ or another line. This block: >markdown
                          └──────┘
 <
 
+A sequence diagram (`sequenceDiagram`) has a box for each participant in a
+row at the top, a lifeline below each box, and the messages, notes and
+blocks from top to bottom in the order of the source. This block: >markdown
+    ```mermaid
+    sequenceDiagram
+      actor U as User
+      participant S as Shop
+      participant B as Bank
+      U->>+S: Check out
+      S->>S: Sum up
+      S->>+B: Charge
+      Note right of B: Asks the card
+      alt Paid
+        B-->>S: Receipt
+        S-->>U: Thank you
+      else Declined
+        B-->>-S: Refused
+        S--x-U: Try again
+      end
+    ```
+<shows as: >
+    ╭──────╮    ┌──────┐  ┌──────┐
+    │ User │    │ Shop │  │ Bank │
+    ╰──┬───╯    └──┬───┘  └──┬───┘
+       │           │         │
+       │ Check out │         │
+       │──────────►┃         │
+       │           ┃ Sum up  │
+       │           ┃───┐     │
+       │           ┃◄──┘     │
+       │           ┃ Charge  │
+       │           ┃────────►┃
+       │           ┃         ┃
+       │           ┃         ┃ ┌───────────────┐
+       │           ┃         ┃ │ Asks the card │
+       │           ┃         ┃ └───────────────┘
+       │           ┃         ┃
+     ┌─ alt [Paid] ────────────┐
+     │ │           ┃ Receipt ┃ │
+     │ │           ┃◄┄┄┄┄┄┄┄┄┃ │
+     │ │ Thank you ┃         ┃ │
+     │ │◄┄┄┄┄┄┄┄┄┄┄┃         ┃ │
+     ├┄ else [Declined] ┄┄┄┄┄┄┄┤
+     │ │           ┃ Refused ┃ │
+     │ │           ┃◄┄┄┄┄┄┄┄┄┃ │
+     │ │ Try again ┃         │ │
+     │ │×┄┄┄┄┄┄┄┄┄┄┃         │ │
+     └─────────────────────────┘
+       │           │         │
+<
+Supported in a sequence diagram so far:
+• participants: `participant A` and `actor A` (a box with round corners),
+  with an alias as their text (`participant A as Alice`, with `<br>` and
+  entity codes as in a flowchart). A participant that only a message, a note
+  or an activation names is added too. Their columns are in the order of
+  their declaration or first use; a participant declared again keeps its
+  column. A name may hold spaces and dashes (`Web app->>auth-db: Hi`);
+• messages, `A->>B: text`, with each arrow: `->>` (a line with a head,
+  `───►`), `-->>` (dotted, `┄┄┄►`), `->` and `-->` (without a head), `-x`
+  and `--x` (a cross, `×`), `-)` and `--)` (an open head, `>`). The text is
+  written above the line, a row for each of its lines (`<br>`), centered
+  between two neighbours, and from the sender on when other lifelines are
+  between the two, which the line passes over. A long text moves the
+  lifelines apart. The text may be empty;
+• a message of a participant to itself (`A->>A: text`): a loop to the right
+  of its lifeline, below its text;
+• activations: `activate A` and `deactivate A`, or `+` and `-` after the
+  arrow of a message (`A->>+B` activates the receiver, `B-->>-A` deactivates
+  the sender). An active participant has a thick lifeline (`┃`), from the
+  row of the message that activates it to the row of the one that
+  deactivates it, or to the end when nothing does;
+• notes: `Note left of A: text`, `Note right of A: text`, `Note over A:
+  text` and `Note over A,B: text`, which spans the lifelines from `A` to
+  `B`. A lifeline ends at a note over it and goes on below it;
+• blocks: `loop`, `alt` with `else`, `opt`, `par` with `and`, `critical`
+  with `option`, and `break`, each with a text or none, closed by `end`,
+  nested or not. A block is a frame around the lifelines its items use,
+  titled with its kind and its text in brackets (`alt [Paid]`); a dotted
+  line with the same words divides the parts of an `alt`, a `par` and a
+  `critical`. A frame's border passes over the lifelines;
+• `autonumber`, which puts a number before the text of each message after
+  it (`1. Hello`), `autonumber 10` and `autonumber 10 5`, which set the
+  number and the step, and `autonumber off`. As in Mermaid, every message
+  counts, numbered or not;
+• `;` between statements, and comment lines that start with `%%`. Keywords
+  are read in any case (`note over`, `Loop`);
+• `link`, `links`, `properties`, `details`, `accTitle` and `accDescr`
+  statements are read and left out: they draw nothing.
+
 With the cursor anywhere in the block, the whole block shows its source, as
 a code block with a band on every line and its fences. Moving out draws the
 diagram again. The diagram is virtual text: the text of the buffer is not
@@ -473,7 +562,7 @@ always stays.
 Anything rubric cannot draw stays a code block (|rubric-code|), with a short
 reason in place of the label on its opening line, whatever `code.label`
 says, for example `mermaid: line 3: invisible links are not supported yet`.
-That goes for other diagram types (`sequenceDiagram`, ...), a block that
+That goes for other diagram types (`classDiagram`, ...), a block that
 does not parse, and flowchart syntax that is not supported yet: `direction`,
 at the top or in a subgraph, other node shapes (`A>Text]`, `A[/Text/]`,
 `A[\Text\]`, `A(((Text)))`, `A(-Text-)`, `A@{ shape: ... }`), invisible
@@ -484,7 +573,12 @@ subgraph inside it, an empty subgraph, and a `%%` comment after a statement.
 A link to or from a subgraph whose other end can only be beside the frame is
 not drawn either, as its line would not reach the frame from outside: with
 `a --> x --> b` and `a`, `b` in `S`, `x --> S` gives the reason `mermaid: a
-link to a subgraph would not end at its frame`. A diagram is drawn as a
+link to a subgraph would not end at its frame`. In a sequence diagram, that
+goes for `box`, `rect`, `create` and `destroy`, `title`, `par_over`, an
+`accDescr` of several lines, bidirectional arrows (`<<->>`), participant
+types (`A@{ ... }`), a `deactivate` (or a `-`) for a participant that is not
+active, an `else`, `and` or `option` outside its kind of block, and a block
+without its `end`. A diagram is drawn as a
 whole or not at all. The reason
 is written to the log (|rubric-log|) once for each text. With
 `code.enabled = false` such a block is left as text.
@@ -521,7 +615,12 @@ ranks: a link crosses one rank for each dash, dot or equals sign more than
 the shortest link has (`---->` crosses two), and a link with text at least
 one; the reason is then `mermaid: too large to draw (links 120 ranks longer
 than the shortest)`. A diagram is laid out while the editor waits, and one
-much larger than that would take seconds.
+much larger than that would take seconds. A sequence diagram is not drawn
+with more than 30 participants or more than 200 messages and notes
+(`mermaid: too large to draw (40 participants, 12 messages and notes)`),
+with more than 50 blocks (`mermaid: too large to draw (60 blocks)`), or with
+blocks nested more than 8 deep (`mermaid: too large to draw (blocks nested 9
+deep)`): its drawing would be hundreds of columns wide or of rows long.
 
 Drawing is immediate, and a drawn diagram is kept until the text of its
 block changes. See |rubric-config-mermaid|; `:checkhealth rubric` lists the
