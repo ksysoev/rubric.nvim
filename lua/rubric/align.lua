@@ -369,34 +369,76 @@ local function write_row(buf, change)
   end
 end
 
----Put an extmark back on its text, after the rows it is on were replaced.
+---Set an extmark again from its details, as nvim_buf_get_extmarks() gives them. Of several highlight
+---groups they have one only.
 ---@param buf integer
----@param mark table the extmark before that, as nvim_buf_get_extmarks() gives it, with its details
----@param edits table<integer, rubric.align.Edit[]> what changed in the rows, by row
-local function put_back_extmark(buf, mark, edits)
-  local id, row, col, opts = mark[1], mark[2], mark[3], vim.deepcopy(mark[4])
-  local ns = opts.ns_id
-  -- An invalid mark is not shown: its text was gone before. A sign of sign_place() is no extmark to
-  -- the API.
-  if opts.invalid or opts.sign_name then
-    return
-  end
-  -- A mark that is no more was deleted by its plugin, told of the edit, or was made to go when its
-  -- text is replaced.
-  if #vim.api.nvim_buf_get_extmark_by_id(buf, ns, id, {}) == 0 then
-    return
-  end
+---@param id integer
+---@param row integer
+---@param col integer
+---@param details table
+---@param changes? table<string, any> other values for some of them
+local function set_extmark(buf, id, row, col, details, changes)
+  local opts = vim.tbl_extend("force", details, { id = id, strict = false }, changes or {})
   opts.ns_id = nil
-  opts.id, opts.strict = id, false
   if opts.virt_text_pos == "win_col" then
     -- The column (`virt_text_win_col`) says it.
     opts.virt_text_pos = nil
   end
-  if opts.end_row and opts.end_col then
-    opts.end_col = moved_col(edits[opts.end_row] or {}, opts.end_col, not opts.end_right_gravity)
+  vim.api.nvim_buf_set_extmark(buf, details.ns_id, row, col, opts)
+end
+
+---Whether an extmark is not one to put back. An invalid mark is not shown: its text is gone. A sign
+---of sign_place() is no extmark to the API.
+---@param details table
+---@return boolean
+local function is_left_out(details)
+  return details.invalid or details.sign_name ~= nil
+end
+
+---Keep an extmark that Neovim deletes when its text is replaced: it is then told from one its plugin
+---deletes. put_back_extmark() sets it as it was.
+---@param buf integer
+---@param mark table the extmark, as nvim_buf_get_extmarks() gives it, with its details
+local function hold_extmark(buf, mark)
+  local details = mark[4]
+  if details.invalidate and details.undo_restore == false and not is_left_out(details) then
+    set_extmark(buf, mark[1], mark[2], mark[3], details, { undo_restore = true })
   end
-  col = moved_col(edits[row] or {}, col, opts.right_gravity == false)
-  vim.api.nvim_buf_set_extmark(buf, ns, row, col, opts)
+end
+
+---What an extmark shows: its details without its place, and without what hold_extmark() and the edit
+---change.
+---@param details table
+---@return table
+local function shown(details)
+  local rest = vim.tbl_extend("force", {}, details)
+  rest.end_row, rest.end_col, rest.invalid, rest.undo_restore = nil, nil, nil, nil
+  return rest
+end
+
+---Put an extmark back on its text, after the rows it is on were replaced. One that its plugin deleted
+---or set anew when it was told of the edit is left as it is.
+---@param buf integer
+---@param mark table the extmark before that, as nvim_buf_get_extmarks() gives it, with its details
+---@param edits table<integer, rubric.align.Edit[]> what changed in the rows, by row
+---@param places integer[][] where the edit moves the extmarks in the rows: their start and their end
+local function put_back_extmark(buf, mark, edits, places)
+  local id, row, col, details = mark[1], mark[2], mark[3], mark[4]
+  if is_left_out(details) then
+    return
+  end
+  local now = vim.api.nvim_buf_get_extmark_by_id(buf, details.ns_id, id, { details = true })
+  local place = { now[1], now[2] }
+  local moved = vim.deep_equal(place, places[1]) or vim.deep_equal(place, places[2])
+  if not (moved or vim.deep_equal(place, { row, col })) or not vim.deep_equal(shown(now[3]), shown(details)) then
+    return
+  end
+  local end_col = details.end_col
+  if details.end_row and end_col then
+    end_col = moved_col(edits[details.end_row] or {}, end_col, not details.end_right_gravity)
+  end
+  col = moved_col(edits[row] or {}, col, details.right_gravity == false)
+  set_extmark(buf, id, row, col, details, { end_col = end_col })
 end
 
 ---The edit write_locked() makes: the arguments of nvim_buf_set_text().
@@ -440,26 +482,37 @@ local function write_block(buf, changes)
   )
   local signs = vim.fn.sign_getplaced(buf, { group = "*" })[1].signs
 
+  -- A mark that cannot be set again must not keep the others, and the cursor, from their place.
+  ---@param what string
+  ---@param set fun(...)
+  ---@param ... any
+  local function try(what, set, ...)
+    local ok, err = pcall(set, ...)
+    if not ok then
+      require("rubric.log").debug("align: buffer %d: %s not set again: %s", buf, what, err)
+    end
+  end
+  for _, mark in ipairs(extmarks) do
+    try("extmark", hold_extmark, buf, mark)
+  end
+
   -- The number of lines stays, so the marks need no moving: Neovim would drop those of replaced lines.
   locked_edit = { buf, first, 0, last, last_len, lines }
   api.nvim_cmd({ cmd = "lua", args = { "require('rubric.align').write_locked()" }, mods = { lockmarks = true } }, {})
 
-  -- A mark that cannot be put back must not keep the others, and the cursor, from their place.
-  ---@param what string
-  ---@param put_back fun(...)
-  ---@param ... any
-  local function try(what, put_back, ...)
-    local ok, err = pcall(put_back, ...)
-    if not ok then
-      require("rubric.log").debug("align: buffer %d: %s not put back: %s", buf, what, err)
-    end
+  ---The edit deletes the signs: one that is there was placed again by its plugin.
+  ---@param sign table
+  ---@return boolean
+  local function is_placed(sign)
+    return #vim.fn.sign_getplaced(buf, { group = sign.group, id = sign.id })[1].signs > 0
   end
+  local places = { { first, 0 }, { last, #lines[#lines] } }
   for _, mark in ipairs(extmarks) do
-    try("extmark", put_back_extmark, buf, mark, edits)
+    try("extmark", put_back_extmark, buf, mark, edits, places)
   end
   for _, sign in ipairs(signs) do
     -- The sign of an extmark has no name.
-    if sign.name ~= "" and sign.lnum > first and sign.lnum <= last + 1 then
+    if sign.name ~= "" and sign.lnum > first and sign.lnum <= last + 1 and not is_placed(sign) then
       local opts = { lnum = sign.lnum, priority = sign.priority }
       -- It fails when the sign is defined no more.
       try("sign", vim.fn.sign_place, sign.id, sign.group, sign.name, buf, opts)

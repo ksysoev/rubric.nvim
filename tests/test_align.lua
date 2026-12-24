@@ -1012,6 +1012,44 @@ T["long table"]["does not bring back the marks a plugin deletes when the text ch
   eq(marked_text(), {})
 end
 
+T["long table"]["keeps the marks that go when their text is replaced"] = function()
+  open(long_table(100))
+  child.lua([[
+    _G.ns = vim.api.nvim_create_namespace("test")
+    local opts = { id = 1, end_row = 8, end_col = 7, hl_group = "Error", invalidate = true, undo_restore = false }
+    vim.api.nvim_buf_set_extmark(0, _G.ns, 8, 2, opts)
+  ]])
+  child.cmd("Rubric table align")
+  eq(marked_text(), { ["1"] = { 8, "row 7" } })
+  eq(child.lua_get("vim.api.nvim_buf_get_extmark_by_id(0, _G.ns, 1, { details = true })[3].undo_restore"), false)
+end
+
+T["long table"]["leaves the marks a plugin sets when the text changes"] = function()
+  open(long_table(100))
+  child.lua([[
+    _G.ns = vim.api.nvim_create_namespace("test")
+    vim.fn.sign_define("TestSign", { text = "S" })
+    local function set(buf, row, text)
+      -- The first mark moves, the second one shows another text at the same place.
+      vim.api.nvim_buf_set_extmark(buf, _G.ns, row, 0, { id = 1, virt_text = { { "same" } } })
+      vim.api.nvim_buf_set_extmark(buf, _G.ns, 30, 0, { id = 2, virt_text = { { text } } })
+      vim.fn.sign_place(3, "", "TestSign", buf, { lnum = row })
+    end
+    set(vim.api.nvim_get_current_buf(), 20, "old")
+    vim.api.nvim_buf_attach(0, false, { on_lines = function(_, buf) set(buf, 25, "new") end })
+  ]])
+  child.cmd("Rubric table align")
+  local found = child.lua([[
+    local found = {}
+    for _, mark in ipairs(vim.api.nvim_buf_get_extmarks(0, _G.ns, 0, -1, { details = true })) do
+      found[mark[1] ] = { mark[2], mark[4].virt_text[1][1] }
+    end
+    found[3] = vim.fn.sign_getplaced(0, { group = "" })[1].signs[1].lnum
+    return found
+  ]])
+  eq(found, { { 25, "same" }, { 30, "new" }, 25 })
+end
+
 T["long table"]["is aligned when a sign on it is defined no more"] = function()
   open(long_table(100))
   child.lua([[
