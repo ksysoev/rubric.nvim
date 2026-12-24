@@ -27,8 +27,9 @@
 --- line; the ranks where a cluster starts or ends have a band for the top or the bottom of its
 --- frame. So a frame holds its own boxes, and no box, label or point of an edge between other
 --- nodes. The frames are drawn first, and lines pass over their borders. An edge to or from a
---- subgraph is laid out as one to or from a node in it, and ends at the frame when its other end
---- is in a rank the subgraph does not span.
+--- subgraph is laid out as one to or from a node in it, and its line is cut where it meets the
+--- frame, so it ends at the frame; one whose other end is in a rank the subgraph spans, beside the
+--- frame, is not drawn.
 
 local Canvas = require("rubric.mermaid.canvas")
 local Graph = require("rubric.mermaid.graph")
@@ -55,6 +56,7 @@ local M = {}
 ---@field cluster? rubric.mermaid.layout.Cluster the cluster a node is a member of, or a point is inside; nil at the top
 ---@field border? rubric.mermaid.layout.Cluster the cluster a border item is a side of
 ---@field side? "left"|"right" the side of its cluster's block a border item is on
+---@field cut? boolean a point inside the frame a line is cut short at, which is not drawn (see split_edges())
 
 ---A subgraph as it is laid out.
 ---@class rubric.mermaid.layout.Cluster
@@ -87,7 +89,6 @@ local M = {}
 ---@field label? string[] the lines of the edge's label
 ---@field upper_clip? rubric.mermaid.layout.Cluster the cluster `from` stands for, when the edge's end there is a subgraph
 ---@field lower_clip? rubric.mermaid.layout.Cluster the cluster `to` stands for
----@field shared? boolean another edge joins the same two vertices: its line must end at a frame to be told apart
 
 ---The part of an edge between two neighbouring ranks.
 ---@class rubric.mermaid.layout.Segment
@@ -95,8 +96,8 @@ local M = {}
 ---@field lower rubric.mermaid.layout.Vertex the end in the higher rank
 ---@field reversed boolean it points at `upper`
 ---@field line rubric.mermaid.Line
----@field upper_head? rubric.mermaid.Head the head of its edge at the upper end, drawn when that end is a node
----@field lower_head? rubric.mermaid.Head the head of its edge at the lower end, drawn when that end is a node
+---@field upper_head? rubric.mermaid.Head the head of its edge at the upper end, drawn when that end is a node or a frame
+---@field lower_head? rubric.mermaid.Head the head of its edge at the lower end, drawn when that end is a node or a frame
 ---@field upper_clip? rubric.mermaid.layout.Cluster the cluster whose frame the line ends at instead of its upper vertex
 ---@field lower_clip? rubric.mermaid.layout.Cluster the cluster whose frame the line ends at instead of its lower vertex
 
@@ -107,8 +108,8 @@ local M = {}
 ---@field group integer its number among all the nets: the canvas group of its lines
 ---@field reversed boolean its edges point at the upper ends
 ---@field line rubric.mermaid.Line
----@field upper_head? rubric.mermaid.Head the head at its upper ends that are nodes
----@field lower_head? rubric.mermaid.Head the head at its lower ends that are nodes
+---@field upper_head? rubric.mermaid.Head the head at its upper ends that are nodes or frames
+---@field lower_head? rubric.mermaid.Head the head at its lower ends that are nodes or frames
 ---@field uppers rubric.mermaid.layout.Port[]
 ---@field lowers rubric.mermaid.layout.Port[]
 
@@ -287,6 +288,15 @@ local function stand_ins(graph, ids, subgraph, way)
   return vim.list_extend(first, rest)
 end
 
+---Turn `edge` around: its ends change places, and it points the other way.
+---@param edge rubric.mermaid.layout.Edge
+local function turn(edge)
+  edge.reversed = not edge.reversed
+  edge.from, edge.to = edge.to, edge.from
+  edge.upper_head, edge.lower_head = edge.lower_head, edge.upper_head
+  edge.upper_clip, edge.lower_clip = edge.lower_clip, edge.upper_clip
+end
+
 ---The edges of `graph` between vertex ids, the ones that close a cycle turned around: found
 ---as the edges that lead back to a node still being visited, walking from the nodes in source
 ---order. An end that is a subgraph is laid out as one of its nodes (see stand_ins()), one that no
@@ -307,8 +317,8 @@ local function orient(graph, by_subgraph)
     ids[node.id] = index
   end
   -- The pairs of vertices an edge joins already: an edge to a subgraph takes another pair when it
-  -- can. Its line is cut short at the frame when it leaves the subgraph's ranks, so it is still
-  -- told apart from the other edge's.
+  -- can. Its line is cut short at the frame (see split_edges()), so it is still told apart from
+  -- the other edge's.
   ---@type table<string, boolean>
   local joined = {}
   local function pair(a, b)
@@ -326,7 +336,6 @@ local function orient(graph, by_subgraph)
   for index, edge in ipairs(graph.edges) do
     local from, to = ids[edge.from], ids[edge.to]
     local from_subgraph, to_subgraph = graph:subgraph(edge.from), graph:subgraph(edge.to)
-    local shared = nil
     if from_subgraph or to_subgraph then
       local froms = from_subgraph and stand_ins(graph, ids, from_subgraph, "out") or { from }
       local tos = to_subgraph and stand_ins(graph, ids, to_subgraph, "in") or { to }
@@ -339,7 +348,6 @@ local function orient(graph, by_subgraph)
           end
         end
       end
-      shared = not found
       joined[pair(from, to)] = true
     end
     edges[index] = {
@@ -354,7 +362,6 @@ local function orient(graph, by_subgraph)
       label = edge.label,
       upper_clip = from_subgraph and by_subgraph[from_subgraph],
       lower_clip = to_subgraph and by_subgraph[to_subgraph],
-      shared = shared,
     }
     leaving[from] = leaving[from] or {}
     table.insert(leaving[from], edges[index])
@@ -379,9 +386,8 @@ local function orient(graph, by_subgraph)
   end
   for _, edge in ipairs(edges) do
     if edge.reversed then
-      edge.from, edge.to = edge.to, edge.from
-      edge.upper_head, edge.lower_head = edge.lower_head, edge.upper_head
-      edge.upper_clip, edge.lower_clip = edge.lower_clip, edge.upper_clip
+      edge.reversed = false
+      turn(edge)
     end
   end
   return vertices, edges
@@ -390,22 +396,103 @@ end
 ---Give every vertex its rank: the highest rank that points at it plus the length of that edge,
 ---one for most edges. A vertex nothing points at then moves next to the first one it points at,
 ---so its edges are short.
----@param vertices rubric.mermaid.layout.Vertex[]
----@param edges rubric.mermaid.layout.Edge[] without cycles
+---
+---An edge to or from a subgraph keeps its other end out of the ranks the subgraph spans: after
+---all of the subgraph's nodes for an edge from it, before them for one to it, so that its line can
+---be cut at the frame (see split_edges()). It does so through two gates of the subgraph's
+---cluster, ranked like vertices: one that every node in it points at (its exit) and one that
+---points at every node in it (its entry), both at no distance. These edges are taken after the
+---others, in source order: one that would close a cycle through a gate is turned around when
+---that closes none, as a frame can only be after or before the other end, not both. One that
+---closes a cycle either way keeps only the rank of its own vertices, and the layout gives up on it.
+---@param vertices rubric.mermaid.layout.Vertex[] the vertices of the nodes
+---@param edges rubric.mermaid.layout.Edge[] without cycles; an edge to or from a subgraph may be turned around
 local function assign_ranks(vertices, edges)
-  local waiting, entering = {}, {}
-  ---@type table<integer, rubric.mermaid.layout.Edge[]>
+  local count = #vertices
+  local ranks, waiting, entering = {}, {}, {}
+  ---@type table<integer, { to: integer, length: integer }[]>
   local leaving = {}
-  for id = 1, #vertices do
-    waiting[id], leaving[id], entering[id] = 0, {}, 0
+  for id = 1, count do
+    ranks[id], waiting[id], leaving[id], entering[id] = 1, 0, {}, 0
+  end
+  local function link(from, to, length)
+    waiting[to] = waiting[to] + 1
+    entering[to] = entering[to] + 1
+    table.insert(leaving[from], { to = to, length = length })
   end
   for _, edge in ipairs(edges) do
-    waiting[edge.to] = waiting[edge.to] + 1
-    entering[edge.to] = entering[edge.to] + 1
-    table.insert(leaving[edge.from], edge)
+    if not edge.upper_clip and not edge.lower_clip then
+      link(edge.from, edge.to, edge.length)
+    end
+  end
+  ---@type table<rubric.mermaid.layout.Cluster, table<"exit"|"entry", integer>>
+  local gates = {}
+  ---@param cluster rubric.mermaid.layout.Cluster
+  ---@param way "exit"|"entry"
+  ---@return integer
+  local function gate(cluster, way)
+    gates[cluster] = gates[cluster] or {}
+    if not gates[cluster][way] then
+      count = count + 1
+      ranks[count], waiting[count], leaving[count], entering[count] = 1, 0, {}, 0
+      gates[cluster][way] = count
+      for id, vertex in ipairs(vertices) do
+        if inside(vertex.cluster, cluster) then
+          if way == "exit" then
+            link(id, count, 0)
+          else
+            link(count, id, 0)
+          end
+        end
+      end
+    end
+    return gates[cluster][way]
+  end
+  ---Whether a path leads from `from` to `to`.
+  local function reaches(from, to)
+    local seen, stack = { [from] = true }, { from }
+    while #stack > 0 do
+      local id = table.remove(stack)
+      if id == to then
+        return true
+      end
+      for _, next in ipairs(leaving[id]) do
+        if not seen[next.to] then
+          seen[next.to] = true
+          stack[#stack + 1] = next.to
+        end
+      end
+    end
+    return false
+  end
+  ---Link the ends of `edge` through the gates of its clusters, unless that closes a cycle.
+  ---@param edge rubric.mermaid.layout.Edge
+  ---@return boolean linked
+  local function link_gates(edge)
+    local from = edge.upper_clip and gate(edge.upper_clip, "exit") or edge.from
+    local to = edge.lower_clip and gate(edge.lower_clip, "entry") or edge.to
+    if reaches(to, from) then
+      return false
+    end
+    link(from, to, edge.length)
+    return true
+  end
+  for _, edge in ipairs(edges) do
+    if edge.upper_clip or edge.lower_clip then
+      if not link_gates(edge) then
+        turn(edge)
+        if not link_gates(edge) then
+          -- The other edges hold no cycle, so one way at least closes none.
+          if reaches(edge.to, edge.from) then
+            turn(edge)
+          end
+          link(edge.from, edge.to, edge.length)
+        end
+      end
+    end
   end
   local ready = {}
-  for id = 1, #vertices do
+  for id = 1, count do
     if waiting[id] == 0 then
       ready[#ready + 1] = id
     end
@@ -414,23 +501,24 @@ local function assign_ranks(vertices, edges)
   while done < #ready do
     done = done + 1
     local id = ready[done]
-    for _, edge in ipairs(leaving[id]) do
-      local to = edge.to
-      vertices[to].rank = math.max(vertices[to].rank, vertices[id].rank + edge.length)
+    for _, next in ipairs(leaving[id]) do
+      local to = next.to
+      ranks[to] = math.max(ranks[to], ranks[id] + next.length)
       waiting[to] = waiting[to] - 1
       if waiting[to] == 0 then
         ready[#ready + 1] = to
       end
     end
   end
-  for id, vertex in ipairs(vertices) do
+  for id = 1, #vertices do
     if entering[id] == 0 and #leaving[id] > 0 then
       local nearest = math.huge
-      for _, edge in ipairs(leaving[id]) do
-        nearest = math.min(nearest, vertices[edge.to].rank - edge.length)
+      for _, next in ipairs(leaving[id]) do
+        nearest = math.min(nearest, ranks[next.to] - next.length)
       end
-      vertex.rank = nearest
+      ranks[id] = nearest
     end
+    vertices[id].rank = ranks[id]
   end
 end
 
@@ -460,11 +548,18 @@ end
 
 ---Cut every edge into segments between neighbouring ranks, with a new vertex in each rank the
 ---edge passes. The label of an edge is on the vertex in its middle rank. The points of an edge
----are inside the innermost cluster that holds both its ends. An end that stands for a subgraph
----is cut short at the subgraph's frame when the segment leaves the ranks the subgraph spans.
+---are inside the innermost cluster that holds both its ends.
+---
+---An end that stands for a subgraph is laid out at one of its nodes, but its line must read as
+---ending at the frame: it is cut where it first meets the frame on its way from the other end.
+---So the line only covers the ranks after the last one the subgraph spans (before the first, at
+---the lower end), and starts from the node there or, when the node is in an earlier rank, from a
+---point of the subgraph's own in its last rank, which is not drawn: only the segment that leaves
+---it is, from one cell outside the frame. When the other end is in a rank the subgraph spans, the
+---line cannot meet the frame from outside its ranks, and the edge cannot be drawn.
 ---@param vertices rubric.mermaid.layout.Vertex[] the new vertices are added to it
 ---@param edges rubric.mermaid.layout.Edge[]
----@return rubric.mermaid.layout.Segment[][]|nil gaps the segments after each rank, by rank; nil for an edge that would be drawn on another one
+---@return rubric.mermaid.layout.Segment[][]|nil gaps the segments after each rank, by rank; nil for an edge that cannot be drawn
 ---@return string|nil err
 local function split_edges(vertices, edges)
   local last_rank = 1
@@ -476,43 +571,61 @@ local function split_edges(vertices, edges)
   for rank = 1, last_rank - 1 do
     gaps[rank] = {}
   end
+  ---A point of `edge` in `rank`, inside `cluster`.
+  ---@param edge rubric.mermaid.layout.Edge
+  ---@param rank integer
+  ---@param cluster rubric.mermaid.layout.Cluster|nil
+  ---@return rubric.mermaid.layout.Vertex
+  local function new_point(edge, rank, cluster)
+    local point = new_vertex(nil, #vertices + 1)
+    point.rank = rank
+    point.line = edge.line
+    point.cluster = cluster
+    vertices[#vertices + 1] = point
+    return point
+  end
   for _, edge in ipairs(edges) do
     local first, last = vertices[edge.from], vertices[edge.to]
-    local upper = first
+    local upper_clip, lower_clip = edge.upper_clip, edge.lower_clip
+    -- The ranks the line is drawn over, from the frames at its ends.
+    local top = upper_clip and upper_clip.last or first.rank
+    local bottom = lower_clip and lower_clip.first or last.rank
+    -- The ranking keeps a rank between the two for a label when it can (see assign_ranks()).
+    if top >= bottom or (edge.label and bottom - top < 2) then
+      return nil, "a link to a subgraph would not end at its frame"
+    end
+    local middle = math.floor((top + bottom) / 2)
+    local head, tail = first, last
+    if top > first.rank then
+      head = new_point(edge, top, upper_clip)
+      head.cut = true
+    end
+    if bottom < last.rank then
+      tail = new_point(edge, bottom, lower_clip)
+      tail.cut = true
+    end
     local cluster = common_cluster(first.cluster, last.cluster)
-    local clipped = false
+    local upper = head
     ---@param lower rubric.mermaid.layout.Vertex
     local function add(lower)
-      local upper_clip, lower_clip = edge.upper_clip, edge.lower_clip
-      ---@type rubric.mermaid.layout.Segment
-      local segment = {
+      table.insert(gaps[lower.rank - 1], {
         upper = upper,
         lower = lower,
         reversed = edge.reversed,
         line = edge.line,
         upper_head = edge.upper_head,
         lower_head = edge.lower_head,
-        upper_clip = upper == first and upper_clip and lower.rank > upper_clip.last and upper_clip or nil,
-        lower_clip = lower == last and lower_clip and upper.rank < lower_clip.first and lower_clip or nil,
-      }
-      clipped = clipped or segment.upper_clip ~= nil or segment.lower_clip ~= nil
-      table.insert(gaps[lower.rank - 1], segment)
+        upper_clip = upper == head and upper_clip or nil,
+        lower_clip = lower == tail and lower_clip or nil,
+      })
+      upper = lower
     end
-    local middle = math.floor((first.rank + last.rank) / 2)
-    for rank = first.rank + 1, last.rank - 1 do
-      local point = new_vertex(nil, #vertices + 1)
-      point.rank = rank
-      point.line = edge.line
-      point.cluster = cluster
+    for rank = top + 1, bottom - 1 do
+      local point = new_point(edge, rank, cluster)
       point.label = rank == middle and edge.label or nil
-      vertices[#vertices + 1] = point
       add(point)
-      upper = point
     end
-    add(last)
-    if edge.shared and not clipped then
-      return nil, "a link to a subgraph would be drawn on another link"
-    end
+    add(tail)
   end
   return gaps
 end
@@ -2111,16 +2224,16 @@ function Pen:frame(cluster)
   return { id = cluster.subgraph.id, x = x, y = y, width = width, height = height }
 end
 
----Draw the heads of a net: next to the boxes at its ends that have one.
+---Draw the heads of a net: next to the boxes and the frames at its ends that have one.
 ---@param net rubric.mermaid.layout.Net
 function Pen:arrows(net)
   for _, port in ipairs(net.upper_head and net.uppers or {}) do
-    if port.vertex.node then
+    if port.vertex.node or port.clip then
       self:arrow(upper_end(port), column(port), true, net.upper_head)
     end
   end
   for _, port in ipairs(net.lower_head and net.lowers or {}) do
-    if port.vertex.node then
+    if port.vertex.node or port.clip then
       self:arrow(lower_end(port), column(port), false, net.lower_head)
     end
   end
@@ -2195,7 +2308,7 @@ function M.draw(graph)
   for _, vertex in ipairs(vertices) do
     if vertex.node then
       boxes[#boxes + 1] = pen:box(vertex)
-    elseif not vertex.border then
+    elseif not vertex.border and not vertex.cut then
       -- Through the port of the point, which is in the middle of a label.
       local c = column(vertex.up[1])
       pen:line(vertex.m, c, vertex.m + vertex.msize - 1, c, nil, vertex.line)

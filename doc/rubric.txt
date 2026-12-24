@@ -375,11 +375,12 @@ A subgraph is drawn as a frame with its title on its top side, around the
 boxes of its nodes and the frames of the subgraphs nested in it, a blank
 cell from each, and around nothing else: no other box, and no label of a
 link between nodes outside it. Lines pass over the border of a frame. A link
-to or from a subgraph is laid out as a link to or from one of its nodes, and
-its line ends at the frame, with its head next to it or joining it without
-one, when it comes from a rank the subgraph does not span; else it goes on
-to that node. Where lines cross the top side of a frame, its title goes
-after them when it does not fit before them. This block: >markdown
+to or from a subgraph always ends at the frame, with its head next to it or
+joining it without one: its other end is put after all the nodes of the
+subgraph (before them, for a link to it, or when a link closes a cycle and
+points back), and its line is cut where it meets the frame. Where lines
+cross the top side of a frame, its title goes after them when it does not
+fit before them. This block: >markdown
     ```mermaid
     flowchart TD
       A[Start] --> B
@@ -475,9 +476,11 @@ links (`~~~`), edge ids (`e1@-->`), markdown strings (quoted text in
 backticks), front matter, self-loops (`A --> A`), two links of different
 kinds between the same two nodes, a link between a subgraph and a node or a
 subgraph inside it, an empty subgraph, and a `%%` comment after a statement.
-A link to a subgraph whose every node is linked to the other end already,
-and that would go on to one of them, is not drawn either: its line would be
-another link's. A diagram is drawn as a whole or not at all. The reason
+A link to or from a subgraph whose other end can only be beside the frame is
+not drawn either, as its line would not reach the frame from outside: with
+`a --> x --> b` and `a`, `b` in `S`, `x --> S` gives the reason `mermaid: a
+link to a subgraph would not end at its frame`. A diagram is drawn as a
+whole or not at all. The reason
 is written to the log (|rubric-log|) once for each text. With
 `code.enabled = false` such a block is left as text.
 
@@ -506,12 +509,13 @@ which is logged once.
 
 A diagram of more than 100 nodes or more than 100 edges is not drawn: it
 stays a code block with the reason `mermaid: too large to draw (120 nodes,
-90 edges)`. Nor is one whose long links together cross more than 100 ranks:
-a link crosses one rank for each dash, dot or equals sign more than the
-shortest link has (`---->` crosses two), and a link with text at least one;
-the reason is then `mermaid: too large to draw (links 120 ranks longer than
-the shortest)`. A diagram is laid out while the editor waits, and one much
-larger than that would take seconds.
+90 edges)`, nor one of more than 50 subgraphs (`mermaid: too large to draw
+(60 subgraphs)`). Nor is one whose long links together cross more than 100
+ranks: a link crosses one rank for each dash, dot or equals sign more than
+the shortest link has (`---->` crosses two), and a link with text at least
+one; the reason is then `mermaid: too large to draw (links 120 ranks longer
+than the shortest)`. A diagram is laid out while the editor waits, and one
+much larger than that would take seconds.
 
 Drawing is immediate, and a drawn diagram is kept until the text of its
 block changes. See |rubric-config-mermaid|; `:checkhealth rubric` lists the

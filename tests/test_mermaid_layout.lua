@@ -1738,12 +1738,107 @@ T["subgraphs"]["are reported as the frames drawn, in the order of the subgraphs"
 end
 
 T["subgraphs"]["are not drawn when a link to one would be drawn on another link"] = function()
-  -- Both nodes of `one` are joined to `x` already, and `x` is in a rank of `one`: the line of the
-  -- link to `one` goes on into the frame, on the line of another link.
+  -- Both nodes of `one` are joined to `x` already, and `x` is in a rank of `one`, between `a` and
+  -- `b`: the line of the link to `one` cannot reach the frame from outside its ranks, and would
+  -- go on into the frame, on the line of another link.
   local source = "graph TD\nsubgraph one\n  a\n  b\nend\na --> x --> b\nx --> one"
   local graph = assert(flowchart.parse(vim.split(source, "\n", { plain = true })))
-  eq({ layout.draw(graph) }, { nil, "a link to a subgraph would be drawn on another link" })
-  eq({ mermaid.render(source) }, { nil, "a link to a subgraph would be drawn on another link" })
+  eq({ layout.draw(graph) }, { nil, "a link to a subgraph would not end at its frame" })
+  eq({ mermaid.render(source) }, { nil, "a link to a subgraph would not end at its frame" })
+end
+
+-- Check `source` drawn in each direction: `{direction}` in it is replaced.
+local function each_direction(source, check_one)
+  for _, direction in ipairs({ "TD", "BT", "LR", "RL" }) do
+    check_one(direction, (source:gsub("{direction}", direction)))
+  end
+end
+
+T["subgraphs"]["cut a long or turned link at the frame, not at the node it is laid out from"] = function()
+  -- `c --> S` closes a cycle and is laid out from `a`, in the first rank of `S`: its line is cut
+  -- where it meets the bottom of the frame, and does not go on to `a`.
+  local source = "flowchart {direction}\nsubgraph S\n  a --> b\nend\nS --> c\nc --> S"
+  expect_drawing((source:gsub("{direction}", "TD")), {
+    "┌─ S ──────┐",
+    "│          │",
+    "│ ┌───┐    │",
+    "│ │ a │    │",
+    "│ └─┬─┘    │",
+    "│   │      │",
+    "│   ▼      │",
+    "│ ┌───┐    │",
+    "│ │ b │    │",
+    "│ └───┘    │",
+    "│          │",
+    "└───┬──────┘",
+    "    │    ▲",
+    "    │ ┌──┘",
+    "    ▼ │",
+    " ┌────┴┐",
+    " │  c  │",
+    " └─────┘",
+  })
+  expect_drawing((source:gsub("{direction}", "LR")), {
+    "┌─ S ───────────┐",
+    "│               │",
+    "│ ┌───┐   ┌───┐ │   ┌───┐",
+    "│ │ a ├──►│ b │ ├──►│ c │",
+    "│ └───┘   └───┘ │ ┌─┤   │",
+    "│               │ │ └───┘",
+    "│               │◄┘",
+    "│               │",
+    "└───────────────┘",
+  })
+  each_direction(source, function(direction, text)
+    local graph = assert(flowchart.parse(vim.split(text, "\n", { plain = true })))
+    eq({ direction, check.problem(graph) }, { direction, nil })
+  end)
+end
+
+T["subgraphs"]["put a node that a subgraph links to and that links into it before the frame"] = function()
+  -- `c` is after `S` for `S --> c` and before `b` for `c --> b`: it goes before the frame, and
+  -- `S --> c` points back at it from the top of the frame.
+  local source = "flowchart {direction}\nsubgraph S\n  a --> b\nend\nS --> c\nc --> b"
+  expect_drawing((source:gsub("{direction}", "TD")), {
+    " ┌─────┐",
+    " │  c  │",
+    " └────┬┘",
+    "    ▲ │",
+    "    │ └──────┐",
+    "    │        │",
+    "┌───┴─ S ─┐  │",
+    "│         │  │",
+    "│ ┌───┐   │  │",
+    "│ │ a │   │  │",
+    "│ └─┬─┘   │  │",
+    "│   ├────────┘",
+    "│   ▼     │",
+    "│ ┌───┐   │",
+    "│ │ b │   │",
+    "│ └───┘   │",
+    "│         │",
+    "└─────────┘",
+  })
+  each_direction(source, function(direction, text)
+    local graph = assert(flowchart.parse(vim.split(text, "\n", { plain = true })))
+    eq({ direction, check.problem(graph) }, { direction, nil })
+  end)
+end
+
+T["subgraphs"]["are not drawn when a link to one must end beside its frame"] = function()
+  -- `x` is after `a` and before `b`, so in a rank of `S`: no line from it meets the frame from
+  -- outside its ranks.
+  local source = "flowchart {direction}\nsubgraph S\n  a\n  b\nend\na --> x --> b\n{link}"
+  for _, link in ipairs({ "x --> S", "S --> x", "x -- text --> S" }) do
+    each_direction((source:gsub("{link}", link)), function(direction, text)
+      eq({ direction, link, mermaid.render(text) }, {
+        direction,
+        link,
+        nil,
+        "a link to a subgraph would not end at its frame",
+      })
+    end)
+  end
 end
 
 T["canvas"] = MiniTest.new_set()
@@ -2257,9 +2352,9 @@ for _, direction in ipairs({ "TB", "BT", "LR", "RL" }) do
     for _ = 1, 150 do
       local graph = clustered_graph(random, direction)
       local found = problem(graph)
-      -- The one graph a layout gives up on (see "subgraphs"): a link to a subgraph whose nodes
-      -- are all joined to its other end already.
-      if found ~= "the graph is not drawn: a link to a subgraph would be drawn on another link" then
+      -- The graphs the layout gives up on (see "subgraphs"): a link to a subgraph whose other end
+      -- must be beside the frame, as for `S --> c` with `a --> c --> b`, `a` and `b` in `S`.
+      if found ~= "the graph is not drawn: a link to a subgraph would not end at its frame" then
         drawn = drawn + 1
         if found then
           local canvas = layout.draw(graph)
@@ -2509,6 +2604,26 @@ T["render()"]["does not draw a graph with too many nodes or edges"] = function()
   eq({ mermaid.render(source) }, { nil, "too large to draw (30 nodes, 101 edges)" })
   -- Logged like any other reason: once for the text.
   eq(#log_lines(), before + 1)
+end
+
+T["render()"]["does not draw a graph with too many subgraphs"] = function()
+  eq(mermaid.MAX_SUBGRAPHS, 50)
+  -- Nested around one link: each frame adds its sides to every rank it spans.
+  local function nested(count)
+    local lines = { "graph TD" }
+    for index = 1, count do
+      lines[#lines + 1] = "subgraph S" .. index
+    end
+    lines[#lines + 1] = "a --> b"
+    for _ = 1, count do
+      lines[#lines + 1] = "end"
+    end
+    return table.concat(lines, "\n")
+  end
+  local diagram, err = mermaid.render(nested(mermaid.MAX_SUBGRAPHS))
+  assert(diagram, err)
+  eq({ mermaid.render(nested(mermaid.MAX_SUBGRAPHS + 1)) }, { nil, "too large to draw (51 subgraphs)" })
+  eq({ mermaid.render(nested(400)) }, { nil, "too large to draw (400 subgraphs)" })
 end
 
 T["render()"]["does not draw a graph whose links cross too many ranks"] = function()

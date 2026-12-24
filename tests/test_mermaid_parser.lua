@@ -210,6 +210,14 @@ T["nodes"]["skip a class after them"] = function()
   eq(err_of("graph TD\nA::: --> B"), 'line 2: cannot parse "::: --> B"')
 end
 
+T["nodes"]["skip a class right before a link, leaving the link its dashes"] = function()
+  eq(parse("graph TD\nA:::foo-->B").edges, { "A>B" })
+  eq(parse("graph TD\nA[x]:::foo-.->B").edges, { "A>B line=dotted" })
+  eq(parse("graph TD\nA:::my-class---B").edges, { "A>B head=none" })
+  eq(parse("graph TD\nA:::foo==>B:::bar-2--xC").edges, { "A>B line=thick", "B>C head=cross" })
+  eq(parse("graph TD\nA:::foo-- text -->B").edges, { "A>B label=text" })
+end
+
 T["nodes"]["may be named like a keyword when a link follows"] = function()
   eq(parse("graph TD\nstyle --> B").edges, { "style>B" })
   eq(parse("graph TD\nending --> classy").nodes, { "ending=ending", "classy=classy" })

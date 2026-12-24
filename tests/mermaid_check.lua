@@ -466,74 +466,13 @@ local function frame_problem(graph, canvas, boxes, frames, labels)
   return nil
 end
 
--- The keys an edge of `graph` to or from a subgraph may be read as, by the key it has: with the
--- subgraph, or one of its nodes, at that end.
-local function subgraph_readings(graph)
-  local function ends(id)
-    local subgraph = graph:subgraph(id)
-    local ids = { id }
-    for _, node in ipairs(subgraph and graph.nodes or {}) do
-      if Graph.within(graph:subgraph_of(node.id), subgraph) then
-        ids[#ids + 1] = node.id
-      end
-    end
-    return ids
-  end
-  local readings = {}
-  for _, edge in ipairs(graph.edges) do
-    if graph:subgraph(edge.from) or graph:subgraph(edge.to) then
-      local key = M.edge_key(edge.from, edge.to, edge.tail, edge.head, edge.line, edge.label)
-      readings[key] = {}
-      for _, from in ipairs(ends(edge.from)) do
-        for _, to in ipairs(ends(edge.to)) do
-          table.insert(readings[key], M.edge_key(from, to, edge.tail, edge.head, edge.line, edge.label))
-        end
-      end
-    end
-  end
-  return readings
-end
-
--- Take the edges to or from a subgraph that `known` (the keys read, a set) does not have as they
--- are as read the way of one of their other readings (see subgraph_readings()) left over, not
--- one of the graph's own keys (`seen`): each gets one, a matching found by augmenting paths.
-local function match_readings(graph, known, seen)
-  local others = subgraph_readings(graph)
-  local wanted = {}
-  for key in pairs(others) do
-    if not known[key] then
-      wanted[#wanted + 1] = key
-    end
-  end
-  table.sort(wanted)
-  local owner = {}
-  local function assign(key, visited)
-    for _, other in ipairs(others[key]) do
-      if known[other] and not seen[other] and not visited[other] then
-        visited[other] = true
-        if not owner[other] or assign(owner[other], visited) then
-          owner[other] = key
-          return true
-        end
-      end
-    end
-    return false
-  end
-  for _, key in ipairs(wanted) do
-    assign(key, {})
-  end
-  for other, key in pairs(owner) do
-    known[other], known[key] = nil, true
-  end
-end
-
 -- What is wrong with the drawing of `graph`, or nil: two boxes that overlap, a box whose border
 -- is broken, not of its shape, or that has a line through it, a label outside its box, a row
 -- wider than the width the canvas reports, text outside the boxes other than the labels of the
 -- edges (a label on a box or on another label), edges other than the graph's, with other heads,
 -- lines or labels, or a frame of a subgraph that is wrong (see frame_problem()). An edge to or
--- from a subgraph may be read as one to or from a node in it, when its line goes on into the
--- frame. All of it is read from the drawing as it is shown.
+-- from a subgraph must be read as one to or from its frame: read as one to or from a node in it,
+-- it is another edge. All of it is read from the drawing as it is shown.
 function M.problem(graph)
   local drawn, boxes, frames = layout.draw(graph)
   if not drawn then
@@ -623,7 +562,6 @@ function M.problem(graph)
     end
     known[key] = true
   end
-  match_readings(graph, known, seen)
   read = vim.tbl_keys(known)
   table.sort(read)
   if not vim.deep_equal(read, edges) then

@@ -272,7 +272,15 @@ local function read_node(scanner, state)
   if outline == nil then
     return nil, err
   end
-  scanner.pos = text:match("^:::[%w_%-]+()", scanner.pos) or scanner.pos
+  local class_end = text:match("^:::[%w_]+()", scanner.pos)
+  if class_end then
+    -- A class name may have dashes between its words, but not the dashes of a link right after
+    -- it: `A:::foo-->B`, `A:::my-class-.->B`.
+    while text:match("^%-[%w_]", class_end) do
+      class_end = text:match("^%-[%w_]+()", class_end)
+    end
+    scanner.pos = class_end
+  end
   if outline then
     if graph:subgraph(id) then
       return fail(scanner, ('"%s" names a node and a subgraph'):format(clip(id)))

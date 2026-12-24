@@ -158,7 +158,7 @@ and a subgraph is a frame around its boxes, which a link to or from the subgraph
   `-..->`), which span more ranks; labels on links (`-->|text|`, `-- text -->`, `-. text .->`, `== text ==>`), drawn
   on the line in a rank of their own, clear of the boxes and the other lines; `&` between nodes (`A & B --> C & D`);
   subgraphs (`subgraph id [Title]`, `subgraph "Title"`, … `end`), nested or not, drawn as titled frames around
-  exactly their nodes, with links to and from them; `;` between statements and `%%` comment lines. `style`, `classDef`, `class`, `linkStyle`, `click` and `:::class` are read and left out: colors are not
+  exactly their nodes, with links to and from them, which end at the frames; `;` between statements and `%%` comment lines. `style`, `classDef`, `class`, `linkStyle`, `click` and `:::class` are read and left out: colors are not
   applied.
 - With the cursor anywhere in the block, the whole block shows its source, as a code block. The diagram is virtual
   text on the lines of the block (and below its last line, when the diagram is taller than the block): the buffer is
@@ -167,13 +167,14 @@ and a subgraph is a frame around its boxes, which a link to or from the subgraph
   `mermaid: line 3: invisible links are not supported yet`: other diagram types, `direction` (also in a subgraph),
   other node shapes (`A>Text]`, `A[/Text/]`, `A@{ … }`, …), invisible links (`~~~`), edge ids, markdown strings, front
   matter, self-loops, two links of different kinds between the same nodes, links between a subgraph and its own
-  nodes, empty subgraphs, and a block that does not parse. The
+  nodes or a link to a subgraph whose other end can only be beside its frame, empty subgraphs, and a block that does
+  not parse. The
   reason is written to the log too. Nothing is ever drawn from a part of a diagram.
 - A diagram wider than the window stays a code block while the window wraps its lines; with `nowrap` it is drawn,
   and scrolls sideways with the text. Neovim wraps a line by its hidden text too, so with `wrap` each row of the
   diagram must fit the window together with the source line it stands on.
-- A diagram of more than 100 nodes or 100 edges, or whose long links (`---->`) together cross more than 100 ranks,
-  stays a code block (`mermaid: too large to draw (…)`): it is laid out while the editor waits.
+- A diagram of more than 100 nodes, 100 edges or 50 subgraphs, or whose long links (`---->`) together cross more than
+  100 ranks, stays a code block (`mermaid: too large to draw (…)`): it is laid out while the editor waits.
 - Diagrams need box-drawing characters that are one cell wide: with `ambiwidth=double` (or a `setcellwidths()` that
   widens them) the blocks stay code blocks, with the reason `mermaid: needs single-width box characters`.
 - Where two lines cross, one passes over the other (`─│─`); a `┼` is a junction of one line.

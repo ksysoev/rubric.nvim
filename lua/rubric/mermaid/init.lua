@@ -32,6 +32,10 @@ local M = {}
 ---many ranks) take well under a third of a second, graphs a few times larger take seconds.
 M.MAX_NODES = 100
 M.MAX_EDGES = 100
+---The most subgraphs that are laid out. Each frame adds a border item on either side in every
+---rank it spans, and nested frames are put in line round after round: hundreds of them around a
+---few nodes take a third of a second and a canvas of over a thousand rows.
+M.MAX_SUBGRAPHS = 50
 
 ---The ranks that the long links of `graph` add to the layout: a link of length n crosses n - 1
 ---ranks between its ends, each a point to place like a node. A link with text is at least two
@@ -57,6 +61,9 @@ local function draw_flowchart(lines)
   end
   if #graph.nodes > M.MAX_NODES or #graph.edges > M.MAX_EDGES then
     return nil, ("too large to draw (%d nodes, %d edges)"):format(#graph.nodes, #graph.edges)
+  end
+  if #graph.subgraphs > M.MAX_SUBGRAPHS then
+    return nil, ("too large to draw (%d subgraphs)"):format(#graph.subgraphs)
   end
   -- Each rank a long link crosses is laid out like a node: a few links of a thousand dashes
   -- would take seconds under the limits above.
