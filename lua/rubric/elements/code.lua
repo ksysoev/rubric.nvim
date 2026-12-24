@@ -61,23 +61,24 @@ end
 
 ---The last row of `node`. A block node ends where the next block starts: at column 0 of the
 ---next row, or after that row's prefix in a list or a quote.
----@param ctx rubric.render.Context
+---@param buf integer
 ---@param node TSNode
 ---@param prefixes table<integer, integer>
 ---@return integer
-local function last_row(ctx, node, prefixes)
+local function last_row(buf, node, prefixes)
   local _, _, end_row, end_col = node:range()
   if end_col == 0 or (prefixes[end_row] and prefixes[end_row] >= end_col) then
     end_row = end_row - 1
   end
   -- An unclosed fence runs to the end of the buffer, and the node past its last line.
-  return math.min(end_row, vim.api.nvim_buf_line_count(ctx.buf) - 1)
+  return math.min(end_row, vim.api.nvim_buf_line_count(buf) - 1)
 end
 
----@param ctx rubric.render.Context
+---Read a fenced block of `buf`.
+---@param buf integer
 ---@param node TSNode a fenced_code_block
 ---@return rubric.elements.code.Block
-local function read_fenced(ctx, node)
+function M.read_fenced(buf, node)
   local first, col = node:range()
   ---@type rubric.elements.code.Block
   local block = { first = first, last = first, col = col, prefixes = {} }
@@ -93,11 +94,11 @@ local function read_fenced(ctx, node)
       end
     elseif kind == "info_string" then
       local languages = require("rubric.languages")
-      block.language = languages.pandoc_class(vim.treesitter.get_node_text(child, ctx.buf))
+      block.language = languages.pandoc_class(vim.treesitter.get_node_text(child, buf))
       if not block.language then
         for part in child:iter_children() do
           if part:type() == "language" then
-            block.language = languages.name(vim.treesitter.get_node_text(part, ctx.buf))
+            block.language = languages.name(vim.treesitter.get_node_text(part, buf))
           end
         end
       end
@@ -105,8 +106,15 @@ local function read_fenced(ctx, node)
       read_prefixes(child, block.prefixes)
     end
   end
-  block.last = block.close and block.close.row or last_row(ctx, node, block.prefixes)
+  block.last = block.close and block.close.row or last_row(buf, node, block.prefixes)
   return block
+end
+
+---Whether `block` holds a Mermaid diagram: a fenced block whose language is `mermaid`, in any case.
+---@param block rubric.elements.code.Block
+---@return boolean
+function M.is_mermaid(block)
+  return block.open ~= nil and (block.language or ""):lower() == "mermaid"
 end
 
 ---@param ctx rubric.render.Context
@@ -117,7 +125,7 @@ local function read_indented(ctx, node)
   ---@type rubric.elements.code.Block
   local block = { first = first, last = first, col = col, prefixes = {}, indented = true }
   read_prefixes(node, block.prefixes)
-  block.last = last_row(ctx, node, block.prefixes)
+  block.last = last_row(ctx.buf, node, block.prefixes)
   -- The node holds the blank lines after the code: they are not part of the block.
   while block.last > first and ctx:line(block.last):sub(col + 1):match("^%s*$") do
     block.last = block.last - 1
@@ -432,7 +440,7 @@ end
 local function view_of(ctx, block, syntax)
   ---@type rubric.elements.code.View
   local view = { label = label_of(ctx, block, syntax) }
-  if ctx.config.mermaid.enabled and block.open and (block.language or ""):lower() == "mermaid" then
+  if ctx.config.mermaid.enabled and M.is_mermaid(block) then
     local shown, hint = require("rubric.elements.mermaid").draw(ctx, block)
     if shown == "drawn" then
       return nil
@@ -452,7 +460,7 @@ local function draw(ctx)
   for id, node in get_query():iter_captures(ctx.root, ctx.buf, ctx.first, ctx.last) do
     local block
     if get_query().captures[id] == "fenced" then
-      block = read_fenced(ctx, node)
+      block = M.read_fenced(ctx.buf, node)
     else
       block = read_indented(ctx, node)
     end

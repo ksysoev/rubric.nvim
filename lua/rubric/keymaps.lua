@@ -52,6 +52,7 @@ M.helpers = {
     moves = true,
     desc = "previous table cell",
   },
+  mermaid = { plug = "<Plug>(rubric-mermaid)", modes = { "n" }, desc = "open Mermaid diagram" },
 }
 
 ---@class rubric.keymaps.Applied

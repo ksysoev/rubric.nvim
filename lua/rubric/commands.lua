@@ -213,6 +213,13 @@ M.register("table", {
   end,
 })
 
+M.register("mermaid", {
+  desc = "Open the Mermaid diagram under the cursor in a window of its own",
+  impl = function()
+    return require("rubric.mermaid_view").open()
+  end,
+})
+
 M.register("health", {
   desc = "Run :checkhealth rubric",
   impl = function()

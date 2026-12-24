@@ -602,6 +602,20 @@ and when 'wrap' or an option that takes columns from the text is set
 ('number', 'relativenumber', 'numberwidth', 'signcolumn', 'foldcolumn',
 'statuscolumn', 'list', 'listchars').
 
+                                                       *rubric-mermaid-window*
+Parts of a diagram larger than the window cannot be scrolled into view in
+place, because Neovim ties scrolling to the lines of the buffer and to the
+cursor:
+• Too tall: the rows below the block are virtual lines, which the window
+  scrolls past. The middle rows of a diagram much taller than the window
+  never show, and when the block ends the buffer, scrolling to its lower rows
+  moves the cursor into the block, which then shows its source.
+• Too wide, with 'nowrap': sideways scrolling stops at the length of the
+  cursor's line, and the columns further right stay out of reach.
+|:Rubric-mermaid| opens the diagram in a window of its own, as text, where
+the cursor reaches all of it. It also opens a diagram that stays a code block
+because it is too wide.
+
 In a special buffer rendered because of its filetype (the floating window
 of an LSP hover, whose height was made for its lines) no diagram is drawn
 either, as no table is: the block stays a code block there.
@@ -1160,6 +1174,12 @@ option (|rubric-config-keymaps|) changes a key or turns it off: >lua
     buffer, else that key itself; <Tab> or <S-Tab> when rubric set none.
     They are defined in every buffer, whatever the `keymaps` option is.
 
+                                                      *<Plug>(rubric-mermaid)*
+<Plug>(rubric-mermaid)
+    |:Rubric-mermaid|, in Normal mode. It is defined in every buffer. No key
+    is mapped to it by default: set `keymaps.mermaid`, or map it yourself: >lua
+        vim.keymap.set("n", "<leader>m", "<Plug>(rubric-mermaid)")
+<
 |:Rubric-checkbox| toggles from the command line.
 
 ==============================================================================
@@ -1282,6 +1302,7 @@ Defaults: >lua
         list_above = "O",
         table_next = "<Tab>",
         table_prev = "<S-Tab>",
+        mermaid = false,
       },
     }
 <
@@ -1602,6 +1623,8 @@ keymaps ~
       Default "<Tab>".
     • `table_prev`: in a table, move to the previous cell, in the same
       modes. Default "<S-Tab>".
+    • `mermaid`: open the Mermaid diagram under the cursor in a window of its
+      own, in Normal mode (|:Rubric-mermaid|). Default `false`.
 
 ==============================================================================
 6. COMMANDS                                                  *rubric-commands*
@@ -1629,6 +1652,25 @@ keymaps ~
     align the table, as <Tab> and <S-Tab> do (|rubric-table-navigation|).
     They work in any buffer, rendered or not, and report an error when there
     is no table under the cursor.
+
+:Rubric mermaid                                       *:Rubric-mermaid*
+    Open the diagram of the Mermaid block under the cursor, fences included,
+    in a floating window, and go there. The diagram is the text of the
+    window's buffer, so the cursor reaches every row and column, also of a
+    diagram larger than the editor (|rubric-mermaid-window|), and it can be
+    searched and yanked. The buffer cannot be modified. `q` closes the window
+    and goes back to the source; the buffer is then wiped.
+
+    The window is as large as the diagram, or nearly as the editor when that
+    is smaller. Its border is that of 'winborder', or a rounded one when that
+    is empty. It shows the diagram as it is when the command runs: run it
+    again after a change of the source. A block in a list or a block quote
+    opens without the indentation and the quote bars around it.
+
+    It works in any buffer, rendered or not, and with
+    `mermaid.enabled = false`. It reports an error when there is no Mermaid
+    block under the cursor, and the reason when rubric cannot draw the block,
+    for example `mermaid: line 3: invisible links are not supported yet`.
 
 :Rubric enable                                         *:Rubric-enable*
     Render the current buffer, whatever its filetype and |rubric-config|.

@@ -246,6 +246,14 @@ shows as
 - A diagram wider than the window stays a code block while the window wraps its lines; with `nowrap` it is drawn,
   and scrolls sideways with the text. Neovim wraps a line by its hidden text too, so with `wrap` each row of the
   diagram must fit the window together with the source line it stands on.
+- Parts of a diagram larger than the window cannot be scrolled into view in place, because Neovim scrolls by the lines
+  of the buffer and the cursor's line: the middle rows of a diagram much taller than the window, and with `nowrap` the
+  columns further right than the length of the cursor's line lets the window scroll.
+- `:Rubric mermaid` opens the diagram of the block under the cursor in a floating window, as text, where the cursor
+  reaches all of it, and it can be searched and yanked. `q` closes the window. It also opens a diagram that stays a
+  code block because it is too wide; for a block rubric cannot draw, it tells the reason. The window shows the diagram
+  as it was when the command ran. There is no default key: set `keymaps.mermaid`, or map `<Plug>(rubric-mermaid)`
+  yourself: `vim.keymap.set("n", "<leader>m", "<Plug>(rubric-mermaid)")`.
 - A diagram of more than 100 nodes, 100 edges or 50 subgraphs, or whose long links (`---->`) together cross more than
   100 ranks, stays a code block (`mermaid: too large to draw (…)`): it is laid out while the editor waits. So does a
   sequence diagram of more than 30 participants, 200 messages and notes, 50 blocks or 1000 `activate` and
@@ -347,6 +355,7 @@ require("rubric").setup({
     list_above = "O", -- new list item or quote line above
     table_next = "<Tab>", -- in a table: next cell, or a new row after the last one
     table_prev = "<S-Tab>", -- in a table: previous cell
+    mermaid = false, -- open the Mermaid diagram under the cursor in a window of its own
   },
 })
 ```

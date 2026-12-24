@@ -47,6 +47,9 @@ vim.keymap.set({ "n", "i" }, "<Plug>(rubric-table-prev)", function()
   require("rubric.navigate").press(-1)
 end, { desc = "Rubric: previous table cell" })
 
+-- The command itself: it changes no buffer, and tells when there is no diagram to open.
+vim.keymap.set("n", "<Plug>(rubric-mermaid)", "<Cmd>Rubric mermaid<CR>", { desc = "Rubric: open Mermaid diagram" })
+
 vim.api.nvim_create_autocmd("FileType", {
   group = vim.api.nvim_create_augroup("rubric.filetype", { clear = true }),
   desc = "rubric.nvim: render buffers of the configured filetypes",
