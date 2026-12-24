@@ -970,6 +970,15 @@ T["width"]["checks again when the columns beside the text change"] = function()
   eq(diagram_at(2), nil)
 end
 
+T["width"]["lays the diagram out again after setcellwidths()"] = function()
+  buffer({ "Text", "", "```mermaid", "graph LR", "A[±±]", "```", "", "After" })
+  eq(diagram_at(2), { "┌────┐", "│ ±± │", "└────┘" })
+  child.fn.setcellwidths({ { 0xb1, 0xb1, 2 } })
+  child.cmd("redraw")
+  eq(diagram_at(2), { "┌──────┐", "│ ±± │", "└──────┘" })
+  expect_no_errors()
+end
+
 T["width"]["draws once for the options set at a time"] = function()
   child.o.columns = 26
   buffer({ "Text", "", "```mermaid", "graph LR", "A --> B", "```", "", "After" })
