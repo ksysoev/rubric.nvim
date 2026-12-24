@@ -298,16 +298,40 @@ local function has_paragraph(text)
   return false
 end
 
+---The tags that start an HTML block, also right after a paragraph, as CommonMark lists them.
+---@type table<string, true>
+local HTML_BLOCKS = {}
+for tag in
+  ([[
+  address article aside base basefont blockquote body caption center col colgroup dd details dialog
+  dir div dl dt fieldset figcaption figure footer form frame frameset h1 h2 h3 h4 h5 h6 head header
+  hr html iframe legend li link main menu menuitem nav noframes ol optgroup option p param pre script
+  search section style summary table tbody td textarea tfoot th thead title tr track ul
+]]):gmatch("%S+")
+do
+  HTML_BLOCKS[tag] = true
+end
+
+---Whether `text` starts an HTML block that ends a paragraph: a comment or a tag like `<div>`. Other
+---tags (`<kbd>`) and autolinks (`<https://example.com>`) are text of the paragraph.
+---@param text string the line without its indentation
+---@return boolean
+local function is_html_block(text)
+  if text:find("^<%?") or text:find("^<!%-%-") or text:find("^<!%a") or text:find("^<!%[CDATA%[") then
+    return true
+  end
+  local tag, after = text:match("^</?(%w+)(.?)")
+  return tag ~= nil and HTML_BLOCKS[tag:lower()] ~= nil and after:find("^[%s/>]?$") ~= nil
+end
+
 ---Whether a line with `text` can go on a paragraph of an item without the indentation of the item
----(a lazy continuation line). A line that starts another block ends the item instead. Any HTML
----tag is taken for one, but not an autolink (`<https://example.com>`).
+---(a lazy continuation line). A line that starts another block ends the item instead.
 ---@param text string the line without its indentation and the `>` around the list
 ---@return boolean
 local function is_lazy(text)
   local after = marker_end(text, 1)
   local bare = after and not text:find("%S", after)
-  local html = text:find("^<") and not text:find("^<%a[%w+.-]+:")
-  return not (parse(text) or bare or html or is_block(text))
+  return not (parse(text) or bare or is_html_block(text) or is_block(text))
 end
 
 ---The index in `line` where spaces that move it right go, for a line of an item.
@@ -338,17 +362,17 @@ end
 ---@field new integer the column its content starts at now
 ---@field typed boolean it is the new item: when it is empty, a paragraph is typed next
 
----Keep the lines of an item inside it when its content moves right: indent them by as much. They stay as they are when that changes nothing: with enough
+---Read the lines of an item up to its end, and keep them inside it when its content moves right:
+---indent them by as much. They stay as they are when that changes nothing: with enough
 ---indentation, all are still in the item, and its indented code is still code.
 ---@param buf integer
 ---@param move rubric.continue.Move
 ---@param last integer the row to stop at: the lines before it are read up to the end of the item
 ---@param quote integer the number of `>` around the list
+---@return boolean open no line before `last` ends the list of the item. A list item with too little
+---indentation to be in this one (`1. a`, then `  - b`) ends the item only: it is meant as nested
 local function keep_inside(buf, move, last, quote)
   local row, old, new = move.row, move.old, move.new
-  if new <= old then
-    return
-  end
   local lines = vim.api.nvim_buf_get_lines(buf, row, last, false)
   local own = parse(lines[1])
   local own_text = own and lines[1]:sub(#own.prefix + (own.digits or 0) + 1 + #own.pad + 1) or ""
@@ -361,22 +385,37 @@ local function keep_inside(buf, move, last, quote)
   local inner = moves and own_item and content_col(parse((" "):rep(old) .. own_text) or own_item, own_item.digits)
     or nil
   local paragraph = (move.typed and own_text == "") or has_paragraph(own_text)
+  -- The indentation of a line that needs no paragraph to go on, and whether the item itself ended.
+  local content, ended = old, false
+  local open = true
   for index = 2, #lines do
     local line = lines[index]
     local at = shape(line, quote)
     if at.quote < quote then
-      -- The quote ends, and the item with it.
+      -- The quote ends, and the list with it.
+      open = false
       break
     elseif at.pos > #line then
       paragraph = false
     else
       local text = line:sub(at.pos)
-      local item = not fence and parse((" "):rep(at.indent) .. text) or nil
+      local item = parse((" "):rep(at.indent) .. text)
       -- The list marker of a quote in the item is not one of the item.
       item = item and item.list and item.quote == 0 and item or nil
-      if at.indent < old then
-        -- Only the next line of a paragraph may have less indentation. Any other ends the item.
-        if not paragraph or not is_lazy(text) then
+      if at.indent < content then
+        local deeper = own and at.indent - own.indent or 0
+        -- With the space, a marker that ends the line is an item too.
+        local nested = deeper > 0 and parse((" "):rep(at.indent) .. text .. " ") or nil
+        if nested and nested.list and nested.quote == 0 then
+          ended = true
+          content = math.min(content, content_col(nested, nested.digits))
+          paragraph = has_paragraph(text)
+          fence = fence_run(text)
+          inner = nil
+        elseif not paragraph or (deeper < 4 and not is_lazy(text)) then
+          -- Only the next line of a paragraph may have less indentation. Any other ends the list.
+          -- With 4 columns more than the marker (`100. a`), no line starts another block.
+          open = false
           break
         end
       else
@@ -392,8 +431,10 @@ local function keep_inside(buf, move, last, quote)
           -- Indentation makes no code of a line in a paragraph.
           paragraph = (code and paragraph) or (not code and has_paragraph(text))
         end
-        moves = moves or at.indent < new or (code and at.indent - new < 4)
-        inside[#inside + 1] = { row = row + index - 1, col = shift_col(line, at, old, code or fence ~= nil) }
+        if not ended then
+          moves = moves or at.indent < new or (code and at.indent - new < 4)
+          inside[#inside + 1] = { row = row + index - 1, col = shift_col(line, at, old, code or fence ~= nil) }
+        end
         if fence then
           local run = text:match("^(" .. fence:sub(1, 1) .. "+)[ \t]*$")
           if run and #run >= #fence then
@@ -405,19 +446,19 @@ local function keep_inside(buf, move, last, quote)
       end
     end
   end
-  if not moves then
-    return
+  if moves and new > old then
+    local shift = (" "):rep(new - old)
+    for _, pos in ipairs(inside) do
+      vim.api.nvim_buf_set_text(buf, pos.row, pos.col, pos.row, pos.col, { shift })
+    end
   end
-  local shift = (" "):rep(new - old)
-  for _, pos in ipairs(inside) do
-    vim.api.nvim_buf_set_text(buf, pos.row, pos.col, pos.row, pos.col, { shift })
-  end
+  return open
 end
 
 ---Number the ordered items of the list after row `row` of `buf`, which holds a new ordered item,
 ---on from its number. Blank lines and the lines in the items (nested items, quotes) are skipped;
----the list ends at any other line. The lines in an item whose number gets longer stay in it, see
----keep_inside().
+---the list ends at any other line, and with the quote around it. The lines in an item whose number
+---gets longer stay in it, see keep_inside().
 ---@param buf integer
 ---@param row integer 0-based
 ---@param source rubric.continue.Item the item that the lines after the new one were in
@@ -448,7 +489,10 @@ local function renumber(buf, row, source)
         -- The lines after one of a paragraph (`text`) may be in the item: keep_inside() finds its end.
         break
       end
-      keep_inside(buf, move, item_row, first.quote)
+      if not keep_inside(buf, move, item_row, first.quote) then
+        -- The list ended above: this item is one of another list.
+        return
+      end
       local digits = item.digits --[[@as integer]]
       if item.number ~= expected then
         -- Only the digits change, so the marks on the rest of the line stay.
