@@ -196,6 +196,15 @@ local function on_cursor_moved(buf)
   end
 end
 
+---Draw the rendered buffers that a window shows and whose revealed line is another one now.
+local function check_reveals()
+  for buf in pairs(attached) do
+    if #vim.fn.win_findbuf(buf) > 0 then
+      on_cursor_moved(buf)
+    end
+  end
+end
+
 local reveals_pending = false
 
 ---Look at the revealed line of every rendered buffer that a window shows once the command is over,
@@ -211,11 +220,7 @@ local function check_reveals_later()
   reveals_pending = true
   vim.schedule(function()
     reveals_pending = false
-    for buf in pairs(attached) do
-      if #vim.fn.win_findbuf(buf) > 0 then
-        on_cursor_moved(buf)
-      end
-    end
+    check_reveals()
   end)
 end
 
@@ -235,16 +240,16 @@ local function check_reveals_in_terminal_mode()
     return
   end
   terminal_check_pending = false
-  check_reveals_later()
+  check_reveals()
 end
 
 ---Look at the revealed lines once more when Neovim is about to wait for a key, after every draw: any
 ---of them may be made while code run in another window (`nvim_win_call()`, `nvim_buf_call()`) waits.
 ---SafeState does not come during a `vim.wait()`, so the real current window is back by then. It does
 ---come while that code asks for input on the command line (`input()`): that one is passed over. The
----look itself is scheduled: Neovim may not redraw the screen for marks placed in SafeState. Called
----when a draw is done, not when it is asked for: a look during a long parse would start another draw
----in place of the one that waits for it, each time.
+---look is made in the event, not scheduled: other code that waits could run first, and the look would
+---draw during that wait. Called when a draw is done, not when it is asked for: a look during a long
+---parse would start another draw in place of the one that waits for it, each time.
 function check_reveals_when_idle()
   if vim.api.nvim_get_mode().mode == "t" then
     -- With the terminal as the current window, the draw took no line for the revealed one.
@@ -266,7 +271,7 @@ function check_reveals_when_idle()
         return false
       end
       idle_check_pending = false
-      check_reveals_later()
+      check_reveals()
       return true -- Removes the autocommand.
     end,
   })
