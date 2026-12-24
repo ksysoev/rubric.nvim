@@ -426,7 +426,7 @@ local function tall_block(prefix)
   return lines
 end
 
-local QUOTED = "tests/fixtures/mermaid_quoted.md"
+local QUOTED = "tests/fixtures/mermaid_bars.md"
 
 -- Open a buffer with `lines`, the cursor below them, and wait until it is drawn.
 local function drawn_buffer(lines)
