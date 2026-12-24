@@ -2,8 +2,9 @@
 --- cell is padded to the display width of its column, the delimiter row is widened to match and
 --- keeps its alignment colons, missing pipes and cells are added. It runs when insert mode is left
 --- with the cursor in a table (the `tables.auto_align` option) and from :Rubric table align.
---- The tables are read with the model (lua/rubric/tables.lua), from a tree parsed now: only the
---- text between the cells is written, so the cells keep their marks. See |rubric-table-align|.
+--- The tables are read with the model (lua/rubric/tables.lua), from a tree parsed now. Only the
+--- text between the cells is written, so the cells keep their marks; a long table is written as a
+--- whole, and its marks are put back. See |rubric-table-align|.
 
 local M = {}
 
@@ -308,57 +309,189 @@ end
 ---@param buf integer
 ---@param first integer 0-based
 ---@param last integer 0-based, exclusive
----@return rubric.align.Change[]|nil changes the rows whose text changes; nil with `err`
----@return integer|string count the number of tables that change, or the error
+---@return rubric.align.Change[][]|nil changes the rows whose text changes, by table; nil with `err`
+---@return string|nil err
 local function find_changes(buf, first, last)
   local root, err = M.root(buf)
   if not root then
     return nil, err or "cannot parse the buffer"
   end
   local changes = {}
-  local count = 0
   local readable = false
   for _, tbl in ipairs(require("rubric.tables").find(root, buf, first, last)) do
     if not tbl.broken then
       readable = true
       local layouts, changed = lay_out_table(buf, tbl)
       if #changed > 0 and stays_readable(tbl, layouts) then
-        count = count + 1
-        vim.list_extend(changes, changed)
+        changes[#changes + 1] = changed
       end
     end
   end
   if not readable then
     return nil, "no table to align"
   end
-  return changes, count
+  return changes
 end
 
----Write `changes` to `buf`, as one change, and keep the cursor of the current window in its cell
----(see cursor_col()). The number of lines stays, so no window scrolls.
----@param buf integer
----@param changes rubric.align.Change[]
-local function apply(buf, changes)
-  local win = vim.api.nvim_get_current_win()
-  local cursor = vim.api.nvim_win_get_buf(win) == buf and vim.api.nvim_win_get_cursor(win) or nil
-  ---@type integer|nil
-  local new_col
-  for _, change in ipairs(changes) do
-    local row = change.row.row
-    if cursor and cursor[1] == row + 1 then
-      new_col = cursor_col(change.row, change.layout, cursor[2])
+---The most edits made one by one. Neovim passes each edit to every syntax tree of the buffer, and a
+---table has one for each cell: with 3000 cells an edit takes about 2 ms, and as long again when it is
+---undone. More edits than this are made as one for each table.
+local MAX_EDITS = 50
+
+---The column the byte column `col` of a row has once `edits` are made. In replaced text: the end of
+---the new text.
+---@param edits rubric.align.Edit[]
+---@param col integer
+---@param stay? boolean stay before text that is inserted at `col`
+---@return integer
+local function moved_col(edits, col, stay)
+  local delta = 0
+  for _, edit in ipairs(edits) do
+    if col < edit.col or (col == edit.col and (stay or edit.end_col > col)) then
+      break
+    elseif col < edit.end_col then
+      return edit.col + delta + #edit.text
     end
-    -- From right to left: the columns of the edits still to make stay as they were read. Only
-    -- what is between the cells changes, so the marks on their text stay.
-    local edits = change.layout.edits
-    for index = #edits, 1, -1 do
-      local edit = edits[index]
-      vim.api.nvim_buf_set_text(buf, row, edit.col, row, edit.end_col, { edit.text })
+    delta = delta + #edit.text - (edit.end_col - edit.col)
+  end
+  return col + delta
+end
+
+---Make the edits of the row of `change` one by one. Neovim moves the marks on the text between them.
+---@param buf integer
+---@param change rubric.align.Change
+local function write_row(buf, change)
+  -- From right to left: the columns of the edits still to make stay as they were read.
+  local row, edits = change.row.row, change.layout.edits
+  for index = #edits, 1, -1 do
+    local edit = edits[index]
+    vim.api.nvim_buf_set_text(buf, row, edit.col, row, edit.end_col, { edit.text })
+  end
+end
+
+---The names of the marks a user sets: a-z and A-Z.
+---@return string[]
+local function mark_names()
+  local names = {}
+  for index = 0, 25 do
+    names[#names + 1] = string.char(("a"):byte() + index)
+    names[#names + 1] = string.char(("A"):byte() + index)
+  end
+  return names
+end
+
+---Write the rows of `changes`, all of one table, as one edit, from the first of them to the last.
+---That moves the marks in these rows away from their text, or deletes them: the extmarks and signs of
+---all plugins and the marks a-z and A-Z are put back where their text is now. That cannot be done for an
+---undo or a redo. Undo puts them back by itself, but for signs of sign_place() and extmarks made not to
+---be (`undo_restore`); redo puts back none.
+---@param buf integer
+---@param changes rubric.align.Change[] in the order of their rows
+local function write_block(buf, changes)
+  local api = vim.api
+  local first, last = changes[1].row.row, changes[#changes].row.row
+  local lines = api.nvim_buf_get_lines(buf, first, last + 1, false)
+  local last_len = #lines[#lines]
+  ---@type table<integer, rubric.align.Edit[]>
+  local edits = {}
+  for _, change in ipairs(changes) do
+    edits[change.row.row] = change.layout.edits
+    lines[change.row.row - first + 1] = change.layout.text
+  end
+
+  local extmarks = api.nvim_buf_get_extmarks(
+    buf,
+    -1,
+    { first, 0 },
+    { last, last_len },
+    { details = true, overlap = true }
+  )
+  local signs = vim.fn.sign_getplaced(buf, { group = "*" })[1].signs
+  ---@type table<string, integer[]>
+  local marks = {}
+  for _, name in ipairs(mark_names()) do
+    local pos = api.nvim_buf_get_mark(buf, name)
+    if pos[1] > first and pos[1] <= last + 1 then
+      marks[name] = pos
     end
   end
-  if cursor and new_col then
+
+  api.nvim_buf_set_text(buf, first, 0, last, last_len, lines)
+
+  for _, mark in ipairs(extmarks) do
+    local id, row, col, details = mark[1], mark[2], mark[3], mark[4] --[[@as table]]
+    -- An invalid mark is not shown: its text is gone. A sign of sign_place() is not set as an extmark.
+    if not details.invalid and not details.sign_name then
+      local opts = vim.deepcopy(details)
+      opts.ns_id, opts.invalid = nil, nil
+      opts.id, opts.strict = id, false
+      if opts.virt_text_pos == "win_col" then
+        opts.virt_text_pos = nil
+      end
+      if opts.end_row and opts.end_col then
+        opts.end_col = moved_col(edits[opts.end_row] or {}, opts.end_col, not opts.end_right_gravity)
+      end
+      col = moved_col(edits[row] or {}, col, opts.right_gravity == false)
+      local ok, err = pcall(api.nvim_buf_set_extmark, buf, details.ns_id, row, col, opts)
+      if not ok then
+        require("rubric.log").debug("align: buffer %d: extmark %d of namespace %d: %s", buf, id, details.ns_id, err)
+      end
+    end
+  end
+  for _, sign in ipairs(signs) do
+    -- The sign of an extmark has no name.
+    if sign.name ~= "" and sign.lnum > first and sign.lnum <= last + 1 then
+      vim.fn.sign_place(sign.id, sign.group, sign.name, buf, { lnum = sign.lnum, priority = sign.priority })
+    end
+  end
+  for name, pos in pairs(marks) do
+    api.nvim_buf_set_mark(buf, name, pos[1], moved_col(edits[pos[1] - 1] or {}, pos[2]), {})
+  end
+end
+
+---Write `changes` to `buf`, as one change, and keep the cursor of each window in its cell (see
+---cursor_col()). The number of lines stays, so no window scrolls.
+---@param buf integer
+---@param changes rubric.align.Change[][] by table
+local function apply(buf, changes)
+  local count = 0
+  ---@type table<integer, rubric.align.Change>
+  local by_row = {}
+  for _, changed in ipairs(changes) do
+    for _, change in ipairs(changed) do
+      count = count + #change.layout.edits
+      by_row[change.row.row] = change
+    end
+  end
+  local as_block = count > MAX_EDITS
+
+  -- Edits made one by one also move the cursors of the other windows.
+  local current = vim.api.nvim_get_current_win()
+  ---@type table<integer, integer[]>
+  local cursors = {}
+  for _, win in ipairs(as_block and vim.fn.win_findbuf(buf) or { current }) do
+    if vim.api.nvim_win_get_buf(win) == buf then
+      local cursor = vim.api.nvim_win_get_cursor(win)
+      local change = by_row[cursor[1] - 1]
+      if change then
+        cursors[win] = { cursor[1], cursor_col(change.row, change.layout, cursor[2]) }
+      end
+    end
+  end
+
+  for _, changed in ipairs(changes) do
+    if as_block and #changed > 0 then
+      write_block(buf, changed)
+    else
+      for _, change in ipairs(changed) do
+        write_row(buf, change)
+      end
+    end
+  end
+
+  for win, cursor in pairs(cursors) do
     -- A column past the end of the line is the last one in Normal mode.
-    vim.api.nvim_win_set_cursor(win, { cursor[1], new_col })
+    vim.api.nvim_win_set_cursor(win, cursor)
   end
 end
 
@@ -369,7 +502,7 @@ end
 ---@return rubric.align.Layout[] layouts the layout of each of its rows
 function M.align_table(buf, tbl)
   local layouts, changed = lay_out_table(buf, tbl)
-  apply(buf, changed)
+  apply(buf, { changed })
   return layouts
 end
 
@@ -389,12 +522,12 @@ function M.align(buf, first, last)
   if not vim.bo[buf].modifiable then
     return nil, "buffer is not modifiable"
   end
-  local changes, count = find_changes(buf, first - 1, last)
+  local changes, err = find_changes(buf, first - 1, last)
   if not changes then
-    return nil, count --[[@as string]]
+    return nil, err
   end
   apply(buf, changes)
-  return count --[[@as integer]]
+  return #changes
 end
 
 ---Align the table that has the row `row` of `buf`, if there is one and it is not aligned yet.
