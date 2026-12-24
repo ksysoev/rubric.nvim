@@ -173,6 +173,26 @@ local function cannot_parse(state)
   return fail(state, ('cannot parse "%s"'):format(clip(state.statement)))
 end
 
+---A no-break space (U+00A0) in UTF-8: white space to Mermaid, but not to Lua's `%s`.
+local NBSP = "\194\160"
+
+---`text` without the white space around it, no-break spaces included: an editor or a paste may
+---indent a line with them, and a name with one left on it would be another participant.
+---@param text string
+---@return string
+local function trim(text)
+  text = vim.trim(text)
+  while true do
+    if text:sub(1, #NBSP) == NBSP then
+      text = vim.trim(text:sub(#NBSP + 1))
+    elseif text:sub(-#NBSP) == NBSP then
+      text = vim.trim(text:sub(1, -#NBSP - 1))
+    else
+      return text
+    end
+  end
+end
+
 ---The statements of a line: its parts between `;`. The `;` that ends an entity code (`#59;`)
 ---is part of its statement.
 ---@param line string trimmed
@@ -185,7 +205,7 @@ local function split_statements(line)
     if semicolon and line:sub(from, semicolon):match("#%w+;$") then
       pos = semicolon + 1
     else
-      local statement = vim.trim(line:sub(from, (semicolon or #line + 1) - 1))
+      local statement = trim(line:sub(from, (semicolon or #line + 1) - 1))
       if statement ~= "" then
         statements[#statements + 1] = statement
       end
@@ -219,12 +239,12 @@ local function participant(state, id)
 end
 
 ---The text after the `:` of a message or a note, without the `wrap:` or `nowrap:` that tells
----Mermaid how to break it.
+---Mermaid how to break it. Mermaid reads the two in lower case only: `Wrap: on` is text.
 ---@param raw string
 ---@return string[]|nil lines nil when there is no text
 local function text_lines(raw)
   local text = vim.trim(raw)
-  return label_lines(text:match("^[nN][oO][wW][rR][aA][pP]:(.*)$") or text:match("^[wW][rR][aA][pP]:(.*)$") or text)
+  return label_lines(text:match("^nowrap:(.*)$") or text:match("^wrap:(.*)$") or text)
 end
 
 ---Read a `participant` or an `actor` statement: `participant A`, `participant A as Alice`. A
@@ -234,7 +254,7 @@ end
 local function declaration(actor)
   return function(state, rest)
     local id, alias = rest:match("^(.-)%s+[aA][sS]%s+(.+)$")
-    id = id or rest
+    id = trim(id or rest)
     if not is_id(id) then
       return cannot_parse(state)
     end
@@ -318,7 +338,7 @@ local function note(state, rest)
         return cannot_parse(state)
       end
       for index, id in ipairs(actors) do
-        actors[index] = vim.trim(id)
+        actors[index] = trim(id)
         if not is_id(actors[index]) then
           return cannot_parse(state)
         end
@@ -398,7 +418,8 @@ local function close_block(state, rest)
 end
 
 ---Read `autonumber`, `autonumber <start>`, `autonumber <start> <step>` or `autonumber off`. As
----in Mermaid, a start or a step of 0 leaves the number or the step as it is.
+---in Mermaid, a start without a step counts by 1 again, and a start or a step of 0 leaves the
+---number or the step as it is.
 ---@type rubric.mermaid.sequence.Handler
 local function autonumber(state, rest)
   if rest:lower() == "off" then
@@ -410,7 +431,7 @@ local function autonumber(state, rest)
   if rest ~= "" and not start then
     return cannot_parse(state)
   end
-  local first, by = tonumber(start), tonumber(step)
+  local first, by = tonumber(start), tonumber(step or start and 1)
   state.number = first and first > 0 and first or state.number
   state.step = by and by > 0 and by or state.step
   state.numbering = true
@@ -486,10 +507,11 @@ local function message(state)
   if not first or not arrow then
     return cannot_parse(state)
   end
-  local from = vim.trim(head:sub(1, first - 1))
+  local from = trim(head:sub(1, first - 1))
   local sign, to = head:sub(first + #arrow[1]):match("^%s*([%+%-]?)(.*)$")
-  to = vim.trim(to)
-  if not is_id(from) or not is_id(to) then
+  to = trim(to)
+  -- Mermaid ends a name where an arrow starts: with a second arrow, this is no message.
+  if not is_id(from) or not is_id(to) or find_arrow(to) then
     return cannot_parse(state)
   end
   participant(state, from)
@@ -541,7 +563,7 @@ local function read_statement(state)
       return unsupported(state, UNSUPPORTED[keyword])
     end
     if HANDLERS[keyword] and following ~= ":" and following ~= "{" then
-      return HANDLERS[keyword](state, vim.trim(statement:sub(after)))
+      return HANDLERS[keyword](state, trim(statement:sub(after)))
     end
   end
   return message(state)
@@ -591,7 +613,7 @@ function M.parse(lines)
   local state = new_state()
   local header = false
   for lnum, line in ipairs(lines) do
-    local text = vim.trim(line)
+    local text = trim(line)
     -- Only a whole line is a comment in Mermaid.
     if text ~= "" and not vim.startswith(text, "%%") then
       state.lnum = lnum

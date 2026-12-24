@@ -514,7 +514,9 @@ Supported in a sequence diagram so far:
   entity codes as in a flowchart). A participant that only a message, a note
   or an activation names is added too. Their columns are in the order of
   their declaration or first use; a participant declared again keeps its
-  column. A name may hold spaces and dashes (`Web app->>auth-db: Hi`);
+  column. A name may hold spaces and dashes (`Web app->>auth-db: Hi`),
+  but nothing an arrow is written with: as in Mermaid, `linux-x86-)B: Hi`
+  is no message, and the block is left as its source;
 • messages, `A->>B: text`, with each arrow: `->>` (a line with a head,
   `───►`), `-->>` (dotted, `┄┄┄►`), `->` and `-->` (without a head), `-x`
   and `--x` (a cross, `×`), `-)` and `--)` (an open head, `>`). The text is

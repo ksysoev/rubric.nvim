@@ -220,8 +220,40 @@ T["message"]["reads its text: lines, entity codes, colons, or none"] = function(
   eq(parse("A->>B: nowrap: Long").items[1].text, { "Long" })
 end
 
+T["message"]["keeps a `Wrap:` that is not in lower case in its text, as Mermaid does"] = function()
+  eq(parse("A->>B: Wrap: on").items[1].text, { "Wrap: on" })
+  eq(parse("A->>B: NoWrap: off").items[1].text, { "NoWrap: off" })
+  eq(parse("Note over A: WRAP: on").items[1].text, { "WRAP: on" })
+end
+
 T["message"]["takes the first arrow from the left, and a dash before it as part of a name"] = function()
   eq(parse("A-B->>C-D: x->y").items, { message("A-B", "C-D", { "x->y" }) })
+end
+
+T["message"]["does not read one with another arrow after its first one"] = function()
+  -- Mermaid ends a name at `-x` and `-)`: these are no messages of `linux` and of `A`.
+  eq(err_of("linux-x86-)Server: hi"), 'line 2: cannot parse "linux-x86-)Server: h…"')
+  eq(err_of("A-xB-xC: lost"), 'line 2: cannot parse "A-xB-xC: lost"')
+  eq(err_of("A->>+B-)C: x"), 'line 2: cannot parse "A->>+B-)C: x"')
+end
+
+T["message"]["takes no-break spaces around a statement and its names as spaces"] = function()
+  local nbsp = "\194\160"
+  local model = parse({
+    nbsp .. nbsp .. "A->>B: One",
+    "A" .. nbsp .. "->>" .. nbsp .. "B" .. nbsp .. ": Two",
+    " " .. nbsp .. "participant C" .. nbsp .. " as Carol" .. nbsp,
+    "Note over A" .. nbsp .. "," .. nbsp .. "B: Both",
+    "activate " .. nbsp .. "A;" .. nbsp .. "deactivate A" .. nbsp,
+    nbsp .. "%% a comment",
+    nbsp,
+  })
+  eq(ids(model), { "A", "B", "C" })
+  eq(model.items[1], message("A", "B", { "One" }))
+  eq(model.items[2], message("A", "B", { "Two" }))
+  eq(model.items[3].actors, { "A", "B" })
+  eq(model.items[4], { kind = "activate", actor = "A" })
+  eq(model.items[5], { kind = "deactivate", actor = "A" })
 end
 
 T["message"]["reads + and - after the arrow as activations"] = function()
@@ -388,6 +420,13 @@ end
 T["autonumber statement"]["starts at a number, and counts by a step"] = function()
   eq(texts(parse({ "autonumber 10", "A->>B: One", "B->>A: Two" })), { "10. One", "11. Two" })
   eq(texts(parse({ "autonumber 10 5", "A->>B: One", "B->>A: Two" })), { "10. One", "15. Two" })
+end
+
+T["autonumber statement"]["counts by 1 again after a start without a step"] = function()
+  local model = parse({ "autonumber 10 5", "A->>B: One", "autonumber 20", "B->>A: Two", "A->>B: Three" })
+  eq(texts(model), { "10. One", "20. Two", "21. Three" })
+  -- `autonumber` alone keeps the step.
+  eq(texts(parse({ "autonumber 10 5", "A->>B: One", "autonumber", "B->>A: Two" })), { "10. One", "15. Two" })
 end
 
 T["autonumber statement"]["stops at `autonumber off`, and goes on counting"] = function()
