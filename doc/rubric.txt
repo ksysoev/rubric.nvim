@@ -914,11 +914,11 @@ The rules:
   `u` takes the alignment back and keeps what was typed, a second `u` takes
   the typing back.
 • The window does not scroll.
-• Marks, signs and the highlights of other plugins stay on their text. In a
-  long table (more than 50 places to change), which is written as a whole
-  to be fast, undoing the alignment removes the signs of |sign_place()|, and
-  redoing it moves or removes extmarks and signs. A plugin that updates
-  them when the text changes sets them again.
+• Marks stay on their line, and the signs and highlights of other plugins on
+  their text. In a long table (more than 50 places to change), which is
+  written as a whole to be fast, undoing the alignment removes the signs of
+  |sign_place()|, and redoing it moves or removes extmarks and signs. A
+  plugin that updates them when the text changes sets them again.
 
 Leaving insert mode means reaching Normal mode, with <Esc> or otherwise,
 from Insert or Replace mode. CTRL-O, which runs one Normal mode command and

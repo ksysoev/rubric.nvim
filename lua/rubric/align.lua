@@ -369,22 +369,54 @@ local function write_row(buf, change)
   end
 end
 
----The names of the marks a user sets: a-z and A-Z.
----@return string[]
-local function mark_names()
-  local names = {}
-  for index = 0, 25 do
-    names[#names + 1] = string.char(("a"):byte() + index)
-    names[#names + 1] = string.char(("A"):byte() + index)
+---Put an extmark back on its text, after the rows it is on were replaced.
+---@param buf integer
+---@param mark table the extmark before that, as nvim_buf_get_extmarks() gives it, with its details
+---@param edits table<integer, rubric.align.Edit[]> what changed in the rows, by row
+local function put_back_extmark(buf, mark, edits)
+  local id, row, col, opts = mark[1], mark[2], mark[3], vim.deepcopy(mark[4])
+  local ns = opts.ns_id
+  -- An invalid mark is not shown: its text was gone before. A sign of sign_place() is no extmark to
+  -- the API.
+  if opts.invalid or opts.sign_name then
+    return
   end
-  return names
+  -- A mark that is no more was deleted by its plugin, told of the edit, or was made to go when its
+  -- text is replaced.
+  if #vim.api.nvim_buf_get_extmark_by_id(buf, ns, id, {}) == 0 then
+    return
+  end
+  opts.ns_id = nil
+  opts.id, opts.strict = id, false
+  if opts.virt_text_pos == "win_col" then
+    -- The column (`virt_text_win_col`) says it.
+    opts.virt_text_pos = nil
+  end
+  if opts.end_row and opts.end_col then
+    opts.end_col = moved_col(edits[opts.end_row] or {}, opts.end_col, not opts.end_right_gravity)
+  end
+  col = moved_col(edits[row] or {}, col, opts.right_gravity == false)
+  vim.api.nvim_buf_set_extmark(buf, ns, row, col, opts)
+end
+
+---The edit write_locked() makes: the arguments of nvim_buf_set_text().
+---@type table|nil
+local locked_edit
+
+---Make the edit of write_block(). It is run by a command, which can have the modifier |:lockmarks|.
+function M.write_locked()
+  local edit = locked_edit
+  locked_edit = nil
+  if edit then
+    vim.api.nvim_buf_set_text(unpack(edit))
+  end
 end
 
 ---Write the rows of `changes`, all of one table, as one edit, from the first of them to the last.
----That moves the marks in these rows away from their text, or deletes them: the extmarks and signs of
----all plugins and the marks a-z and A-Z are put back where their text is now. That cannot be done for an
----undo or a redo. Undo puts them back by itself, but for signs of sign_place() and extmarks made not to
----be (`undo_restore`); redo puts back none.
+---The marks that have a line (a-z, `'^`, `'<`, the change list) stay as they are. The extmarks and signs
+---of all plugins in these rows are moved away from their text, or deleted, and are put back where it
+---is now. That cannot be done for an undo or a redo. Undo puts them back by itself, but for signs of
+---sign_place() and extmarks made not to be (`undo_restore`); redo puts back none.
 ---@param buf integer
 ---@param changes rubric.align.Change[] in the order of their rows
 local function write_block(buf, changes)
@@ -407,45 +439,31 @@ local function write_block(buf, changes)
     { details = true, overlap = true }
   )
   local signs = vim.fn.sign_getplaced(buf, { group = "*" })[1].signs
-  ---@type table<string, integer[]>
-  local marks = {}
-  for _, name in ipairs(mark_names()) do
-    local pos = api.nvim_buf_get_mark(buf, name)
-    if pos[1] > first and pos[1] <= last + 1 then
-      marks[name] = pos
+
+  -- The number of lines stays, so the marks need no moving: Neovim would drop those of replaced lines.
+  locked_edit = { buf, first, 0, last, last_len, lines }
+  api.nvim_cmd({ cmd = "lua", args = { "require('rubric.align').write_locked()" }, mods = { lockmarks = true } }, {})
+
+  -- A mark that cannot be put back must not keep the others, and the cursor, from their place.
+  ---@param what string
+  ---@param put_back fun(...)
+  ---@param ... any
+  local function try(what, put_back, ...)
+    local ok, err = pcall(put_back, ...)
+    if not ok then
+      require("rubric.log").debug("align: buffer %d: %s not put back: %s", buf, what, err)
     end
   end
-
-  api.nvim_buf_set_text(buf, first, 0, last, last_len, lines)
-
   for _, mark in ipairs(extmarks) do
-    local id, row, col, details = mark[1], mark[2], mark[3], mark[4] --[[@as table]]
-    -- An invalid mark is not shown: its text is gone. A sign of sign_place() is not set as an extmark.
-    if not details.invalid and not details.sign_name then
-      local opts = vim.deepcopy(details)
-      opts.ns_id, opts.invalid = nil, nil
-      opts.id, opts.strict = id, false
-      if opts.virt_text_pos == "win_col" then
-        opts.virt_text_pos = nil
-      end
-      if opts.end_row and opts.end_col then
-        opts.end_col = moved_col(edits[opts.end_row] or {}, opts.end_col, not opts.end_right_gravity)
-      end
-      col = moved_col(edits[row] or {}, col, opts.right_gravity == false)
-      local ok, err = pcall(api.nvim_buf_set_extmark, buf, details.ns_id, row, col, opts)
-      if not ok then
-        require("rubric.log").debug("align: buffer %d: extmark %d of namespace %d: %s", buf, id, details.ns_id, err)
-      end
-    end
+    try("extmark", put_back_extmark, buf, mark, edits)
   end
   for _, sign in ipairs(signs) do
     -- The sign of an extmark has no name.
     if sign.name ~= "" and sign.lnum > first and sign.lnum <= last + 1 then
-      vim.fn.sign_place(sign.id, sign.group, sign.name, buf, { lnum = sign.lnum, priority = sign.priority })
+      local opts = { lnum = sign.lnum, priority = sign.priority }
+      -- It fails when the sign is defined no more.
+      try("sign", vim.fn.sign_place, sign.id, sign.group, sign.name, buf, opts)
     end
-  end
-  for name, pos in pairs(marks) do
-    api.nvim_buf_set_mark(buf, name, pos[1], moved_col(edits[pos[1] - 1] or {}, pos[2]), {})
   end
 end
 
