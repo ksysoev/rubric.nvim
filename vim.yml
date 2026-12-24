@@ -6,7 +6,9 @@ name: vim
 globals:
   # LuaJIT's, which is not in the lua51 base; the Mermaid modules turn its compiler off for
   # themselves. A Neovim built with PUC Lua may not have it, so it is tested for first.
-  jit:
+  jit.arch:
+    property: read-only
+  jit.os:
     property: read-only
   jit.off:
     args:

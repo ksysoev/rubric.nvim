@@ -4,7 +4,7 @@
 
 -- Interpreted like the modules that draw (see lua/rubric/mermaid/layout.lua): compiled, the reader
 -- hits the same LuaJIT problem, and may find faults in good drawings.
-if jit then
+if jit and jit.os == "OSX" and jit.arch == "arm64" then
   jit.off(true, true)
 end
 

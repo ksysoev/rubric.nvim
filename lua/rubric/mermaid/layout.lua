@@ -31,13 +31,13 @@
 --- frame, so it ends at the frame; one whose other end is in a rank the subgraph spans, beside the
 --- frame, is not drawn.
 
--- Run this module in LuaJIT's interpreter, not compiled. The layout branches so much that LuaJIT
--- compiles, drops and recompiles its code without end, and on macOS arm64 that code is now and
--- then wrong: drawings came out garbled on Neovim 0.11.7 (issue #72), and drawing a few thousand
--- diagrams in a row crashed one Neovim in four, 0.11.7 and 0.12.6 alike. Small diagrams are drawn
--- faster this way, the largest ones slower. The other modules a diagram goes
--- through do the same.
-if jit then
+-- On macOS arm64, run this module in LuaJIT's interpreter, not compiled. The layout branches so
+-- much that LuaJIT compiles, drops and recompiles its code without end, and there that code is now
+-- and then wrong: drawings came out garbled on Neovim 0.11.7 (issue #72), and drawing a few
+-- thousand diagrams in a row crashed one Neovim in four, 0.11.7 and 0.12.6 alike. It was not seen
+-- on other platforms, which keep the compiler: it draws the largest diagrams faster. The other
+-- modules a diagram goes through do the same.
+if jit and jit.os == "OSX" and jit.arch == "arm64" then
   jit.off(true, true)
 end
 
@@ -1241,6 +1241,9 @@ end
 ---@return rubric.mermaid.layout.Port first
 ---@return rubric.mermaid.layout.Port|nil second
 local function known_middle(ports, middles)
+  if #ports == 1 then
+    return column(ports[1]), ports[1], nil
+  end
   local known = middles[ports]
   if not known then
     local middle, first, second = middle_port(ports)

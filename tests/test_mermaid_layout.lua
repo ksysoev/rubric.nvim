@@ -2492,13 +2492,13 @@ T["layout"]["draws the same lines for the same graph"] = function()
   end
 end
 
-T["layout"]["is not compiled by LuaJIT"] = function()
+T["layout"]["is not compiled by LuaJIT on macOS arm64"] = function()
   -- Compiled, the layout garbled a diagram now and then on Neovim 0.11.7 (issue #72). In a child:
   -- what LuaJIT compiles depends on what ran before.
   local child = helpers.new_child()
   child.setup()
   local compiled = child.lua([[
-    if not jit then
+    if not (jit and jit.os == "OSX" and jit.arch == "arm64") then
       return {}
     end
     local compiled = {}
