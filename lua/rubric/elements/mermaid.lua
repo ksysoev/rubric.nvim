@@ -36,17 +36,14 @@ end
 ---A row of the diagram as virtual text, each run in the highlight group of its kind.
 ---@param ctx rubric.render.Context
 ---@param chunks rubric.mermaid.canvas.Chunk[]
----@param left integer screen columns of blank before the row
+---@param before [string, string?][] virtual text before the row
 ---@return [string, string?][]
-local function virtual_row(ctx, chunks, left)
+local function virtual_row(ctx, chunks, before)
   local config = ctx.config.mermaid
   ---@type table<rubric.mermaid.canvas.Kind, string>
   local groups = { node = config.node_highlight, text = config.text_highlight, edge = config.edge_highlight }
   ---@type [string, string?][]
-  local row = {}
-  if left > 0 then
-    row[1] = { (" "):rep(left) }
-  end
+  local row = vim.list_slice(before)
   for _, chunk in ipairs(chunks) do
     row[#row + 1] = { chunk[1], chunk[2] and groups[chunk[2]] or nil }
   end
@@ -149,7 +146,7 @@ end
 ---without a row of it being wrapped.
 ---@param diagram rubric.mermaid.Diagram
 ---@param slots rubric.elements.mermaid.Slot[]
----@param left integer the screen column the block starts at
+---@param left integer the screen column the diagram starts at, after the quote bars as drawn
 ---@param limit integer
 ---@return boolean
 local function fits(diagram, slots, left, limit)
@@ -171,8 +168,8 @@ end
 ---@param block rubric.elements.code.Block
 ---@param diagram rubric.mermaid.Diagram
 ---@param slots rubric.elements.mermaid.Slot[]
----@param left integer the screen column the block starts at
-local function place(ctx, block, diagram, slots, left)
+---@param before [string, string?][] virtual text before the rows below the block: its indentation and quote bars
+local function place(ctx, block, diagram, slots, before)
   ---@type table<integer, boolean>
   local drawn = {}
   for index, slot in ipairs(slots) do
@@ -183,7 +180,7 @@ local function place(ctx, block, diagram, slots, left)
     end
     -- Inline, not an overlay: it scrolls sideways with the window when lines do not wrap.
     ctx:place(slot.row, slot.col, {
-      virt_text = virtual_row(ctx, diagram.chunks[index], slot.pad),
+      virt_text = virtual_row(ctx, diagram.chunks[index], slot.pad > 0 and { { (" "):rep(slot.pad) } } or {}),
       virt_text_pos = "inline",
       right_gravity = false,
     })
@@ -191,12 +188,12 @@ local function place(ctx, block, diagram, slots, left)
   -- Neovim miscounts the screen lines of virtual lines that are followed by hidden lines, and
   -- scrolls wrongly then. So the rows of a diagram taller than its block hang below the block's
   -- last line, and the lines a shorter diagram leaves over are hidden with nothing hung on them.
-  ---@type [string, string?][][]
-  local below = {}
-  for index = #slots + 1, diagram.height do
-    below[#below + 1] = virtual_row(ctx, diagram.chunks[index], left)
-  end
-  if #below > 0 then
+  if diagram.height > #slots then
+    ---@type [string, string?][][]
+    local below = {}
+    for index = #slots + 1, diagram.height do
+      below[#below + 1] = virtual_row(ctx, diagram.chunks[index], before)
+    end
     ctx:place(block.last, 0, { virt_lines = below, virt_lines_overflow = "scroll" })
   end
   for row = block.first, block.last do
@@ -235,12 +232,15 @@ function M.draw(ctx, block)
   local slots = slots_of(ctx, block, diagram, left)
   -- Less the cell 'list' shows at the end of a line, where it does.
   local limit = require("rubric.util").wrap_width(ctx.buf)
-  if limit and not fits(diagram, slots, left, limit) then
+  -- The block's first line has the `>` of every quote around it, and the diagram starts where the
+  -- block does on it.
+  local before, before_width = require("rubric.elements.quotes").prefix(ctx, block.first, block.col)
+  if limit and not fits(diagram, slots, before_width, limit) then
     -- Wrapped, the drawing would be torn apart. Not an error: it is drawn where lines do not wrap.
     ctx:once(narrow)
     return "fallback"
   end
-  place(ctx, block, diagram, slots, left)
+  place(ctx, block, diagram, slots, before)
   return "drawn"
 end
 

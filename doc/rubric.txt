@@ -560,10 +560,10 @@ changed, and the diagram takes no part in search or yank. Its rows stand on
 the lines of the block, whose text is hidden, in a list or a block quote
 after the indentation and the quote bars; with 'number' those rows show the
 numbers of the lines they stand on. The rows of a diagram taller than its
-block follow as virtual lines below the block's last line. A diagram shorter
-than its block stands on the block's shortest lines, and the others take no
-room on the screen; the line with the marker of a list item the block opens
-always stays.
+block follow as virtual lines below the block's last line, after the same
+indentation and quote bars. A diagram shorter than its block stands on the
+block's shortest lines, and the others take no room on the screen; the line
+with the marker of a list item the block opens always stays.
 
 Anything rubric cannot draw stays a code block (|rubric-code|), with a short
 reason in place of the label on its opening line, whatever `code.label`

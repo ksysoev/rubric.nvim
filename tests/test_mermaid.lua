@@ -417,6 +417,149 @@ T["diagram"]["is indented with its block in a list and in a quote"] = function()
   expect_no_errors()
 end
 
+-- A flowchart of 8 rows, each line of its block after `prefix`.
+local function tall_block(prefix)
+  local lines = {}
+  for index, line in ipairs({ "```mermaid", "graph TD", "A --> B", "```" }) do
+    lines[index] = prefix .. line
+  end
+  return lines
+end
+
+local QUOTED = "tests/fixtures/mermaid_bars.md"
+
+-- Open a buffer with `lines`, the cursor below them, and wait until it is drawn.
+local function drawn_buffer(lines)
+  buffer(vim.list_extend(vim.deepcopy(lines), { "", "After" }))
+  child.cmd("normal! G")
+  helpers.wait(child, "#vim.api.nvim_buf_get_extmarks(0, vim.api.nvim_get_namespaces().rubric, 0, -1, {}) > 0")
+end
+
+T["diagram"]["keeps the bars of a quote on the rows below its block"] = function()
+  open(QUOTED, 1, 32)
+  -- A flowchart in a quote.
+  local below = parts(5).below
+  eq(#below, 4)
+  for _, chunks in ipairs(below) do
+    eq({ chunks[1], chunks[2] }, { { "┃", "RubricQuote" }, { " " } })
+  end
+  eq(text_of(below[4]), "┃ └───┘")
+  -- A sequence diagram in a list item of a nested quote: a bar for each level.
+  local last = parts(10)
+  eq(#last.below > 0, true)
+  for _, chunks in ipairs(last.below) do
+    eq(
+      { chunks[1], chunks[2], chunks[3], chunks[4] },
+      { { "┃", "RubricQuote" }, { " " }, { "┃", "RubricQuote" }, { "   " } }
+    )
+  end
+  expect_no_errors()
+  helpers.expect_screenshot(child)
+end
+
+T["diagram"]["gives the bars below its block the color of a callout"] = function()
+  drawn_buffer(vim.list_extend({ "> [!WARNING]" }, tall_block("> ")))
+  eq(parts(4).below[1][1], { "┃", "RubricCalloutWarning" })
+end
+
+T["diagram"]["keeps the bars of a quote in a list item on the rows below its block"] = function()
+  drawn_buffer(vim.list_extend({ "- item", "" }, tall_block("  > ")))
+  local first = parts(5).below[1]
+  eq({ first[1], first[2], first[3] }, { { "  " }, { "┃", "RubricQuote" }, { " " } })
+end
+
+T["diagram"]["lines up below its block with a quote glyph of any width"] = function()
+  for _, case in ipairs({
+    { quotes = { glyph = "▌▌" }, column = 3 },
+    { quotes = { glyph = "" }, column = 1 },
+    { quotes = { glyph = "▌▌", repeat_linebreak = true }, column = 2 },
+    { quotes = { repeat_linebreak = true }, column = 2 },
+    -- A tab after the `>` ends at the same column whatever the glyph.
+    { quotes = {}, mark = ">\t", column = 4 },
+    { quotes = { glyph = "▌▌" }, mark = ">\t", column = 4 },
+    { quotes = { glyph = "" }, mark = ">\t", column = 4 },
+  }) do
+    child.setup()
+    setup({ quotes = case.quotes })
+    child.o.tabstop = 4
+    drawn_buffer(tall_block(case.mark or "> "))
+    child.cmd("redraw")
+    eq(#parts(3).below, 4)
+    -- The top and bottom of both boxes: the first on lines of the block, the second below it.
+    local columns = {}
+    for _, line in ipairs(vim.split(helpers.screen_text(child), "\n")) do
+      local at = vim.fn.match(line, "[┌└]")
+      if at >= 0 then
+        columns[#columns + 1] = vim.fn.strdisplaywidth(line:sub(1, at))
+      end
+    end
+    eq(columns, { case.column, case.column, case.column, case.column })
+  end
+end
+
+T["diagram"]["keeps the bars below its block when another range holds the block's last row"] = function()
+  child.o.lines = 30
+  local lines = { "Top", "", "> ```mermaid", "> graph TD" }
+  for index = 1, 30 do
+    lines[#lines + 1] = ("> N%d --> N%d"):format(index, index + 1)
+  end
+  lines[#lines + 1] = "> ```"
+  for index = 1, 30 do
+    lines[#lines + 1] = "After " .. index
+  end
+  -- Without the margin around a window, the two windows are drawn as two ranges of rows.
+  child.lua([[require("rubric.render").MARGIN = 0]])
+  buffer(lines)
+  child.cmd("split")
+  child.cmd("wincmd j")
+  child.cmd("normal! 20Gzt")
+  child.cmd("wincmd k")
+  child.cmd("normal! gg")
+  helpers.wait(child, "#require('rubric.render').ranges(vim.api.nvim_get_current_buf()) == 2")
+  local below = parts(34).below
+  eq(#below > 0, true)
+  for _, chunks in ipairs(below) do
+    eq({ chunks[1], chunks[2] }, { { "┃", "RubricQuote" }, { " " } })
+  end
+end
+
+T["diagram"]["keeps the bars below a closing fence that is indented more than its block"] = function()
+  drawn_buffer({ "> > ```mermaid", "> > graph TD", "> > A --> B", ">    > ```" })
+  local below = parts(3).below
+  eq(#below, 4)
+  eq(text_of(below[4]), "┃ ┃ └───┘")
+end
+
+T["diagram"]["fits a window with the bars before the rows below its block"] = function()
+  -- The widest rows are below the block.
+  local lines = { "> ```mermaid", "> graph TD", "> A-->B-->C" }
+  for _, id in ipairs({ "D", "E", "F", "G", "H", "I", "J" }) do
+    lines[#lines + 1] = "> C-->" .. id
+  end
+  lines[#lines + 1] = "> ```"
+  setup({ quotes = { glyph = "▌▌" } })
+  child.o.columns = 60
+  drawn_buffer(lines)
+  local width = 0
+  for _, chunks in ipairs(parts(10).below) do
+    width = math.max(width, vim.fn.strdisplaywidth(text_of(chunks)))
+  end
+  child.o.columns = width
+  child.cmd("redraw")
+  local drawn = parts(10).below
+  child.o.columns = width - 1
+  child.cmd("redraw")
+  eq(parts(10).below, nil)
+  -- In the narrowest window that has room for them, they are drawn.
+  eq(drawn ~= nil, true)
+end
+
+T["diagram"]["has no bars below its block with quotes.enabled = false"] = function()
+  setup({ quotes = { enabled = false } })
+  drawn_buffer(tall_block("> "))
+  eq(parts(3).below[4], { { "  " }, { "└───┘", "RubricMermaidNode" } })
+end
+
 T["diagram"]["keeps the marker of the list item its block opens"] = function()
   child.o.columns = 80
   buffer({
