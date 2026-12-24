@@ -29,7 +29,8 @@ local M = {}
 
 ---The largest graph that is laid out. The layout is done at once, while the editor waits, and
 ---its time grows faster than the graph: the worst graphs of this size (long edges that cross
----many ranks) take well under a third of a second, graphs a few times larger take seconds.
+---many ranks, with labels and subgraphs) take about 0.6 seconds, graphs a few times larger take
+---many seconds.
 M.MAX_NODES = 100
 M.MAX_EDGES = 100
 ---The most subgraphs that are laid out. Each frame adds a border item on either side in every

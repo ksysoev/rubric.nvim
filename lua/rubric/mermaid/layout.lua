@@ -31,6 +31,16 @@
 --- frame, so it ends at the frame; one whose other end is in a rank the subgraph spans, beside the
 --- frame, is not drawn.
 
+-- Run this module in LuaJIT's interpreter, not compiled. The layout branches so much that LuaJIT
+-- compiles, drops and recompiles its code without end, and on macOS arm64 that code is now and
+-- then wrong: drawings came out garbled on Neovim 0.11.7 (issue #72), and drawing a few thousand
+-- diagrams in a row crashed one Neovim in four, 0.11.7 and 0.12.6 alike. Small diagrams are drawn
+-- faster this way, the largest ones up to about half slower. The other modules a diagram goes
+-- through do the same.
+if jit then
+  jit.off(true, true)
+end
+
 local Canvas = require("rubric.mermaid.canvas")
 local Graph = require("rubric.mermaid.graph")
 

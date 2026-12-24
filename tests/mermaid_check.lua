@@ -2,6 +2,12 @@
 -- tests/test_mermaid_docs.lua): it reads the edges back from a drawing, and finds what is wrong
 -- with the drawing of a graph. Not a spec itself.
 
+-- Interpreted like the modules that draw (see lua/rubric/mermaid/layout.lua): compiled, the reader
+-- hits the same LuaJIT problem, and may find faults in good drawings.
+if jit then
+  jit.off(true, true)
+end
+
 local Graph = require("rubric.mermaid.graph")
 local layout = require("rubric.mermaid.layout")
 

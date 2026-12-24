@@ -14,6 +14,11 @@
 --- A subgraph at the top that another one's body names is nested in that one, the first to end
 --- that names it, as in Mermaid: `subgraph two; one; end` puts the subgraph `one` in `two`.
 
+-- Interpreted, not compiled by LuaJIT: see lua/rubric/mermaid/layout.lua.
+if jit then
+  jit.off(true, true)
+end
+
 local Graph = require("rubric.mermaid.graph")
 
 local M = {}

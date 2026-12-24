@@ -4,6 +4,11 @@
 --- subgraphs, which nest: a node is a member of one subgraph at most, and an end of an edge may be
 --- a subgraph instead of a node.
 
+-- Interpreted, not compiled by LuaJIT: see lua/rubric/mermaid/layout.lua.
+if jit then
+  jit.off(true, true)
+end
+
 local M = {}
 
 ---@alias rubric.mermaid.Direction "TB"|"BT"|"LR"|"RL"
