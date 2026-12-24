@@ -352,7 +352,7 @@ end
 
 ---A table at one `changedtick`: as read, with the sizes of the rows that are known. All cells of the
 ---other rows are parsed before the table is drawn, unless that takes longer than 'redrawtime' or
----Neovim lost a tree (render.lua). A cell without a tree is measured as written, and again once
+---fails (render.lua). A cell without a tree is measured as written, and again once
 ---there are more trees: the size of its row is not known until then.
 ---@class rubric.elements.tables.Reading
 ---@field tbl rubric.tables.Table
@@ -528,8 +528,8 @@ local function reading_of(source, of_buf, node)
   return reading
 end
 
----Whether every cell of `row` with content has an inline tree. Neovim may have lost the tree of one
----(render.lua). The delimiter row has none.
+---Whether every cell of `row` with content has an inline tree. A parse that throws ends without
+---the trees it did not get to (render.lua). The delimiter row has none.
 ---@param row rubric.tables.Row
 ---@param columns integer[]|nil the columns the trees on the row start at, in order
 ---@return boolean

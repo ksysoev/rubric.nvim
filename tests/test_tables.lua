@@ -976,49 +976,31 @@ T["cache"]["measures the rows with links again when the link definitions change"
   expect_no_errors()
 end
 
--- Two asynchronous parses at a time (the highlighter's and rubric's) can leave the tree of another
--- cell in the place of a cell's own.
-T["cache"]["does not keep the size of a row whose cell has the tree of another one"] = function()
+T["cache"]["does not keep the size of a row with a cell that has no tree"] = function()
   child.o.wrap = false
+  child.lua([[
+    local tables = require("rubric.elements.tables")
+    local render = tables.render
+    tables.render = function(ctx)
+      _G.inline_parser = ctx.inline_parser
+      return render(ctx)
+    end
+  ]])
   open_lines({ "| A | B |", "|---|---|", "| [n](http://a.b/c) | x |", "| *y* | z |", "", "text" })
   local drawn = texts(3)
-  -- Put the tree of `*y*` where that of the link is, or swap the two.
-  local function misplace(swap, lose_region)
-    child.lua(
-      [[
-        local swap, lose_region = ...
-        local inline = vim.treesitter.get_parser(0, "markdown"):children().markdown_inline
-        local trees, link, other = inline:trees(), nil, nil
-        for index, region in pairs(inline:included_regions()) do
-          if region[1][2] == 2 then
-            link = region[1][1] == 2 and index or link
-            other = region[1][1] == 3 and index or other
-          end
-        end
-        trees[link], trees[other] = trees[other], swap and trees[link] or trees[other]
-        if lose_region then
-          inline:included_regions()[link] = inline:included_regions()[other]
-        end
-        require("rubric.elements.tables").forget(vim.api.nvim_get_current_buf())
-      ]],
-      { swap, lose_region or false }
-    )
-    draw_and_wait()
-  end
-  misplace(true)
-  eq(texts(3), drawn)
-  -- The link has no tree: it is measured as written, until it has one again.
-  misplace(false)
-  eq(vim.deep_equal(texts(3), drawn), false)
-  child.lua([[require("rubric.render").invalidate(vim.api.nvim_get_current_buf())]])
+  -- As after a parse that threw before it got to the link.
+  child.lua([[
+    for index, region in pairs(_G.inline_parser:included_regions()) do
+      if region[1][1] == 2 and region[1][2] == 2 then
+        _G.inline_parser:trees()[index] = nil
+      end
+    end
+    require("rubric.elements.tables").forget(vim.api.nvim_get_current_buf())
+  ]])
   draw_and_wait()
-  eq(texts(3), drawn)
-  -- The region of the link is lost with its tree.
-  misplace(false, true)
+  -- The link is measured as written, until it has a tree.
   eq(vim.deep_equal(texts(3), drawn), false)
-  child.lua([[require("rubric.render").invalidate(vim.api.nvim_get_current_buf())]])
-  draw_and_wait()
-  eq(texts(3), drawn)
+  child.lua("_G.inline_parser:invalidate(true)")
   child.api.nvim_buf_set_lines(0, 5, 6, false, { "other" })
   draw_and_wait()
   eq(texts(3), drawn)

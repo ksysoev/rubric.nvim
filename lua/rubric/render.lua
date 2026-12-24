@@ -187,60 +187,10 @@ function M.clear(buf)
   end
 end
 
----Where a tree or a region starts, as one number that sorts in buffer order. A line is shorter
----than 2^31 bytes (MAXCOL).
----@param range Range4|Range6 its first range
----@return number
-local function start_of(range)
-  return range[1] * 2 ^ 31 + range[2]
-end
-
----Where the region a tree is of starts, see start_of(): that of the ranges it was parsed for, unless
----its root is not in them. Neovim gives a tree the ranges of another region when a parse of that
----one comes between two steps of this one (see inline_between()): the root tells its place then.
----@param tree TSTree
----@return number|nil
-local function start_of_tree(tree)
-  local ranges = tree:included_ranges(false)
-  local from, to = ranges[1], ranges[#ranges]
-  if not from then
-    return nil
-  end
-  local row, col = tree:root():range()
-  local root, start = start_of({ row, col, row, col }), start_of(from)
-  if root < start or root > start_of({ to[3], to[4], to[3], to[4] }) then
-    return root
-  end
-  return start
-end
-
----The trees of `parser` that touch the rows `first` to `last` (exclusive), by start_of_tree(), each
----found by its own place. Slow in a long table, which has a tree for each of its cells.
----@param parser vim.treesitter.LanguageTree the `markdown_inline` parser
----@param first integer
----@param last integer
----@return table<number, TSTree>
-local function trees_by_range(parser, first, last)
-  local found = {}
-  for _, tree in pairs(parser:trees()) do
-    local first_row, _, last_row = tree:root():range()
-    if first_row < last and last_row >= first then
-      local start = start_of_tree(tree)
-      if start then
-        found[start] = tree
-      end
-    end
-  end
-  return found
-end
-
 ---The roots of the `markdown_inline` trees that touch the rows `first` to `last` (exclusive), in
 ---buffer order: one per paragraph, heading text or table cell. Only the regions parsed so far have
----a tree. The rows are compared with the regions, which the parser keeps as plain tables: asking
----every tree of a long table for its range is some 30 times slower. The tree of a region has the
----same index, but not always: when two asynchronous parses of a buffer overlap (rubric's and the
----highlighter's), Neovim may store the tree of another region there. Then the trees are asked. It
----may also lose a region that way, or have one twice: a tree is returned once.
+---a tree. The rows are compared with the regions, which the parser keeps as plain tables, at the
+---index of their tree: asking every tree of a long table for its range is some 30 times slower.
 ---@param parser vim.treesitter.LanguageTree|nil the `markdown_inline` parser
 ---@param first integer
 ---@param last integer
@@ -250,44 +200,28 @@ local function inline_between(parser, first, last)
   if not parser then
     return {}, {}
   end
-  ---@type table<number, TSTree|false>
+  ---@type { node: TSNode, first: integer, col: integer }[]
   local found = {}
-  ---@type number[]
-  local starts = {}
-  local misplaced = false
   local trees = parser:trees()
   -- pairs(): the list of trees has holes where a region is not parsed yet.
   for index, region in pairs(parser:included_regions()) do
+    local tree = trees[index]
     local from, to = region[1], region[#region]
-    if from and from[1] < last and to[4] >= first then
-      local start, tree = start_of(from), trees[index]
-      if found[start] == nil then
-        starts[#starts + 1] = start
-        found[start] = false
-      end
-      if tree and start_of_tree(tree) == start then
-        found[start] = tree
-      else
-        misplaced = misplaced or tree ~= nil
-      end
+    if tree and from and from[1] < last and to[4] >= first then
+      found[#found + 1] = { node = tree:root(), first = from[1], col = from[2] }
     end
   end
-  if misplaced then
-    local by_range = trees_by_range(parser, first, last)
-    for _, start in ipairs(starts) do
-      found[start] = by_range[start] or false
+  table.sort(found, function(a, b)
+    if a.first ~= b.first then
+      return a.first < b.first
     end
-  end
-  table.sort(starts)
+    return a.col < b.col
+  end)
   local nodes, columns = {}, {}
-  for _, start in ipairs(starts) do
-    local tree = found[start]
-    if tree then
-      nodes[#nodes + 1] = tree:root()
-      local row = math.floor(start / 2 ^ 31)
-      columns[row] = columns[row] or {}
-      table.insert(columns[row], start % 2 ^ 31)
-    end
+  for i, root in ipairs(found) do
+    nodes[i] = root.node
+    columns[root.first] = columns[root.first] or {}
+    table.insert(columns[root.first], root.col)
   end
   return nodes, columns
 end
