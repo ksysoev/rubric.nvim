@@ -58,7 +58,8 @@ Editing:
   one.
 - Enter in Insert mode, and `o` and `O` in Normal mode, continue the list item or block quote of the cursor line: the
   same indentation and marker, the next number for an ordered item, an empty `[ ]` for a task item. Enter in the
-  text of an item splits it. Enter on an empty item ends the list, or moves a nested item one level out. The ordered
+  text of an item splits it. The wrapped lines of an item count as part of it: `o` adds the new item below all of its
+  text, `O` above it. Enter on an empty item ends the list, or moves a nested item one level out. The ordered
   items after a new one are renumbered. Where a number gets longer (`9.` to `10.`), the lines nested in the item are
   indented to stay in it. A continuation and its text are one undo step, and `.` repeats one made with `o` or `O`
   (not one made with Enter).

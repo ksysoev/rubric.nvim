@@ -2,6 +2,7 @@
 --- `<Plug>(rubric-list-above)`. Enter in Insert mode and `o` / `O` in Normal mode start the next
 --- list item or block quote line, Enter on an empty item ends the list or moves it one level out,
 --- and the ordered items after a new one are renumbered, with their nested lines kept inside them.
+--- The wrapped lines of an item's text continue it as the line with its marker does.
 --- Like the checkbox toggle, it reads the lines of the buffer by pattern, not the tree-sitter tree:
 --- the parse can be behind the text.
 --- Where it has nothing to do, the key does what it does without rubric
@@ -334,6 +335,15 @@ local function is_lazy(text)
   return not (parse(text) or bare or is_html_block(text) or is_block(text))
 end
 
+---Whether a line with `text` goes on the text of the item above it, as a line that was wrapped. A
+---line that starts with a pipe is one of a table, also before the table has its delimiter row.
+---@param text string the line without its indentation and the `>` around the list
+---@return boolean
+local function is_wrapped(text)
+  -- `1945.` may be the end of a sentence. A bullet on its own is an item about to be typed.
+  return text:find("^%d+[.)]$") ~= nil or (is_lazy(text) and text:sub(1, 1) ~= "|")
+end
+
 ---The index in `line` where spaces that move it right go, for a line of an item.
 ---@param line string
 ---@param at rubric.continue.Shape its shape, read up to the `>` around the list
@@ -542,6 +552,101 @@ local function find_parent(buf, row, item)
   return nil
 end
 
+---@param buf integer
+---@param row integer 0-based
+---@return string|nil line nil outside the buffer
+local function line_at(buf, row)
+  return row >= 0 and vim.api.nvim_buf_get_lines(buf, row, row + 1, false)[1] or nil
+end
+
+---The last row of the text of `item`, whose marker is on row `row` of `buf`: that of the last
+---wrapped line, or `row`. The wrapped lines are indented deeper than the marker and follow it
+---with no blank line between. The text ends at a line of another kind: a nested item, a quote, a
+---code block, a heading or a table.
+---@param buf integer
+---@param row integer 0-based
+---@param item rubric.continue.Item a list item
+---@return integer last 0-based
+local function text_end(buf, row, item)
+  local last = row
+  local line = line_at(buf, last + 1)
+  while line do
+    local at = shape(line, item.quote)
+    if at.quote ~= item.quote or at.pos > #line or at.indent <= item.indent then
+      break
+    end
+    local text = line:sub(at.pos)
+    if text:find("^=+[ \t]*$") or text:find("^%-%-+[ \t]*$") then
+      -- The underline of a heading: the lines above it are the heading.
+      return row
+    elseif text:find("^[|: \t-]+$") and text:find("|", 1, true) and text:find("-", 1, true) then
+      -- The delimiter row of a table: the line above it is the header.
+      return math.max(row, last - 1)
+    elseif not is_wrapped(text) then
+      break
+    end
+    last = last + 1
+    line = line_at(buf, last + 1)
+  end
+  return last
+end
+
+---The list item that a line without a marker may be a wrapped line of: the nearest one above, with
+---no blank line and no line without indentation between.
+---@param buf integer
+---@param row integer 0-based, of the line
+---@param quote integer the number of `>` before the text of the line
+---@return rubric.continue.Item|nil item
+---@return integer item_row 0-based
+local function item_above(buf, row, quote)
+  local line = line_at(buf, row - 1)
+  while line do
+    row = row - 1
+    local at = shape(line)
+    if at.quote ~= quote or at.pos > #line then
+      break
+    end
+    local item = parse(line)
+    if item and item.list then
+      return item, row
+    elseif at.indent == 0 then
+      break
+    end
+    line = line_at(buf, row - 1)
+  end
+  return nil, row
+end
+
+---The item or quote line that a line of the buffer belongs to.
+---@class rubric.continue.Place
+---@field item rubric.continue.Item
+---@field first integer the row (0-based) of its marker
+---@field last integer the row of the last line of its text
+---@field text_col integer column (0-based, in bytes) where the text of the line starts
+---@field empty boolean the line is an empty item or an empty line of a quote
+
+---@param buf integer
+---@param row integer 0-based
+---@return rubric.continue.Place|nil place nil when the line is not in the text of an item or quote
+local function find_place(buf, row)
+  local line = line_at(buf, row) or ""
+  local item = parse(line)
+  if item and item.list then
+    local last = text_end(buf, row, item)
+    return { item = item, first = row, last = last, text_col = item.text_col, empty = item.empty }
+  end
+  local at = shape(line)
+  if at.indent > 0 and at.pos <= #line then
+    local above, first = item_above(buf, row, at.quote)
+    local last = above and text_end(buf, first, above)
+    if above and last and last >= row then
+      return { item = above, first = first, last = last, text_col = at.pos - 1, empty = false }
+    end
+  end
+  -- A line of a quote that is in no item.
+  return item and { item = item, first = row, last = row, text_col = item.text_col, empty = item.empty } or nil
+end
+
 ---Enter on an empty item: no new line. A nested item becomes an item of the list around it,
 ---another item loses its marker, and an empty line of a quote loses one `>`.
 ---@param buf integer
@@ -572,27 +677,36 @@ local function end_item(buf, row, line, item)
   end
 end
 
----Enter in the text of an item: the text after the cursor becomes the next item.
+---Enter in the text of an item: the text after the cursor becomes the next item, with the lines of
+---the item below it.
 ---@param buf integer
 ---@param row integer 0-based
 ---@param col integer the cursor's column, 0-based
 ---@param line string
----@param item rubric.continue.Item
-local function split(buf, row, col, line, item)
+---@param place rubric.continue.Place
+local function split(buf, row, col, line, place)
+  local item = place.item
   local rest = line:sub(col + 1):gsub("^[ \t]+", "")
   local head = item.prefix .. (item.list and next_marker(item, 1, item.task) or "")
-  vim.api.nvim_buf_set_text(buf, row, col, row, #line, { "", head .. rest })
-  vim.api.nvim_win_set_cursor(0, { row + 2, #head })
+  local new_row = row + 1
+  if row > place.first and col == place.text_col then
+    -- All of a wrapped line moves: it becomes the item, and no line with only indentation stays.
+    new_row = row
+    vim.api.nvim_buf_set_text(buf, row, 0, row, #line, { head .. rest })
+  else
+    vim.api.nvim_buf_set_text(buf, row, col, row, #line, { "", head .. rest })
+  end
+  vim.api.nvim_win_set_cursor(0, { new_row + 1, #head })
   if item.number then
-    renumber(buf, row + 1, item)
+    renumber(buf, new_row, item)
   end
 end
 
 ---Enter in Insert mode: the right side of `<Plug>(rubric-list-enter)`. Continues the list item
----or quote of the cursor line. The key does what it does without rubric when an entry of the
+---or quote of the cursor line, also from a wrapped line of the item. The key does what it does without rubric when an entry of the
 ---popup menu is selected, outside Insert mode (Replace mode has the same mappings), after CTRL-X,
----in a prompt buffer, on a line that is no item or quote, in a fenced code block, and with the
----cursor before the text of an item.
+---in a prompt buffer, on a line that is in no item or quote, in a fenced code block, and with the
+---cursor before the text of the line.
 ---@param step? string a later run, which enter() feeds itself. "closed": the popup menu was
 ---closed; "expanded": the abbreviation before the cursor is expanded too
 function M.enter(step)
@@ -612,8 +726,8 @@ function M.enter(step)
   local cursor = vim.api.nvim_win_get_cursor(0)
   local row, col = cursor[1] - 1, cursor[2]
   local line = vim.api.nvim_get_current_line()
-  local item = parse(line)
-  if not item or (col < item.text_col and not item.empty) or in_fence(buf, row) then
+  local place = find_place(buf, row)
+  if not place or (col < place.text_col and not place.empty) or in_fence(buf, row) then
     keymaps.fallback("list_enter")
     return
   end
@@ -634,24 +748,24 @@ function M.enter(step)
     vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes(keys, true, true, true), "in", false)
     return
   end
-  if item.empty then
-    end_item(buf, row, line, item)
+  if place.empty then
+    end_item(buf, row, line, place.item)
   else
-    split(buf, row, col, line, item)
+    split(buf, row, col, line, place)
   end
 end
 
 ---The item or quote of the cursor line that `o` and `O` continue.
----@return rubric.continue.Item|nil item nil on a closed fold, in a prompt buffer, in a fenced code
+---@return rubric.continue.Place|nil place nil on a closed fold, in a prompt buffer, in a fenced code
 ---block and on another line
-local function continued_item()
+local function continued_place()
   local buf = vim.api.nvim_get_current_buf()
   local row = vim.api.nvim_win_get_cursor(0)[1]
   if vim.bo[buf].buftype == "prompt" or vim.fn.foldclosed(row) ~= -1 then
     return nil
   end
-  local item = parse(vim.api.nvim_get_current_line())
-  return item and not in_fence(buf, row - 1) and item or nil
+  local place = find_place(buf, row - 1)
+  return place and not in_fence(buf, row - 1) and place or nil
 end
 
 ---The key was pressed, and its motion() did not run yet: the next one is not a repeat.
@@ -673,13 +787,13 @@ end
 
 ---`o` (`above` false) or `O` in Normal mode: the right side of `<Plug>(rubric-list-below)` and
 ---`<Plug>(rubric-list-above)`. The key does what it does without rubric with a count, on a
----closed fold, in a prompt buffer, on a line that is no item or quote, and in a fenced code
----block.
+---closed fold, in a prompt buffer, on a line that is in no item or quote, and in a fenced
+---code block.
 ---@param name string the helper's key in the `keymaps` option
 ---@param above boolean
 local function open(name, above)
   local buf = vim.api.nvim_get_current_buf()
-  if vim.v.count > 0 or not vim.bo[buf].modifiable or not continued_item() then
+  if vim.v.count > 0 or not vim.bo[buf].modifiable or not continued_place() then
     require("rubric.keymaps").fallback(name)
     return
   end
@@ -694,15 +808,17 @@ local function open(name, above)
   vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes(keys, true, true, true), "in", false)
 end
 
----Add an empty item below the cursor line, or above it, and put the cursor at its end.
----@param item rubric.continue.Item the item of the cursor line
+---Add an empty item below the text of the item of the cursor line, or above the item, and put the
+---cursor at its end.
+---@param place rubric.continue.Place the place of the cursor line
 ---@param above boolean
 ---@param tail string text to add after the marker
-local function add_item(item, above, tail)
+local function add_item(place, above, tail)
+  local item = place.item
   local buf = vim.api.nvim_get_current_buf()
   local text = item.prefix .. (item.list and next_marker(item, above and 0 or 1, item.task) or "") .. tail
   -- Above: the new item takes the number of the item of the cursor line, which gets the next.
-  local row = vim.api.nvim_win_get_cursor(0)[1] - (above and 1 or 0)
+  local row = above and place.first or place.last + 1
   vim.api.nvim_buf_set_lines(buf, row, row, false, { text })
   -- Insert mode has not started yet: without "onemore" the cursor stops before the last character.
   local scope = { scope = "local", win = 0 }
@@ -826,13 +942,13 @@ function M.motion(above)
     guard_backspace()
   end
   local name = above and "list_above" or "list_below"
-  local item = (buf == last_buf or in_use(name, buf)) and continued_item() or nil
-  if not item then
+  local place = (buf == last_buf or in_use(name, buf)) and continued_place() or nil
+  if not place then
     add_plain(above)
     return
   end
   if insert_enter_ignored() or vim.go.cpoptions:find("E", 1, true) then
-    add_item(item, above, "x")
+    add_item(place, above, "x")
     vim.api.nvim_win_set_cursor(0, { vim.api.nvim_win_get_cursor(0)[1], #vim.api.nvim_get_current_line() - 1 })
     vim.cmd("noautocmd normal! v")
     return
@@ -842,7 +958,7 @@ function M.motion(above)
     once = true,
     desc = "rubric.nvim: add the line of a list continuation",
     callback = function()
-      add_item(item, above, "")
+      add_item(place, above, "")
       -- Without it Vim puts the cursor back, see |InsertEnter|.
       vim.v.char = "x"
     end,
@@ -853,12 +969,14 @@ function M.motion(above)
   end)
 end
 
----The right side of `<Plug>(rubric-list-below)`: start a new item below the cursor line.
+---The right side of `<Plug>(rubric-list-below)`: start a new item below the item
+---of the cursor line.
 function M.below()
   open("list_below", false)
 end
 
----The right side of `<Plug>(rubric-list-above)`: start a new item above the cursor line.
+---The right side of `<Plug>(rubric-list-above)`: start a new item above the item
+---of the cursor line.
 function M.above()
   open("list_above", true)
 end
