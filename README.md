@@ -4,8 +4,8 @@ Render Markdown in Neovim, in place: the most complete Markdown support, with ex
 syntax-highlighted code blocks.
 
 > Early development: it renders headings, lists, checkboxes, block quotes, callouts, horizontal rules, code blocks,
-> simple Mermaid flowcharts, tables, emphasis, inline code, links and images so far. The design and roadmap are in
-> [issue #1](https://github.com/ksysoev/rubric.nvim/issues/1).
+> simple Mermaid flowcharts and sequence diagrams, tables, emphasis, inline code, links and images so far. The design
+> and roadmap are in [issue #1](https://github.com/ksysoev/rubric.nvim/issues/1).
 
 Requires Neovim 0.11 or later, with its bundled `markdown` and `markdown_inline` tree-sitter parsers.
 
@@ -27,8 +27,8 @@ text, in every mode. Rendering only adds extmarks: the text is never changed.
   mapped to their parsers by an alias table, and Pandoc's `{.python}` and `{#id .python}` are read as `python`. A block
   whose language has no parser is colored with Vim's regex syntax for the language (`syntax/python.vim`), so most
   languages are colored with no parser installed. Indented code blocks get the band too.
-- A `mermaid` code block that holds a simple flowchart is drawn as a text diagram in its place (see
-  [Mermaid diagrams](#mermaid-diagrams)).
+- A `mermaid` code block that holds a simple flowchart or a sequence diagram is drawn as a text diagram in its place
+  (see [Mermaid diagrams](#mermaid-diagrams)).
 - Tables show with borders and aligned columns, whatever the alignment of the source, with the delimiter row as the
   line under the header and its `:---`, `:---:` and `---:` applied. A column is as wide as its cells are shown: hidden
   markup is not counted, wide characters count as two. A table that would not fit a window with `wrap` on is left as
@@ -94,8 +94,8 @@ Commands and window options:
 
 ### Mermaid diagrams
 
-rubric parses and lays out a flowchart itself, in Lua, and draws it with box-drawing characters: no external tool, no
-image protocol.
+rubric parses and lays out a flowchart or a sequence diagram itself, in Lua, and draws it with box-drawing characters:
+no external tool, no image protocol.
 
 ````markdown
 ```mermaid
@@ -150,7 +150,63 @@ and a subgraph is a frame around its boxes, which a link to or from the subgraph
             └────────────────────────┘
 ```
 
-- Supported so far: `flowchart` and `graph` diagrams in the directions `TD`, `TB`, `BT`, `LR` and `RL`; nodes as
+A sequence diagram has a box and a lifeline for each participant, and its messages from top to bottom, each with its
+text above its line:
+
+````markdown
+```mermaid
+sequenceDiagram
+  actor U as User
+  participant S as Shop
+  participant B as Bank
+  U->>+S: Check out
+  S->>S: Sum up
+  S->>+B: Charge
+  Note right of B: Asks the card
+  alt Paid
+    B-->>S: Receipt
+    S-->>U: Thank you
+  else Declined
+    B-->>-S: Refused
+    S--x-U: Try again
+  end
+```
+````
+
+shows as
+
+```text
+╭──────╮    ┌──────┐  ┌──────┐
+│ User │    │ Shop │  │ Bank │
+╰──┬───╯    └──┬───┘  └──┬───┘
+   │           │         │
+   │ Check out │         │
+   │──────────►┃         │
+   │           ┃ Sum up  │
+   │           ┃───┐     │
+   │           ┃◄──┘     │
+   │           ┃ Charge  │
+   │           ┃────────►┃
+   │           ┃         ┃
+   │           ┃         ┃ ┌───────────────┐
+   │           ┃         ┃ │ Asks the card │
+   │           ┃         ┃ └───────────────┘
+   │           ┃         ┃
+ ┌─ alt [Paid] ────────────┐
+ │ │           ┃ Receipt ┃ │
+ │ │           ┃◄┄┄┄┄┄┄┄┄┃ │
+ │ │ Thank you ┃         ┃ │
+ │ │◄┄┄┄┄┄┄┄┄┄┄┃         ┃ │
+ ├┄ else [Declined] ┄┄┄┄┄┄┄┤
+ │ │           ┃ Refused ┃ │
+ │ │           ┃◄┄┄┄┄┄┄┄┄┃ │
+ │ │ Try again ┃         │ │
+ │ │×┄┄┄┄┄┄┄┄┄┄┃         │ │
+ └─────────────────────────┘
+   │           │         │
+```
+
+- Flowcharts, so far: `flowchart` and `graph` diagrams in the directions `TD`, `TB`, `BT`, `LR` and `RL`; nodes as
   rectangles (`A`, `A[Text]`), rounded boxes `A(Text)`, stadiums `A([Text])`, subroutines `A[[Text]]`, cylinders
   `A[(Text)]`, circles `A((Text))`, rhombi `A{Text}` and hexagons `A{{Text}}`, with quoted text (`A["a (b) | c"]`),
   entity codes (`#quot;`, `#9829;`) and `<br>` for a new line; links chained (`A --> B --> C`) or one per statement,
@@ -161,6 +217,20 @@ and a subgraph is a frame around its boxes, which a link to or from the subgraph
   subgraphs (`subgraph id [Title]`, `subgraph "Title"`, … `end`), nested or not, drawn as titled frames around
   exactly their nodes, with links to and from them, which end at the frames; `;` between statements and `%%` comment lines. `style`, `classDef`, `class`, `linkStyle`, `click` and `:::class` are read and left out: colors are not
   applied.
+- Sequence diagrams (`sequenceDiagram`), so far: `participant` and `actor` (a box with round corners), with
+  `as` aliases, and participants that only a message, a note or an activation names, in the order of their
+  declaration or first use; messages with each arrow: `->>` (`───►`), `-->>` (dotted, `┄┄┄►`), `->` and `-->`
+  (without a head), `-x` and `--x` (`×`), `-)` and `--)` (an open head, `>`), with `<br>` and entity codes in their
+  text, which is written above the line and moves the lifelines apart when it is long; messages of a participant to
+  itself, as a loop beside its lifeline; `activate` and `deactivate`, and `+` and `-` after an arrow (`A->>+B`,
+  `B-->>-A`): an active participant has a thick lifeline (`┃`); notes: `Note left of A`, `Note right of A`,
+  `Note over A` and `Note over A,B`; the blocks `loop`, `alt` with `else`, `opt`, `par` with `and`, `critical` with
+  `option` and `break`, each closed by `end`, nested or not, as frames titled with their kind and text, their parts
+  divided by dotted lines; `autonumber` (also `autonumber 10 5` and `autonumber off`), which numbers the messages;
+  `;` between statements, `%%` comment lines, and `#` comments, which end a line at a `#` that starts no entity code
+  (`A->>B: Hi # not drawn`, but `#35;` and `#quot;` are text). Keywords are read in any case. `link`, `links`,
+  `properties` and `details` draw nothing but the participant they name; `accTitle` and `accDescr` are read and left
+  out.
 - With the cursor anywhere in the block, the whole block shows its source, as a code block. The diagram is virtual
   text on the lines of the block (and below its last line, when the diagram is taller than the block): the buffer is
   not changed, and the diagram is not searched or yanked.
@@ -169,13 +239,18 @@ and a subgraph is a frame around its boxes, which a link to or from the subgraph
   other node shapes (`A>Text]`, `A[/Text/]`, `A@{ … }`, …), invisible links (`~~~`), edge ids, markdown strings, front
   matter, self-loops, two links of different kinds between the same nodes, links between a subgraph and its own
   nodes or a link to a subgraph whose other end can only be beside its frame, empty subgraphs, and a block that does
-  not parse. The
+  not parse. In a sequence diagram: `box`, `rect`, `create` and `destroy`, `title`, `par_over`, bidirectional arrows
+  (`<<->>`), central connections (`A->>()B`, `A()->>B`), participant types (`A@{ … }`), a `deactivate` of a participant that is not active, and an `else`, `and`
+  or `option` outside its block. The
   reason is written to the log too. Nothing is ever drawn from a part of a diagram.
 - A diagram wider than the window stays a code block while the window wraps its lines; with `nowrap` it is drawn,
   and scrolls sideways with the text. Neovim wraps a line by its hidden text too, so with `wrap` each row of the
   diagram must fit the window together with the source line it stands on.
 - A diagram of more than 100 nodes, 100 edges or 50 subgraphs, or whose long links (`---->`) together cross more than
-  100 ranks, stays a code block (`mermaid: too large to draw (…)`): it is laid out while the editor waits.
+  100 ranks, stays a code block (`mermaid: too large to draw (…)`): it is laid out while the editor waits. So does a
+  sequence diagram of more than 30 participants, 200 messages and notes, 50 blocks or 1000 `activate` and
+  `deactivate` statements, with blocks nested more than 8 deep, or whose drawing would be more than 1000 rows long
+  (lines of text, parts of blocks) or more than 700 columns wide (long texts).
 - Diagrams need box-drawing characters that are one cell wide: with `ambiwidth=double` (or a `setcellwidths()` that
   widens them) the blocks stay code blocks, with the reason `mermaid: needs single-width box characters`.
 - Where two lines cross, one passes over the other (`─│─`); a `┼` is a junction of one line.
@@ -242,7 +317,7 @@ require("rubric").setup({
     },
   },
   mermaid = {
-    enabled = true, -- draw the flowcharts in `mermaid` code blocks as text; false leaves them code blocks
+    enabled = true, -- draw the diagrams in `mermaid` code blocks as text; false leaves them code blocks
     node_highlight = "RubricMermaidNode", -- the boxes
     text_highlight = "RubricMermaidText", -- the text in them
     edge_highlight = "RubricMermaidEdge", -- the lines and arrowheads

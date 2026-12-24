@@ -18,6 +18,7 @@ local FALLBACK = "tests/fixtures/mermaid_fallback.md"
 local WIDE = "tests/fixtures/mermaid_wide.md"
 local NESTED = "tests/fixtures/mermaid_nested.md"
 local FULL = "tests/fixtures/mermaid_full.md"
+local SEQUENCE = "tests/fixtures/mermaid_sequence.md"
 
 -- The priority of the marks of the regex syntax fallback (SYNTAX_PRIORITY in code.lua).
 local SYNTAX_PRIORITY = 101
@@ -680,7 +681,7 @@ T["fallback"]["keeps another diagram type a code block, with a hint at its fence
   eq(fence.inline, {
     col = 0,
     pos = "inline",
-    chunks = { { 'mermaid: "sequenceDiagram" is not supported', HINT_HL } },
+    chunks = { { 'mermaid: "classDiagram" is not supported', HINT_HL } },
   })
   eq(fence.below, nil)
   -- The source shows as in any code block.
@@ -718,7 +719,7 @@ end
 T["fallback"]["shows the hint whatever code.label says"] = function()
   setup({ code = { label = false } })
   open(FALLBACK, 1)
-  eq(parts(2).inline.chunks, { { 'mermaid: "sequenceDiagram" is not supported', HINT_HL } })
+  eq(parts(2).inline.chunks, { { 'mermaid: "classDiagram" is not supported', HINT_HL } })
 end
 
 T["fallback"]["gives way to the source on the cursor line"] = function()
@@ -791,7 +792,7 @@ T["fallback"]["colors the source like any code block, and a diagram not"] = func
   eq(#syntax(4) > 0, true)
   -- A block that is not drawn: the colors, and the reason in place of the label.
   open(FALLBACK, 1)
-  eq(parts(2).inline.chunks, { { 'mermaid: "sequenceDiagram" is not supported', HINT_HL } })
+  eq(parts(2).inline.chunks, { { 'mermaid: "classDiagram" is not supported', HINT_HL } })
   eq(syntax(3)[1], "mermaidKeyword")
   expect_no_errors()
 end
@@ -801,7 +802,7 @@ T["fallback"]["shows the reason without the regex syntax too"] = function()
   child.o.columns = 70
   open(FALLBACK, 1)
   eq(syntax(3), {})
-  eq(parts(2).inline.chunks, { { 'mermaid: "sequenceDiagram" is not supported', HINT_HL } })
+  eq(parts(2).inline.chunks, { { 'mermaid: "classDiagram" is not supported', HINT_HL } })
   -- A block left as code for its width has no label then: nothing colors it.
   child.o.columns = 50
   open(WIDE, 1)
@@ -837,7 +838,7 @@ T["fallback"]["logs the reason once for each text"] = function()
     child.cmd("normal! " .. line .. "G")
   end
   eq(reasons(), {
-    'mermaid: "sequenceDiagram" is not supported',
+    'mermaid: "classDiagram" is not supported',
     "mermaid: line 2: invisible links are not supported yet",
   })
 end
@@ -1152,6 +1153,162 @@ T["options"]["give a diagram no background of its own by default"] = function()
   child.cmd("highlight RubricMermaidText guifg=#ff0000")
   child.lua([[require("rubric.highlights").setup()]])
   eq(child.api.nvim_get_hl(0, { name = "RubricMermaidText" }).fg, 0xff0000)
+end
+
+T["sequence diagram"] = MiniTest.new_set()
+
+-- The rows of the block of SEQUENCE: its fences and the lines between them.
+local SEQUENCE_FIRST, SEQUENCE_LAST = 2, 27
+
+T["sequence diagram"]["is drawn in place of its block"] = function()
+  -- Tall enough for the whole diagram and the lines around its block, and wide enough for each
+  -- row of it together with the source line it stands on.
+  child.o.columns = 110
+  open(SEQUENCE, 1, 46)
+  eq(diagram_at(SEQUENCE_FIRST), {
+    "╭──────╮          ┌─────────┐           ┌──────┐       ┌──────────┐",
+    "│ User │          │ Web app │           │ Auth │       │ Database │",
+    "╰──┬───╯          └────┬────┘           └──┬───┘       └────┬─────┘",
+    "   │                   │                   │                │",
+    "   │    1. Sign in     │                   │                │",
+    "   │──────────────────►┃                   │                │",
+    "   │                   ┃ 2. Check password │                │",
+    "   │                   ┃──────────────────►┃                │",
+    "   │                   ┃                   ┃  3. Find user  │",
+    "   │                   ┃                   ┃───────────────►│",
+    "   │                   ┃                   ┃    4. User     │",
+    "   │                   ┃                   ┃◄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄│",
+    "   │                   ┃                   ┃ 5. Verify hash │",
+    "   │                   ┃                   ┃───┐            │",
+    "   │                   ┃                   ┃◄──┘            │",
+    "   │                   ┃                   ┃                │",
+    " ┌─ alt [Password matches] ──────────────────┐              │",
+    " │ │                   ┃     6. Token      ┃ │              │",
+    " │ │                   ┃◄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┃ │              │",
+    " │ │    7. Welcome     ┃                   ┃ │              │",
+    " │ │◄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┃                   ┃ │              │",
+    " ├┄ else [Wrong password] ┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┤              │",
+    " │ │                   ┃     8. Denied     ┃ │              │",
+    " │ │                   ┃◄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┃ │              │",
+    " │ │   9. Try again    ┃                   ┃ │              │",
+    " │ │×┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┃                   ┃ │              │",
+    " └───────────────────────────────────────────┘              │",
+    "   │                   │                   │                │",
+    " ┌─┴───────────────────┴─┐                 │                │",
+    " │ Session lasts an hour │                 │                │",
+    " └─┬───────────────────┬─┘                 │                │",
+    "   │                   │                   │                │",
+    "   │                 ┌─ loop [Every minute] ─┐              │",
+    "   │                 │ │    10. Refresh    │ │              │",
+    "   │                 │ │──────────────────>│ │              │",
+    "   │                 └───────────────────────┘              │",
+    "   │                   │                   │                │",
+  })
+  -- The boxes are drawn like nodes, the lifelines and the lines of the messages like edges.
+  eq(parts(2).inline.chunks[1], { "╭──────╮", "RubricMermaidNode" })
+  eq(parts(3).inline.chunks[3], { "User", "RubricMermaidText" })
+  eq(
+    parts(7).inline.chunks[2],
+    { "│──────────────────►┃", "RubricMermaidEdge" }
+  )
+  eq(parts(18).inline.chunks[2], { "┌─", "RubricMermaidNode" })
+  eq(parts(18).inline.chunks[3], { " alt [Password matches] ", "RubricMermaidText" })
+  eq(parts(1), {})
+  eq(parts(SEQUENCE_LAST + 1), {})
+  expect_no_errors()
+  helpers.expect_screenshot(child)
+end
+
+T["sequence diagram"]["shows the whole block as source with the cursor in it"] = function()
+  child.o.columns = 110
+  open(SEQUENCE, 1, 46)
+  eq(#diagram_at(SEQUENCE_FIRST), 37)
+  -- On the opening fence, on a message and on the closing fence.
+  for _, line in ipairs({ 3, 10, 28 }) do
+    child.cmd("normal! " .. line .. "G")
+    eq(diagram_at(SEQUENCE_FIRST), nil)
+    for row = SEQUENCE_FIRST, SEQUENCE_LAST do
+      eq(parts(row), { band = BAND })
+    end
+  end
+  child.cmd("normal! 30G")
+  eq(#diagram_at(SEQUENCE_FIRST), 37)
+  expect_no_errors()
+end
+
+T["sequence diagram"]["stays a code block in a window too narrow for it that wraps its lines"] = function()
+  local reasons = fresh_log()
+  -- 50 columns for a diagram of 69.
+  open(SEQUENCE, 1)
+  eq(child.wo.wrap, true)
+  eq(parts(SEQUENCE_FIRST), { band = BAND, hidden = { 0, 10 }, inline = LABEL })
+  eq(parts(SEQUENCE_FIRST + 1), { band = BAND })
+  eq(reasons(), {})
+  child.cmd("set nowrap")
+  eq(#diagram_at(SEQUENCE_FIRST), 37)
+  child.cmd("set wrap")
+  eq(diagram_at(SEQUENCE_FIRST), nil)
+  child.o.columns = 110
+  eq(#diagram_at(SEQUENCE_FIRST), 37)
+  expect_no_errors()
+end
+
+T["sequence diagram"]["is laid out once, and again after an edit"] = function()
+  child.o.columns = 110
+  open(SEQUENCE, 1, 46)
+  local function stats()
+    return child.lua_get([[require("rubric.mermaid").stats()]])
+  end
+  eq(stats().misses, 1)
+  -- Into the block and out of it: drawn again from the cache.
+  child.cmd("normal! 10G")
+  child.cmd("normal! 1G")
+  eq(#diagram_at(SEQUENCE_FIRST), 37)
+  eq(stats().misses, 1)
+  eq(stats().hits > 0, true)
+  child.api.nvim_buf_set_lines(0, 9, 10, false, { "  U->>+W: Log in" })
+  -- The buffer is drawn again a moment after the change.
+  helpers.wait(child, [[require("rubric.mermaid").stats().misses == 2]])
+  eq(diagram_at(SEQUENCE_FIRST)[5], "   │     1. Log in     │                   │                │")
+end
+
+T["sequence diagram"]["stays a code block with mermaid.enabled = false"] = function()
+  setup({ mermaid = { enabled = false } })
+  child.o.columns = 110
+  open(SEQUENCE, 1, 46)
+  eq(diagram_at(SEQUENCE_FIRST), nil)
+  eq(parts(SEQUENCE_FIRST), { band = BAND, hidden = { 0, 10 }, inline = LABEL })
+  for row = SEQUENCE_FIRST + 1, SEQUENCE_LAST - 1 do
+    eq(parts(row), { band = BAND })
+  end
+  eq(child.lua_get([[require("rubric.mermaid").stats()]]), { hits = 0, misses = 0 })
+end
+
+T["sequence diagram"]["stays a code block with the reason when a statement is not drawn"] = function()
+  local reasons = fresh_log()
+  child.o.columns = 70
+  buffer({ "Text", "", "```mermaid", "sequenceDiagram", "  box Aqua Team", "  A->>B: Hi", "  end", "```" })
+  local hint = "mermaid: line 2: participant boxes are not supported yet"
+  eq(parts(2).inline.chunks, { { hint, HINT_HL } })
+  eq(parts(2).below, nil)
+  for row = 3, 6 do
+    eq(parts(row), { band = BAND })
+  end
+  eq(reasons(), { hint })
+end
+
+T["sequence diagram"]["stays a code block when it is too large"] = function()
+  local lines = { "Text", "", "```mermaid", "sequenceDiagram" }
+  for index = 1, 31 do
+    lines[#lines + 1] = "participant P" .. index
+  end
+  lines[#lines + 1] = "```"
+  child.o.columns = 80
+  buffer(lines)
+  eq(parts(2).inline.chunks, {
+    { "mermaid: too large to draw (31 participants, 0 messages and notes)", HINT_HL },
+  })
+  eq(parts(3), { band = BAND })
 end
 
 return T

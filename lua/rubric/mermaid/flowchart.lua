@@ -20,6 +20,9 @@ if jit and jit.os == "OSX" and jit.arch == "arm64" then
 end
 
 local Graph = require("rubric.mermaid.graph")
+local Text = require("rubric.mermaid.text")
+
+local clip, label_lines = Text.clip, Text.label_lines
 
 local M = {}
 
@@ -69,10 +72,6 @@ local HEADS = { [">"] = "arrow", o = "circle", x = "cross" }
 ---@type table<string, rubric.mermaid.Head>
 local TAILS = { ["<"] = "arrow", o = "circle", x = "cross" }
 
----The characters of entity codes with a name (`#quot;`).
----@type table<string, string>
-local ENTITIES = { quot = '"', amp = "&", lt = "<", gt = ">", nbsp = " ", apos = "'" }
-
 -- The bytes of a node id: letters, digits, `_`, and the bytes of any non-ASCII character.
 local ID = "^([%w_\128-\255]+)()"
 
@@ -80,9 +79,6 @@ local ID = "^([%w_\128-\255]+)()"
 local NODE_TEXT = '^[^%[%]%(%){}"]*()'
 -- The characters unquoted text between the bars of a link may not have.
 local BAR_TEXT = '^[^|"]*()'
-
--- The longest piece of source quoted in an error, in characters.
-local QUOTE_LENGTH = 20
 
 ---The line being read, and how far it is read.
 ---@class rubric.mermaid.flowchart.Scanner
@@ -127,16 +123,6 @@ local function unsupported(scanner, what)
   return fail(scanner, what .. " not supported yet")
 end
 
----`text`, cut to QUOTE_LENGTH characters.
----@param text string
----@return string
-local function clip(text)
-  if vim.fn.strchars(text) <= QUOTE_LENGTH then
-    return text
-  end
-  return vim.fn.strcharpart(text, 0, QUOTE_LENGTH) .. "…"
-end
-
 ---The error for text that is no flowchart syntax rubric knows, from the scanner's position on.
 ---@param scanner rubric.mermaid.flowchart.Scanner
 ---@return nil
@@ -148,47 +134,6 @@ end
 ---@param scanner rubric.mermaid.flowchart.Scanner
 local function skip_spaces(scanner)
   scanner.pos = scanner.text:match("^%s*()", scanner.pos)
-end
-
----The character of the entity code `#name;`, or nil for a name Mermaid does not know or a number
----that is no printable character: the code is then kept as it is written.
----@param name string
----@return string|nil
-local function entity(name)
-  if ENTITIES[name] then
-    return ENTITIES[name]
-  end
-  local digits = name:match("^%d+$")
-  local code = digits and tonumber(digits)
-  if not code or code < 32 or (code >= 127 and code < 160) or code > 0x10FFFF then
-    return nil
-  end
-  if code >= 0xD800 and code <= 0xDFFF then
-    return nil
-  end
-  return vim.fn.nr2char(code, true)
-end
-
----The lines of a label: split at `<br>`, each trimmed and with single spaces, and their entity
----codes (`#quot;`, `#9829;`) turned into the characters they stand for. The codes are read last,
----so `#lt;br>` is text.
----@param raw string the text between the brackets
----@return string[]|nil lines nil when the label has no text
-local function label_lines(raw)
-  local lines = {}
-  local from = 1
-  local empty = true
-  while true do
-    local first, last = raw:find("<[bB][rR]%s*/?>", from)
-    local line = vim.trim(raw:sub(from, first and first - 1 or -1)):gsub("%s+", " ")
-    empty = empty and line == ""
-    lines[#lines + 1] = (line:gsub("#(%w+);", entity))
-    if not first then
-      break
-    end
-    from = last + 1
-  end
-  return not empty and lines or nil
 end
 
 ---Read text and the `closer` after it, from the scanner's position: `"quoted"`, which may hold

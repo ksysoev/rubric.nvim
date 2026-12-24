@@ -25,8 +25,8 @@ local M = {}
 ---How a line is drawn: as a normal, dotted or thick line.
 ---@alias rubric.mermaid.canvas.Style "normal"|"dotted"|"thick"
 
----What an end of a line has on it: an arrowhead, a circle or a cross.
----@alias rubric.mermaid.canvas.Head "arrow"|"circle"|"cross"
+---What an end of a line has on it: an arrowhead, a circle, a cross or an open arrowhead.
+---@alias rubric.mermaid.canvas.Head "arrow"|"circle"|"cross"|"open"
 
 ---The outline of a box (see rubric.mermaid.Shape).
 ---@alias rubric.mermaid.canvas.Shape "rect"|"round"|"stadium"|"subroutine"|"cylinder"|"circle"|"rhombus"|"hexagon"
@@ -95,6 +95,10 @@ local DOTTED_GLYPHS = {
 ---@type table<string, string>
 local ARROW_GLYPHS = { up = "▲", down = "▼", left = "◄", right = "►" }
 
+---The glyphs of an open arrowhead: ASCII, so one cell wide everywhere.
+---@type table<string, string>
+local OPEN_GLYPHS = { up = "^", down = "v", left = "<", right = ">" }
+
 ---The glyphs of the heads that look the same whichever way they point.
 ---@type table<rubric.mermaid.canvas.Head, string>
 local HEAD_GLYPHS = { circle = "○", cross = "×" }
@@ -119,7 +123,8 @@ local SHAPE_GLYPHS = {
 ---of them would be torn apart.
 ---@return boolean
 function M.single_width()
-  for _, glyphs in ipairs({ LINE_GLYPHS, THICK_GLYPHS, DOTTED_GLYPHS, ARROW_GLYPHS, HEAD_GLYPHS, SHAPE_GLYPHS }) do
+  local sets = { LINE_GLYPHS, THICK_GLYPHS, DOTTED_GLYPHS, ARROW_GLYPHS, OPEN_GLYPHS, HEAD_GLYPHS, SHAPE_GLYPHS }
+  for _, glyphs in ipairs(sets) do
     for _, glyph in pairs(glyphs) do
       if vim.api.nvim_strwidth(glyph) ~= 1 then
         return false
@@ -357,11 +362,11 @@ end
 ---@param x integer
 ---@param y integer
 ---@param direction "up"|"down"|"left"|"right" where the head points; a circle and a cross look the same either way
----@param head? rubric.mermaid.canvas.Head default "arrow"
+---@param head? rubric.mermaid.canvas.Head default "arrow"; "open" is an arrowhead of two strokes (`>`)
 function Canvas:arrow(x, y, direction, head)
   local cell = self:cell(x, y, "edge")
   cell.kind = "edge"
-  cell.glyph = HEAD_GLYPHS[head] or ARROW_GLYPHS[direction]
+  cell.glyph = HEAD_GLYPHS[head] or (head == "open" and OPEN_GLYPHS or ARROW_GLYPHS)[direction]
 end
 
 ---The glyph of a cell drawn as a line.

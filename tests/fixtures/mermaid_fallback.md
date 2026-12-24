@@ -1,8 +1,8 @@
 Other type
 
 ```mermaid
-sequenceDiagram
-  Alice->>Bob: Hi
+classDiagram
+  Animal <|-- Duck
 ```
 
 Invisible link

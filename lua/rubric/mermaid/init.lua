@@ -2,8 +2,11 @@
 --- out. `render()` finds the diagram's type from its first word, parses it, lays it out and
 --- draws it, all in Lua and at once, and remembers the result until the text changes. A diagram
 --- of a type rubric does not draw, or one it cannot parse, gives a short reason instead, which
---- is logged once. A diagram type is a parser and a layout (see TYPES); the model
---- (lua/rubric/mermaid/graph.lua) and the canvas (lua/rubric/mermaid/canvas.lua) are shared.
+--- is logged once. A diagram type is a parser and a layout (see TYPES): of flowcharts
+--- (lua/rubric/mermaid/flowchart.lua, layout.lua, with the model in graph.lua) and of sequence
+--- diagrams (lua/rubric/mermaid/sequence.lua, sequence_layout.lua). The canvas
+--- (lua/rubric/mermaid/canvas.lua) and the reading of labels (lua/rubric/mermaid/text.lua) are
+--- shared.
 --- Nothing here touches a buffer: lua/rubric/elements/mermaid.lua shows the drawing. See
 --- |rubric-mermaid|.
 
@@ -36,6 +39,27 @@ M.MAX_EDGES = 100
 ---rank it spans, and nested frames are put in line round after round: hundreds of them around a
 ---few nodes take a third of a second and a canvas of over a thousand rows.
 M.MAX_SUBGRAPHS = 50
+---The largest sequence diagram that is drawn: its participants, its messages and notes together,
+---its blocks, and how deep they are nested. Its layout takes a time that grows with the items
+---times the participants, a few tens of milliseconds at these sizes, but its drawing grows with
+---both too: a row or more for every item, a column of text for every participant, and four
+---columns for every level of blocks.
+M.MAX_PARTICIPANTS = 30
+M.MAX_SEQUENCE_ITEMS = 200
+M.MAX_BLOCKS = 50
+M.MAX_BLOCK_DEPTH = 8
+---The most rows of a sequence diagram that are drawn, as `sequence_rows()` counts them. The
+---limits above bound neither the lines of a text (`<br>`) nor the parts of a block (`else`,
+---`and`, `option`), and each is a row over all the participants: a diagram of tens of thousands
+---of them takes seconds.
+M.MAX_SEQUENCE_ROWS = 1000
+---The most `activate` and `deactivate` statements of a sequence diagram: they take no row, so
+---no other limit counts them.
+M.MAX_ACTIVATIONS = 1000
+---The most columns of a sequence diagram that are drawn. No other limit bounds the length of a
+---text, and a drawing is made cell by cell: the widest one of the most rows, full of text, takes
+---a few hundred milliseconds, one of tens of thousands of columns seconds.
+M.MAX_SEQUENCE_COLUMNS = 700
 
 ---The ranks that the long links of `graph` add to the layout: a link of length n crosses n - 1
 ---ranks between its ends, each a point to place like a node. A link with text is at least two
@@ -78,10 +102,77 @@ local function draw_flowchart(lines)
   return canvas
 end
 
----The diagram types rubric draws.
+---The rows that `items` take at most, as the layout places them
+---(lua/rubric/mermaid/sequence_layout.lua): a row for each line of a text, one or two for the
+---line of a message, the borders of a note and of a block, a line for each part of a block, and
+---a blank row above a note, a block and a message without text, which the layout leaves out
+---where there is one already.
+---@param items rubric.mermaid.sequence.Item[]
+---@return integer
+local function item_rows(items)
+  local rows = 0
+  for _, item in ipairs(items) do
+    if item.kind == "message" then
+      rows = rows + math.max(#item.text, 1) + (item.from == item.to and 2 or 1)
+    elseif item.kind == "note" then
+      rows = rows + #item.text + 3
+    elseif item.kind == "block" then
+      rows = rows + 2
+      for _, section in ipairs(item.sections) do
+        rows = rows + 1 + math.max(item_rows(section.items), 1)
+      end
+    end
+  end
+  return rows
+end
+
+---The rows the drawing of `sequence` has at most: the boxes of its participants, a blank row
+---below them, its items, and the row the lifelines end on.
+---@param sequence rubric.mermaid.Sequence
+---@return integer
+local function sequence_rows(sequence)
+  local box = 0
+  for _, participant in ipairs(sequence.participants) do
+    box = math.max(box, #participant.label + 2)
+  end
+  return box + 1 + item_rows(sequence.items) + 1
+end
+
+---@param lines string[]
+---@return rubric.mermaid.Canvas|nil
+---@return string|nil err
+local function draw_sequence(lines)
+  local sequence, err = require("rubric.mermaid.sequence").parse(lines)
+  if not sequence then
+    return nil, err
+  end
+  local counts = sequence.counts
+  if #sequence.participants > M.MAX_PARTICIPANTS or counts.items > M.MAX_SEQUENCE_ITEMS then
+    local reason = "too large to draw (%d participants, %d messages and notes)"
+    return nil, reason:format(#sequence.participants, counts.items)
+  end
+  if counts.blocks > M.MAX_BLOCKS then
+    return nil, ("too large to draw (%d blocks)"):format(counts.blocks)
+  end
+  if counts.depth > M.MAX_BLOCK_DEPTH then
+    return nil, ("too large to draw (blocks nested %d deep)"):format(counts.depth)
+  end
+  if counts.activations > M.MAX_ACTIVATIONS then
+    return nil, ("too large to draw (%d activations)"):format(counts.activations)
+  end
+  local rows = sequence_rows(sequence)
+  if rows > M.MAX_SEQUENCE_ROWS then
+    return nil, ("too large to draw (%d rows)"):format(rows)
+  end
+  return require("rubric.mermaid.sequence_layout").draw(sequence, M.MAX_SEQUENCE_COLUMNS)
+end
+
+---The diagram types rubric draws. The first one also gets a text that is of none of them: its
+---parser words the reason.
 ---@type rubric.mermaid.Type[]
 M.TYPES = {
   { name = "flowchart", keywords = { "flowchart", "graph" }, draw = draw_flowchart },
+  { name = "sequence", keywords = { "sequenceDiagram" }, draw = draw_sequence },
 }
 
 ---Texts remembered before the cache is emptied. An edited diagram is a new text on every
@@ -102,12 +193,13 @@ local WIDTH_REASON = "needs single-width box characters"
 local width_logged = false
 
 ---The first word of a diagram, which names its type: of the first line that is not blank and
----not a `%%` comment.
+---not a `%%` comment. No-break spaces around a line are white space, as they are to the parser
+---of sequence diagrams.
 ---@param lines string[]
 ---@return string|nil
 local function keyword(lines)
   for _, line in ipairs(lines) do
-    local text = vim.trim(line)
+    local text = require("rubric.mermaid.text").trim(line)
     if text ~= "" and not vim.startswith(text, "%%") then
       return text:match("^[^%s;]+")
     end

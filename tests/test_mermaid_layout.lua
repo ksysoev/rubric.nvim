@@ -2512,6 +2512,7 @@ T["layout"]["is not compiled by LuaJIT on macOS arm64"] = function()
     for _ = 1, 100 do
       mermaid.reset()
       assert(mermaid.render("graph TD\nsubgraph S\nA --> B\nend\nA -->|yes| C\nB --> D\nC --> D\nD --> A"))
+      assert(mermaid.render("sequenceDiagram\nA->>+B: x\nNote over A,B: n\nalt a\nB-->>-A: y\nelse b\nA->>A: z\nend"))
     end
     return vim.tbl_keys(compiled)
   ]])
@@ -2611,7 +2612,7 @@ T["render()"]["gives the reason a text is not drawn, and logs it once"] = functi
 end
 
 T["render()"]["does not draw another diagram type or an empty block"] = function()
-  eq({ mermaid.render("sequenceDiagram\n  Alice->>Bob: Hi") }, { nil, '"sequenceDiagram" is not supported' })
+  eq({ mermaid.render("classDiagram\n  Animal <|-- Duck") }, { nil, '"classDiagram" is not supported' })
   eq({ mermaid.render("") }, { nil, "the diagram is empty" })
 end
 
@@ -2766,7 +2767,8 @@ T["render()"]["draws the largest graphs with subgraphs it accepts without a long
 end
 
 T["render()"]["lists the diagram types it draws"] = function()
-  eq(#mermaid.TYPES, 1)
+  -- The sequence diagrams are in tests/test_mermaid_sequence.lua.
+  eq(#mermaid.TYPES, 2)
   eq(mermaid.TYPES[1].name, "flowchart")
   eq(mermaid.TYPES[1].keywords, { "flowchart", "graph" })
 end
