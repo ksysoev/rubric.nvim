@@ -241,18 +241,17 @@ function M.press(step, prepared)
     return
   end
   if insert and not prepared then
-    -- A completion left active would take the text around the new place of the cursor for its own.
-    -- A typed Tab expands the abbreviation before the cursor, a mapping of it does not: CTRL-]
-    -- does. Then run again, as the text may have changed.
-    local first
+    -- Each of these runs press() again after it, as the text may have changed.
+    local again = ("lua require('rubric.navigate').press(%d, true)"):format(step)
+    local continue = require("rubric.continue")
     if mode == "ic" then
-      first = end_completion()
-    elseif require("rubric.continue").abbreviated(vim.api.nvim_get_current_line(), cursor[2]) then
-      first = "<C-]>"
-    end
-    if first then
-      local keys = ("%s<Cmd>lua require('rubric.navigate').press(%d, true)<CR>"):format(first, step)
+      -- A completion left active would take the text around the new place of the cursor for its own.
+      local keys = ("%s<Cmd>%s<CR>"):format(end_completion(), again)
       vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes(keys, true, true, true), "in", false)
+      return
+    elseif continue.abbreviated(vim.api.nvim_get_current_line(), cursor[2]) then
+      -- A typed Tab expands the abbreviation before the cursor, a mapping of it does not.
+      continue.expand(again)
       return
     end
   end

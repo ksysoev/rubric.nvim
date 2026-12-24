@@ -505,6 +505,55 @@ T["abbreviation"] = function()
   eq(lines()[3], "| the thecccc |   d |")
 end
 
+T["abbreviation that reads the next key"] = function()
+  child.cmd([[
+    function! Eatchar(pat)
+      let c = nr2char(getchar(0))
+      return (c =~ a:pat) ? '' : c
+    endfunction
+    function! Eatcharstr(pat)
+      let c = getcharstr(0)
+      return (c =~ a:pat) ? '' : c
+    endfunction
+  ]])
+  local cases = {
+    [[iabbrev <silent> teh the<C-R>=Eatchar('\s')<CR>]],
+    [[iabbrev <silent> teh the<C-R>=Eatcharstr('\s')<CR>]],
+    -- The key is dropped, whatever it is.
+    [[iabbrev <silent> teh the<C-R>=Eatchar('.')<CR>]],
+    [[iabbrev <expr> teh 'the' .. Eatchar('\s')]],
+  }
+  local moved = { "| a     | b |", "|-------|---|", "| c the | d |" }
+  for _, abbreviation in ipairs(cases) do
+    child.cmd("iabclear")
+    child.cmd(abbreviation)
+    for key, target in pairs({ ["<Tab>"] = { 3, 10 }, ["<S-Tab>"] = { 1, 10 } }) do
+      open({ "| a | b |", "| --- | --- |", "| c | d |" })
+      put_cursor(3, 3)
+      child.type_keys("i", " teh", key)
+      eq({ abbreviation, key, lines(), cursor(), mode() }, { abbreviation, key, moved, target, "i" })
+      child.type_keys("<Esc>")
+    end
+    -- With the next keys typed ahead, as in a macro, Enter in a list among them.
+    open({ "| a | b |", "| --- | --- |", "| c | d |", "", "- a" })
+    put_cursor(3, 3)
+    child.type_keys("i teh<Tab>teh <Tab>x<Esc>GA teh<CR>y<Esc>")
+    eq({ abbreviation, lines()[3]:match("^| c the |") }, { abbreviation, "| c the |" })
+    eq({ abbreviation, vim.list_slice(lines(), #lines() - 1) }, { abbreviation, { "- a the", "- y" } })
+  end
+  eq(helpers.notifications(child), {})
+end
+
+T["abbreviation expands once and leaves no mapping of CTRL-]"] = function()
+  child.cmd("iabbrev teh the")
+  child.cmd("iabbrev the THE")
+  open(ALIGNED)
+  put_cursor(3, 2)
+  child.type_keys("i", "teh", "<Tab>")
+  eq(lines()[3], "| thecccc |   d |")
+  eq(child.fn.mapcheck("<C-]><Plug>", "i") .. child.fn.mapcheck("<C-]><Plug>", "n"), "")
+end
+
 T["keymaps"] = MiniTest.new_set()
 
 T["keymaps"]["move the keys; outside a table the new key does its own action"] = function()
