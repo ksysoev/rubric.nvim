@@ -250,7 +250,7 @@ shows as
   100 ranks, stays a code block (`mermaid: too large to draw (…)`): it is laid out while the editor waits. So does a
   sequence diagram of more than 30 participants, 200 messages and notes, 50 blocks or 1000 `activate` and
   `deactivate` statements, with blocks nested more than 8 deep, or whose drawing would be more than 1000 rows long
-  (lines of text, parts of blocks).
+  (lines of text, parts of blocks) or more than 700 columns wide (long texts).
 - Diagrams need box-drawing characters that are one cell wide: with `ambiwidth=double` (or a `setcellwidths()` that
   widens them) the blocks stay code blocks, with the reason `mermaid: needs single-width box characters`.
 - Where two lines cross, one passes over the other (`─│─`); a `┼` is a junction of one line.

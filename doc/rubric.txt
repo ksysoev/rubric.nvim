@@ -633,7 +633,9 @@ more than 1000 rows long (`mermaid: too large to draw (1500 rows)`): every
 line of a text (`<br>`) and every part of a block (`else`, `and`, `option`)
 is a row, and no other limit counts them. The rows are counted before the
 diagram is laid out, a blank row too many here and there, so a drawing of a
-few rows less than 1000 may be left out too.
+few rows less than 1000 may be left out too. Nor is one drawn that would be
+more than 700 columns wide (`mermaid: too large to draw (900 columns)`): no
+other limit counts the length of a text.
 
 Drawing is immediate, and a drawn diagram is kept until the text of its
 block changes. See |rubric-config-mermaid|; `:checkhealth rubric` lists the

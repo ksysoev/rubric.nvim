@@ -179,25 +179,8 @@ local function cannot_parse(state)
   return fail(state, ('cannot parse "%s"'):format(clip(state.statement)))
 end
 
----A no-break space (U+00A0) in UTF-8: white space to Mermaid, but not to Lua's `%s`.
-local NBSP = "\194\160"
-
----`text` without the white space around it, no-break spaces included: an editor or a paste may
----indent a line with them, and a name with one left on it would be another participant.
----@param text string
----@return string
-local function trim(text)
-  text = vim.trim(text)
-  while true do
-    if text:sub(1, #NBSP) == NBSP then
-      text = vim.trim(text:sub(#NBSP + 1))
-    elseif text:sub(-#NBSP) == NBSP then
-      text = vim.trim(text:sub(1, -#NBSP - 1))
-    else
-      return text
-    end
-  end
-end
+local NBSP = Text.NBSP
+local trim = Text.trim
 
 ---`line` without its comment: a `#` that starts no entity code (`#59;`, `#quot;`) and what
 ---follows it, as in Mermaid, whatever the statement.
@@ -227,6 +210,20 @@ local function spaced(statement)
   return (statement:sub(1, colon - 1):gsub(NBSP, " ")) .. statement:sub(colon)
 end
 
+---Whether the `;` at `semicolon` ends an entity code (`#59;`) that starts at `from` or after it:
+---only the letters and digits before the `;` are looked at, not the statement before them.
+---@param line string
+---@param from integer
+---@param semicolon integer
+---@return boolean
+local function ends_code(line, from, semicolon)
+  local start = semicolon - 1
+  while start >= from and line:find("^%w", start) do
+    start = start - 1
+  end
+  return start >= from and start < semicolon - 1 and line:sub(start, start) == "#"
+end
+
 ---The statements of a line: its parts between `;`. The `;` that ends an entity code (`#59;`)
 ---is part of its statement.
 ---@param line string trimmed
@@ -236,7 +233,7 @@ local function split_statements(line)
   local from, pos = 1, 1
   while from <= #line do
     local semicolon = line:find(";", pos, true)
-    if semicolon and line:sub(from, semicolon):match("#%w+;$") then
+    if semicolon and ends_code(line, from, semicolon) then
       pos = semicolon + 1
     else
       local statement = trim(line:sub(from, (semicolon or #line + 1) - 1))

@@ -855,6 +855,48 @@ T["messages"]["passes over the lifelines between its ends, with its text from th
   })
 end
 
+T["messages"]["keeps a text off a lifeline it ends beside, between the ends of its message"] = function()
+  -- "optional" would fill the cells between A and B, which "unknown" has set apart.
+  expect_drawing({
+    "sequenceDiagram",
+    "participant A",
+    "participant B",
+    "participant C",
+    "B->>A: unknown",
+    "A->>C: optional",
+  }, {
+    "┌───┐      ┌───┐  ┌───┐",
+    "│ A │      │ B │  │ C │",
+    "└─┬─┘      └─┬─┘  └─┬─┘",
+    "  │          │      │",
+    "  │ unknown  │      │",
+    "  │◄─────────│      │",
+    "  │ optional │      │",
+    "  │────────────────►│",
+    "  │          │      │",
+  })
+  -- To the left, a text ends at the sender: each of its lines stays off the lifeline before it.
+  expect_drawing({
+    "sequenceDiagram",
+    "participant A",
+    "participant B",
+    "participant C",
+    "B->>C: unknown",
+    "C->>A: optional<br>x",
+  }, {
+    "┌───┐  ┌───┐      ┌───┐",
+    "│ A │  │ B │      │ C │",
+    "└─┬─┘  └─┬─┘      └─┬─┘",
+    "  │      │          │",
+    "  │      │ unknown  │",
+    "  │      │─────────►│",
+    "  │      │ optional │",
+    "  │      │        x │",
+    "  │◄────────────────│",
+    "  │      │          │",
+  })
+end
+
 T["self messages"] = MiniTest.new_set()
 
 T["self messages"]["draws a loop to the right of the lifeline, below the text"] = function()
@@ -1048,6 +1090,34 @@ T["activations"]["activates the sender of a message to itself"] = function()
     "  │───┐",
     "  │◄──┘",
     "  │",
+  })
+end
+
+T["activations"]["starts below a note that comes before `activate`"] = function()
+  expect_drawing({
+    "sequenceDiagram",
+    "participant A",
+    "participant B",
+    "participant C",
+    "Note right of B: wide right note of B",
+    "activate B",
+    "Note over B: n",
+    "B-xC: lost",
+  }, {
+    "┌───┐  ┌───┐                      ┌───┐",
+    "│ A │  │ B │                      │ C │",
+    "└─┬─┘  └─┬─┘                      └─┬─┘",
+    "  │      │                          │",
+    "  │      │ ┌──────────────────────┐ │",
+    "  │      │ │ wide right note of B │ │",
+    "  │      │ └──────────────────────┘ │",
+    "  │      ┃                          │",
+    "  │    ┌─┴─┐                        │",
+    "  │    │ n │                        │",
+    "  │    └─┬─┘                        │",
+    "  │      ┃           lost           │",
+    "  │      ┃─────────────────────────×│",
+    "  │      ┃                          │",
   })
 end
 
@@ -1699,6 +1769,15 @@ T["render()"]["lists sequence diagrams among the types it draws"] = function()
   eq(mermaid.TYPES[2].keywords, { "sequenceDiagram" })
 end
 
+T["render()"]["knows a sequence diagram by a header indented with no-break spaces"] = function()
+  local nbsp = "\194\160"
+  local plain = assert(mermaid.render("sequenceDiagram\nA->>B: x")).lines
+  eq(assert(mermaid.render(nbsp .. " " .. nbsp .. "sequenceDiagram" .. nbsp .. "\nA->>B: x")).lines, plain)
+  -- Before the header, a line of them is a blank one, and a `%%` line after them a comment.
+  local source = { nbsp .. nbsp, nbsp .. "%% a comment", " " .. nbsp .. "sequenceDiagram", "A->>B: x" }
+  eq(assert(mermaid.render(table.concat(source, "\n"))).lines, plain)
+end
+
 -- The source of a diagram of `participants` participants and `messages` messages, each from a
 -- participant to the one `span` columns on.
 local function large(participants, messages, span)
@@ -1767,6 +1846,67 @@ T["render()"]["does not draw a diagram of too many rows"] = function()
   eq({ render_in_time(activations) }, { nil, "too large to draw (100000 activations)" })
 end
 
+T["render()"]["does not draw a diagram of too many columns"] = function()
+  -- A message between two participants: their boxes, and three cells more than its text.
+  local function wide(columns)
+    return "sequenceDiagram\nA->>B: " .. ("x"):rep(columns - 8)
+  end
+  local limit = mermaid.MAX_SEQUENCE_COLUMNS
+  eq(assert(render_in_time(wide(limit))).width, limit)
+  eq({ render_in_time(wide(limit + 1)) }, { nil, ("too large to draw (%d columns)"):format(limit + 1) })
+  eq({ render_in_time(wide(60008)) }, { nil, "too large to draw (60008 columns)" })
+  -- The text of a participant, of a note, of a message to itself and of a block.
+  local label = ("x"):rep(2000)
+  local sources = {
+    ("sequenceDiagram\nparticipant A as %s\nparticipant B as %s"):format(label, label),
+    "sequenceDiagram\nNote left of A: " .. label,
+    "sequenceDiagram\nNote right of A: " .. label,
+    "sequenceDiagram\nNote over A: " .. label,
+    "sequenceDiagram\nA->>A: " .. label,
+    "sequenceDiagram\nloop " .. label .. "\nA->>B: x\nend",
+    "sequenceDiagram\nalt\nA->>B: x\nelse " .. label .. "\nend",
+  }
+  for _, source in ipairs(sources) do
+    local diagram, err = render_in_time(source)
+    eq({ source:sub(1, 40), diagram, (err or ""):match("^too large to draw %(%d+ columns%)$") ~= nil }, {
+      source:sub(1, 40),
+      nil,
+      true,
+    })
+  end
+  -- As many rows as are drawn, each as wide as a diagram may be.
+  local rows = { "sequenceDiagram\nA->>B: " .. ("x"):rep(60000) }
+  for _ = 2, mermaid.MAX_SEQUENCE_ITEMS do
+    rows[#rows + 1] = "A->>B: x" .. ("<br>x"):rep(2)
+  end
+  eq({ render_in_time(table.concat(rows, "\n")) }, { nil, "too large to draw (60008 columns)" })
+end
+
+-- Parse `lines`, or fail when it took longer than a second.
+local function parse_in_time(lines)
+  local start = vim.uv.hrtime()
+  local model, err = sequence.parse(lines)
+  local elapsed = (vim.uv.hrtime() - start) / 1e6
+  if elapsed > 1000 then
+    error(("parsing took %.0f ms"):format(elapsed), 0)
+  end
+  return model, err
+end
+
+T["render()"]["reads a line of many no-break spaces or entity codes without a long pause"] = function()
+  local nbsp = "\194\160"
+  local indented = nbsp:rep(60000) .. "A->>B: x" .. nbsp:rep(60000)
+  eq(assert(parse_in_time({ "sequenceDiagram", indented })).items, { message("A", "B", { "x" }) })
+  eq(assert(render_in_time("sequenceDiagram\n" .. indented)).lines, draw("sequenceDiagram\nA->>B: x"))
+  -- The `;` of an entity code ends no statement: each is looked at once.
+  local codes = "A->>B: " .. ("#59;"):rep(20000)
+  eq(assert(parse_in_time({ "sequenceDiagram", codes })).items, { message("A", "B", { (";"):rep(20000) }) })
+  eq({ render_in_time("sequenceDiagram\n" .. codes) }, { nil, "too large to draw (20008 columns)" })
+  -- Nor do the statements of a line: each is copied once.
+  local statements = assert(parse_in_time({ "sequenceDiagram", ("activate A;deactivate A;"):rep(400) }))
+  eq(statements.counts.activations, 800)
+end
+
 T["render()"]["counts at least the rows a diagram is drawn on"] = function()
   local sources = {
     "sequenceDiagram\nA->>B: x",
@@ -1792,7 +1932,8 @@ end
 
 T["render()"]["draws the largest diagrams it accepts without a long pause"] = function()
   -- A message for every row over all the columns, in the deepest blocks, with notes over all
-  -- the lifelines: a few tens of milliseconds each on a developer's machine. The bound leaves
+  -- the lifelines: a few tens of milliseconds each on a developer's machine, and a third of a
+  -- second for the widest one, full of text. The bound leaves
   -- room for a slow CI runner, and still fails for a layout that takes seconds.
   local blocks = { "sequenceDiagram" }
   for index = 1, mermaid.MAX_PARTICIPANTS do
@@ -1825,8 +1966,17 @@ T["render()"]["draws the largest diagrams it accepts without a long pause"] = fu
     local text = ("Line<br>"):rep(math.floor(lines / count) + (index <= lines % count and 1 or 0) - 1)
     rows[#rows + 1] = ("P1->>+P%d: %sLine"):format(mermaid.MAX_PARTICIPANTS, text)
   end
+  -- The same rows, as wide as a diagram may be: a text over all the columns on each.
+  local columns = mermaid.MAX_SEQUENCE_COLUMNS
+  local wide = { "sequenceDiagram" }
+  -- A note over two participants is four cells wider than its text; ten rows and a blank one each.
+  local note = ("x"):rep(columns - 4)
+  for _ = 1, math.floor((mermaid.MAX_SEQUENCE_ROWS - 5) / 11) do
+    wide[#wide + 1] = "Note over A,B: " .. (note .. "<br>"):rep(7) .. note
+  end
   local cases = {
     table.concat(rows, "\n"),
+    table.concat(wide, "\n"),
     large(mermaid.MAX_PARTICIPANTS, mermaid.MAX_SEQUENCE_ITEMS, 1),
     large(mermaid.MAX_PARTICIPANTS, mermaid.MAX_SEQUENCE_ITEMS, mermaid.MAX_PARTICIPANTS - 1),
     table.concat(blocks, "\n"),
@@ -1838,6 +1988,8 @@ T["render()"]["draws the largest diagrams it accepts without a long pause"] = fu
     assert(diagram, err)
     eq(#diagram.lines, diagram.height)
     eq({ index, diagram.height }, { index, index == 1 and mermaid.MAX_SEQUENCE_ROWS or diagram.height })
+    eq({ index, diagram.width }, { index, index == 2 and columns or diagram.width })
+    eq({ index, diagram.width <= columns, diagram.height <= mermaid.MAX_SEQUENCE_ROWS }, { index, true, true })
     if elapsed > 1000 then
       error(("drawing the large diagram %d took %.0f ms"):format(index, elapsed), 0)
     end

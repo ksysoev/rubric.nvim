@@ -56,6 +56,10 @@ M.MAX_SEQUENCE_ROWS = 1000
 ---The most `activate` and `deactivate` statements of a sequence diagram: they take no row, so
 ---no other limit counts them.
 M.MAX_ACTIVATIONS = 1000
+---The most columns of a sequence diagram that are drawn. No other limit bounds the length of a
+---text, and a drawing is made cell by cell: the widest one of the most rows, full of text, takes
+---a few hundred milliseconds, one of tens of thousands of columns seconds.
+M.MAX_SEQUENCE_COLUMNS = 700
 
 ---The ranks that the long links of `graph` add to the layout: a link of length n crosses n - 1
 ---ranks between its ends, each a point to place like a node. A link with text is at least two
@@ -160,7 +164,7 @@ local function draw_sequence(lines)
   if rows > M.MAX_SEQUENCE_ROWS then
     return nil, ("too large to draw (%d rows)"):format(rows)
   end
-  return require("rubric.mermaid.sequence_layout").draw(sequence)
+  return require("rubric.mermaid.sequence_layout").draw(sequence, M.MAX_SEQUENCE_COLUMNS)
 end
 
 ---The diagram types rubric draws. The first one also gets a text that is of none of them: its
@@ -189,12 +193,13 @@ local WIDTH_REASON = "needs single-width box characters"
 local width_logged = false
 
 ---The first word of a diagram, which names its type: of the first line that is not blank and
----not a `%%` comment.
+---not a `%%` comment. No-break spaces around a line are white space, as they are to the parser
+---of sequence diagrams.
 ---@param lines string[]
 ---@return string|nil
 local function keyword(lines)
   for _, line in ipairs(lines) do
-    local text = vim.trim(line)
+    local text = require("rubric.mermaid.text").trim(line)
     if text ~= "" and not vim.startswith(text, "%%") then
       return text:match("^[^%s;]+")
     end

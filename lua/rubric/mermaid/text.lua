@@ -1,6 +1,7 @@
 ---@brief The text of Mermaid diagrams, as every diagram type reads it: the lines of a label
 --- (`<br>` starts a new one, entity codes such as `#quot;` and `#9829;` become their characters),
---- and a piece of the source cut short for an error message. The parsers of the diagram types
+--- a line without the white space around it, no-break spaces included, and a piece of the
+--- source cut short for an error message. The parsers of the diagram types
 --- (lua/rubric/mermaid/flowchart.lua, lua/rubric/mermaid/sequence.lua) share it, so a label
 --- reads the same in each of them.
 
@@ -17,6 +18,39 @@ local ENTITIES = { quot = '"', amp = "&", lt = "<", gt = ">", nbsp = " ", apos =
 
 -- The longest piece of source quoted in an error, in characters.
 local QUOTE_LENGTH = 20
+
+---A no-break space (U+00A0) in UTF-8: white space to Mermaid, but not to Lua's `%s`.
+M.NBSP = "\194\160"
+
+-- The pattern of a no-break space at the position a search starts from.
+local NBSP_HERE = "^" .. M.NBSP
+
+---`text` without the white space around it, no-break spaces included: an editor or a paste may
+---indent a line with them. Each byte is looked at once, however long the white space is.
+---@param text string
+---@return string
+function M.trim(text)
+  local first, last = 1, #text
+  while first <= last do
+    if text:find("^%s", first) then
+      first = first + 1
+    elseif text:find(NBSP_HERE, first) then
+      first = first + #M.NBSP
+    else
+      break
+    end
+  end
+  while last >= first do
+    if text:find("^%s", last) then
+      last = last - 1
+    elseif last > first and text:find(NBSP_HERE, last - 1) then
+      last = last - #M.NBSP
+    else
+      break
+    end
+  end
+  return text:sub(first, last)
+end
 
 ---`text`, cut to the longest piece of source an error quotes.
 ---@param text string
