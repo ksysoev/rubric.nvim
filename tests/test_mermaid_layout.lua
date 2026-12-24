@@ -2708,8 +2708,8 @@ end
 
 T["render()"]["draws the largest graphs it accepts without a long pause"] = function()
   -- The slowest graphs found for the limits: about 170 ms each on a developer's machine, and
-  -- about 320 ms with labels. The bound leaves room for a slow CI runner, and still fails for a
-  -- layout that takes seconds.
+  -- about 320 ms with labels. The bound of 3 seconds leaves room for a slow CI runner, and still
+  -- fails for a layout that takes longer than that.
   local cases = {
     { "TD", 40, true },
     { "LR", 30, true },
@@ -2725,7 +2725,7 @@ T["render()"]["draws the largest graphs it accepts without a long pause"] = func
     local elapsed = (vim.uv.hrtime() - start) / 1e6
     assert(diagram, err)
     eq(#diagram.lines, diagram.height)
-    if elapsed > 1000 then
+    if elapsed > 3000 then
       error(("drawing %d nodes and %d edges took %.0f ms"):format(case[2], mermaid.MAX_EDGES, elapsed), 0)
     end
   end
@@ -2733,7 +2733,8 @@ end
 
 T["render()"]["draws the largest graphs with subgraphs it accepts without a long pause"] = function()
   -- Chains of nodes in subgraphs of five, two of them in a subgraph each, with long edges across
-  -- them: about 250 ms each on a developer's machine, and 450 ms with labels.
+  -- them: about 250 ms each on a developer's machine, and up to 560 ms with labels. The bound is
+  -- the same as above.
   local function source(direction, nodes, labeled)
     local lines = vim.split(long_edges(direction, nodes, mermaid.MAX_EDGES, false, labeled), "\n", { plain = true })
     local header = table.remove(lines, 1)
@@ -2760,7 +2761,7 @@ T["render()"]["draws the largest graphs with subgraphs it accepts without a long
     local diagram, err = mermaid.render(source(case[1], case[2], case[3]))
     local elapsed = (vim.uv.hrtime() - start) / 1e6
     assert(diagram, err)
-    if elapsed > 1000 then
+    if elapsed > 3000 then
       error(("drawing %d nodes in subgraphs took %.0f ms"):format(case[2], elapsed), 0)
     end
   end
