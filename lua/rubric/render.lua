@@ -351,21 +351,43 @@ local function draw(buf, parser, tree, ranges, reveal, keeps_conceals)
   end
 end
 
----Markdown parsers of buffers whose own tree-sitter language is another one, by buffer.
+---Rubric's own Markdown parsers, by buffer.
 ---@type table<integer, vim.treesitter.LanguageTree>
 local own_parsers = {}
 
----The `markdown` parser of `buf`. A buffer whose filetype maps to markdown shares Neovim's
----parser (the one highlighting uses). Any other buffer (a listed filetype such as "quarto",
----or one enabled by :Rubric enable) gets a parser of rubric's own: get_parser() with another
----language would replace the buffer's cached parser, taking it from its other users.
+---The parsers an asynchronous parse runs on, and the start of the last render() that waits for it to
+---end. Two parses at a time on one parser would mix up their trees: see get_parser().
+---@type table<vim.treesitter.LanguageTree, true>
+local parsing = {}
+---@type table<vim.treesitter.LanguageTree, fun()>
+local waiting = {}
+
+---Drop rubric's own parser of `buf`: it follows the text no more. A parse that runs on it may never
+---end.
+---@param buf integer
+local function drop_parser(buf)
+  local parser = own_parsers[buf]
+  if parser then
+    own_parsers[buf] = nil
+    parsing[parser] = nil
+    waiting[parser] = nil
+  end
+end
+
+---The `markdown` parser rubric draws `buf` from: one of its own, not the one Neovim caches for the
+---buffer (vim.treesitter.get_parser()). An asynchronous parse stops every few milliseconds, also in
+---the middle of an inline element's region, and goes on with the state the parser is in then.
+---Neovim's highlighter parses the cached one at any time: a region parsed on both sides of that would
+---get a tree of other text, and keep it until it is edited. And for a buffer of another language (a
+---listed filetype such as "quarto", or one enabled by :Rubric enable) get_parser() would replace the
+---cached parser, taking it from its other users.
 ---vim.treesitter._create_parser() is the only way to get a buffer parser that follows edits
 ---without that cache (0.11 and 0.12); it is private, so it is called in a pcall.
 ---@param buf integer
----@return vim.treesitter.LanguageTree|nil
+---@return vim.treesitter.LanguageTree|nil parser nil when `buf` is not loaded or cannot have one
 local function get_parser(buf)
-  if vim.treesitter.language.get_lang(vim.bo[buf].filetype) == "markdown" then
-    return vim.treesitter.get_parser(buf, "markdown", { error = false })
+  if not vim.api.nvim_buf_is_loaded(buf) then
+    return nil
   end
   if not own_parsers[buf] then
     local ok, parser = pcall(vim.treesitter._create_parser, buf, "markdown")
@@ -374,8 +396,27 @@ local function get_parser(buf)
       return nil
     end
     own_parsers[buf] = parser
+    -- The buffer may be unloaded without a BufUnload event.
+    parser:register_cbs({
+      on_detach = function()
+        if own_parsers[buf] == parser then
+          drop_parser(buf)
+        end
+      end,
+    })
   end
   return own_parsers[buf]
+end
+
+---Neovim's `markdown` parser of `buf`, the one highlighting uses. Its injected languages color the
+---code blocks.
+---@param buf integer
+---@return vim.treesitter.LanguageTree|nil parser nil when the filetype of `buf` is of another language
+local function get_shared_parser(buf)
+  if vim.treesitter.language.get_lang(vim.bo[buf].filetype) ~= "markdown" then
+    return nil
+  end
+  return vim.treesitter.get_parser(buf, "markdown", { error = false })
 end
 
 ---The root of the `markdown` tree of `buf`, parsed now: the tree of the last draw may be behind
@@ -404,7 +445,7 @@ local function reads_all_names(query)
   return type(query) == "table" and vim.list_contains(query.captures, "_rubric")
 end
 
----Make the parser of `buf` read the block languages that queries/markdown/injections.scm adds
+---Make Neovim's parser of `buf` read the block languages that queries/markdown/injections.scm adds
 ---(`c++`, `{.python}`). A parser made before rubric was on 'runtimepath' (a lazy-loaded plugin)
 ---keeps the injection query of that time, and nothing public replaces it: the field is private,
 ---hence the pcall. Such a parser would go on without colors for these blocks.
@@ -412,7 +453,7 @@ end
 ---@return boolean changed whether the query was replaced: the buffer must be parsed again
 function M.sync_injections(buf)
   local ok, changed = pcall(function()
-    local parser = get_parser(buf) --[[@as table]]
+    local parser = get_shared_parser(buf) --[[@as table]]
     if not parser or reads_all_names(parser._injection_query) then
       return false
     end
@@ -432,11 +473,12 @@ function M.sync_injections(buf)
   return ok and changed
 end
 
----Make the next parse of `buf` start over, injected languages included: a code block parsed
----before its language got an alias (lua/rubric/languages.lua) has no injected tree until then.
+---Make the next parse of Neovim's parser of `buf` start over, injected languages included: a code
+---block parsed before its language got an alias (lua/rubric/languages.lua) has no injected tree
+---until then.
 ---@param buf integer
 function M.invalidate(buf)
-  local ok, parser = pcall(get_parser, buf)
+  local ok, parser = pcall(get_shared_parser, buf)
   if ok and parser then
     pcall(parser.invalidate, parser, true)
   end
@@ -447,10 +489,36 @@ end
 local last_render = {}
 local renders = 0
 
+---Parse `rows` with `parser`, asynchronously, and call `on_parsed`; then start the render() that waits
+---for the parser, unless `on_parsed` goes on parsing. Not to be called while the parser parses.
+---@param parser vim.treesitter.LanguageTree
+---@param rows { [1]: integer, [2]: integer }|nil 0-based, end exclusive; nil: only the blocks
+---@param on_parsed fun(err: any) `err` is nil when the rows are parsed; must not throw
+local function parse(parser, rows, on_parsed)
+  local function ended(err)
+    parsing[parser] = nil
+    on_parsed(err)
+    local start = waiting[parser]
+    if start and not parsing[parser] then
+      waiting[parser] = nil
+      -- Later: a parse of the same rows asked for in a parse callback gets the result of the one
+      -- that ended, a timeout too.
+      vim.schedule(start)
+    end
+  end
+  parsing[parser] = true
+  local ok, parse_err = pcall(parser.parse, parser, rows, function(err, trees)
+    ended(not trees and (err or "no tree") or err)
+  end)
+  if not ok then
+    ended(parse_err)
+  end
+end
+
 ---Drop rubric's own parser of `buf`: its buffer is unloaded, which detaches the parser.
 ---@param buf integer
 function M.forget(buf)
-  own_parsers[buf] = nil
+  drop_parser(buf)
   last_render[buf] = nil
 end
 
@@ -497,7 +565,7 @@ end
 ---with the revealed row once the marks are drawn: at once when the tree is up to date, later
 ---otherwise. An error while drawing is caught and reported once, and `on_done` is still called.
 ---A call made while an earlier one of the same buffer still parses takes its place: the earlier one
----neither draws nor calls its `on_done`.
+---neither draws nor calls its `on_done`, and the call starts when the parse that runs has ended.
 ---@param buf integer
 ---@param is_current fun(): boolean whether the buffer should still be drawn when parsing ends
 ---@param on_done? fun(reveal: integer|nil)
@@ -540,19 +608,15 @@ function M.render(buf, is_current, on_done, keeps_conceals)
     done()
   end
 
-  ---Parse the inline elements of `rows`, then call `on_parsed`, unless the buffer is not to be
-  ---drawn any more. For use in a parse callback: throws no error of the parse.
-  ---@param rows { [1]: integer, [2]: integer }
+  ---Parse `rows`, then call `on_parsed`, unless the buffer is not to be drawn any more.
+  ---@param rows { [1]: integer, [2]: integer }|nil nil: only the blocks
   ---@param on_parsed fun(err: any) `err` is nil when the rows are parsed
   local function parse_rows(rows, on_parsed)
-    local ok, parse_err = pcall(parser.parse, parser, rows, function(err, trees)
+    parse(parser, rows, function(err)
       if is_wanted() then
-        on_parsed(not trees and (err or "no tree") or err)
+        on_parsed(err)
       end
     end)
-    if not ok then
-      on_parsed(parse_err)
-    end
   end
 
   ---Parse what drawing needs, and draw. `parsed` are the rows parsed so far.
@@ -596,20 +660,26 @@ function M.render(buf, is_current, on_done, keeps_conceals)
     end)
   end
 
-  -- No range: only the blocks are parsed.
-  parser:parse(nil, function(err, trees)
+  local function start()
     if not is_wanted() then
       return
     end
-    if err or not trees then
-      -- E.g. "TIMEOUT" past 'redrawtime'. Keep the marks drawn before, and report the attempt
-      -- as done, so moving the cursor on the same line does not parse again and again.
-      warn_parse_error(buf, err)
-      done()
+    if parsing[parser] then
+      waiting[parser] = start
       return
     end
-    parse_and_draw()
-  end)
+    parse_rows(nil, function(err)
+      if err then
+        -- E.g. "TIMEOUT" past 'redrawtime'. Keep the marks drawn before, and report the attempt
+        -- as done, so moving the cursor on the same line does not parse again and again.
+        warn_parse_error(buf, err)
+        done()
+        return
+      end
+      parse_and_draw()
+    end)
+  end
+  start()
 end
 
 return M

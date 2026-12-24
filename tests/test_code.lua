@@ -130,11 +130,16 @@ end
 
 local LABEL_HL = { "RubricCode", "RubricCodeLabel" }
 
--- Wait until tree-sitter has a tree of `lang` over `row` of the current buffer.
+-- Wait until tree-sitter has a tree of `lang` over `row` of the current buffer. Neovim's parser is
+-- parsed here, as its highlighter (off in these cases) does: rubric draws from a parser of its own.
 local function wait_injected(lang, row)
   helpers.wait(
     child,
-    ("vim.treesitter.get_parser(0):language_for_range({ %d, 0, %d, 1 }):lang() == %q"):format(row, row, lang)
+    ("(function() local parser = vim.treesitter.get_parser(0); parser:parse(true); return parser:language_for_range({ %d, 0, %d, 1 }):lang() end)() == %q"):format(
+      row,
+      row,
+      lang
+    )
   )
 end
 
