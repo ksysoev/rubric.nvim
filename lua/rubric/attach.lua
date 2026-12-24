@@ -292,7 +292,7 @@ local function on_win_enter()
   inherit_winopts(win)
   local winopts = require("rubric.winopts")
   winopts.sync(win, attached[buf] ~= nil)
-  winopts.shown(buf)
+  winopts.shown(win, buf)
   render_visible()
   local state = attached[buf]
   if state and not state.reveal_pending then
@@ -472,8 +472,14 @@ local function create_global_autocmds()
   add({ "WinEnter", "WinLeave" }, function()
     last_window = vim.api.nvim_get_current_win()
   end)
+  local winopts = require("rubric.winopts")
+  for _, win in ipairs(vim.api.nvim_list_wins()) do
+    winopts.shown(win, vim.api.nvim_win_get_buf(win))
+  end
   add("WinNew", function()
-    inherit_winopts(vim.api.nvim_get_current_win())
+    local win = vim.api.nvim_get_current_win()
+    inherit_winopts(win)
+    winopts.shown(win, vim.api.nvim_win_get_buf(win))
   end)
   -- Also for disabled buffers: unloading detaches rubric's own parser, which must not be reused.
   vim.api.nvim_create_autocmd("BufUnload", {
@@ -495,7 +501,7 @@ local function create_global_autocmds()
     group = global_group,
     callback = function(args)
       for _, win in ipairs(vim.fn.win_findbuf(args.buf)) do
-        require("rubric.winopts").leave(win, attached[args.buf] ~= nil)
+        winopts.leave(win, attached[args.buf] ~= nil)
       end
     end,
   })
@@ -504,7 +510,7 @@ local function create_global_autocmds()
     group = global_group,
     callback = function(args)
       vim.schedule(function()
-        require("rubric.winopts").forget(tonumber(args.match) or -1)
+        winopts.forget(tonumber(args.match) or -1)
       end)
     end,
   })
@@ -512,7 +518,17 @@ local function create_global_autocmds()
     group = global_group,
     callback = function(args)
       parsed_generation[args.buf] = nil
-      require("rubric.winopts").shown(args.buf)
+      winopts.forget_buffer(args.buf)
+    end,
+  })
+  -- `:bdelete` drops the window options Neovim keeps for the buffer. `:set nobuflisted` has this
+  -- event too, with the option off already, and keeps them.
+  vim.api.nvim_create_autocmd("BufDelete", {
+    group = global_group,
+    callback = function(args)
+      if vim.bo[args.buf].buflisted then
+        winopts.forget_buffer(args.buf)
+      end
     end,
   })
   -- An insert left with CTRL-C has no InsertLeave. This comes before the ModeChanged of an insert,
