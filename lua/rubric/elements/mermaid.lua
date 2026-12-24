@@ -17,13 +17,13 @@ local M = {}
 ---The source of the diagram in `block`: its lines without the fences, each without the list
 ---indentation and quote marks before it. A NUL byte is written `^@`, as Neovim shows it in the
 ---buffer: neither Vim's string functions nor virtual text take one.
----@param ctx rubric.render.Context
+---@param buf integer
 ---@param block rubric.elements.code.Block a fenced block
 ---@return string
-local function source(ctx, block)
+function M.source(buf, block)
   local first = block.open.row + 1
   local last = block.close and block.close.row - 1 or block.last
-  local lines = vim.api.nvim_buf_get_lines(ctx.buf, first, last + 1, false)
+  local lines = vim.api.nvim_buf_get_lines(buf, first, last + 1, false)
   for index, line in ipairs(lines) do
     local prefix = block.prefixes[first + index - 1]
     if prefix then
@@ -33,15 +33,20 @@ local function source(ctx, block)
   return (table.concat(lines, "\n"):gsub("%z", "^@"))
 end
 
+---The highlight group of each kind of text in a diagram.
+---@param config rubric.config.Mermaid
+---@return table<rubric.mermaid.canvas.Kind, string>
+function M.groups(config)
+  return { node = config.node_highlight, text = config.text_highlight, edge = config.edge_highlight }
+end
+
 ---A row of the diagram as virtual text, each run in the highlight group of its kind.
 ---@param ctx rubric.render.Context
 ---@param chunks rubric.mermaid.canvas.Chunk[]
 ---@param before [string, string?][] virtual text before the row
 ---@return [string, string?][]
 local function virtual_row(ctx, chunks, before)
-  local config = ctx.config.mermaid
-  ---@type table<rubric.mermaid.canvas.Kind, string>
-  local groups = { node = config.node_highlight, text = config.text_highlight, edge = config.edge_highlight }
+  local groups = M.groups(ctx.config.mermaid)
   ---@type [string, string?][]
   local row = vim.list_slice(before)
   for _, chunk in ipairs(chunks) do
@@ -217,7 +222,7 @@ function M.draw(ctx, block)
   if ctx.reveal and ctx.reveal >= block.first and ctx.reveal <= block.last then
     return "revealed"
   end
-  local diagram, err = require("rubric.mermaid").render(source(ctx, block))
+  local diagram, err = require("rubric.mermaid").render(M.source(ctx.buf, block))
   if not diagram then
     return "fallback", "mermaid: " .. tostring(err)
   end

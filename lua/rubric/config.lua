@@ -134,6 +134,7 @@ local M = {}
 ---@field list_above string|false start a new list item or quote line above the cursor line
 ---@field table_next string|false in a table, move to the next cell; adds a row after the last one
 ---@field table_prev string|false in a table, move to the previous cell
+---@field mermaid string|false open the Mermaid diagram under the cursor in a window of its own
 
 ---@class rubric.Config
 ---@field log_level string|integer log level name or vim.log.levels number
@@ -268,6 +269,7 @@ M.defaults = {
     list_above = "O",
     table_next = "<Tab>",
     table_prev = "<S-Tab>",
+    mermaid = false,
   },
 }
 
@@ -555,6 +557,7 @@ M.schema["keymaps.list_below"] = { type = validate_key, desc = KEY_DESC }
 M.schema["keymaps.list_above"] = { type = validate_key, desc = KEY_DESC }
 M.schema["keymaps.table_next"] = { type = validate_key, desc = KEY_DESC }
 M.schema["keymaps.table_prev"] = { type = validate_key, desc = KEY_DESC }
+M.schema["keymaps.mermaid"] = { type = validate_key, desc = KEY_DESC }
 
 ---@type rubric.Config|nil
 local current
