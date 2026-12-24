@@ -302,6 +302,51 @@ T["reveal"]["stays in the current window"]["when a call waits after the other bu
   expect_revealed_in_current(ids)
 end
 
+-- Neovim has a SafeState event while the prompt waits for a key, in the other window.
+T["reveal"]["stays in the current window"]["when a call asks for input after a draw"] = function()
+  -- The windows show the whole files, so that they do not scroll (WinScrolled draws again).
+  child.o.lines = 40
+  local ids = open_two_files()
+  child.lua_notify(
+    "vim.api.nvim_win_call(..., function() vim.cmd('edit!') _G.answer = vim.fn.input('Name: ') end)",
+    { ids.other }
+  )
+  vim.uv.sleep(100)
+  eq(child.api.nvim_get_mode().mode, "c")
+  eq(child.api.nvim_get_current_win(), ids.other)
+  -- One key at a time, each with a SafeState of its own.
+  for _, key in ipairs({ "x", "y", "<CR>" }) do
+    child.api.nvim_input(key)
+    vim.uv.sleep(50)
+  end
+  eq(child.lua_get("_G.answer"), "xy")
+  expect_revealed_in_current(ids)
+end
+
+-- Neovim has no SafeState event in Terminal mode.
+T["reveal"]["is in no window after a call that waits in Terminal mode"] = MiniTest.new_set({
+  parametrize = {
+    { "vim.cmd('edit!') vim.wait(50)" },
+    { "vim.api.nvim_buf_set_lines(0, 3, 4, false, { 'text' }) vim.wait(250)" },
+  },
+})
+
+T["reveal"]["is in no window after a call that waits in Terminal mode"]["with"] = function(code)
+  -- The windows show the whole files, so that they do not scroll (WinScrolled draws again).
+  child.o.lines = 40
+  local ids = open_two_files()
+  child.cmd("new")
+  child.cmd("terminal cat")
+  child.cmd("startinsert")
+  vim.uv.sleep(100)
+  eq(child.api.nvim_get_mode().mode, "t")
+  child.lua(("vim.api.nvim_win_call(..., function() %s end)"):format(code), { ids.other })
+  vim.uv.sleep(200)
+  eq(child.api.nvim_get_mode().mode, "t")
+  eq(helpers.mark_rows(child, ids.buf), { 0, 2, 4 })
+  eq(helpers.mark_rows(child, ids.other_buf), { 0, 2, 4 })
+end
+
 T["reveal"]["stays in the current window"]["when setup() runs in another window"] = function()
   local ids = open_two_files()
   child.lua("vim.api.nvim_win_call(..., function() require('rubric').setup({}) end)", { ids.other })

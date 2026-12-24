@@ -219,26 +219,55 @@ local function check_reveals_later()
   end)
 end
 
+---How often a call that waits in another window is looked at in Terminal mode.
+local TERMINAL_POLL_MS = 50
+
 local idle_check_pending = false
+local terminal_check_pending = false
+
+---Look at the revealed lines once the code that made a draw in Terminal mode is over. Neovim has no
+---SafeState in that mode, but the current window shows a terminal in it, unless code runs in another
+---window: ask again until it does. A prompt of that code (`input()`) has the mode of the command line.
+local function check_reveals_in_terminal_mode()
+  local mode = vim.api.nvim_get_mode().mode
+  if mode:sub(1, 1) == "c" or (mode == "t" and vim.bo.buftype ~= "terminal") then
+    vim.defer_fn(check_reveals_in_terminal_mode, TERMINAL_POLL_MS)
+    return
+  end
+  terminal_check_pending = false
+  check_reveals_later()
+end
 
 ---Look at the revealed lines once more when Neovim is about to wait for a key, after every draw: any
 ---of them may be made while code run in another window (`nvim_win_call()`, `nvim_buf_call()`) waits.
----SafeState does not come during that wait, so the real current window is back by then. The look
----itself is scheduled: Neovim may not redraw the screen for marks placed in SafeState. Called when
----a draw is done, not when it is asked for: a look during a long parse would start another draw in
----place of the one that waits for it, each time.
+---SafeState does not come during a `vim.wait()`, so the real current window is back by then. It does
+---come while that code asks for input on the command line (`input()`): that one is passed over. The
+---look itself is scheduled: Neovim may not redraw the screen for marks placed in SafeState. Called
+---when a draw is done, not when it is asked for: a look during a long parse would start another draw
+---in place of the one that waits for it, each time.
 function check_reveals_when_idle()
+  if vim.api.nvim_get_mode().mode == "t" then
+    -- With the terminal as the current window, the draw took no line for the revealed one.
+    if vim.bo.buftype ~= "terminal" and not terminal_check_pending then
+      terminal_check_pending = true
+      vim.defer_fn(check_reveals_in_terminal_mode, TERMINAL_POLL_MS)
+    end
+    return
+  end
   if idle_check_pending then
     return
   end
   idle_check_pending = true
   vim.api.nvim_create_autocmd("SafeState", {
     group = global_group,
-    once = true,
     desc = "rubric.nvim: look at the revealed lines after a draw",
     callback = function()
+      if vim.api.nvim_get_mode().mode:sub(1, 1) == "c" then
+        return false
+      end
       idle_check_pending = false
       check_reveals_later()
+      return true -- Removes the autocommand.
     end,
   })
 end
