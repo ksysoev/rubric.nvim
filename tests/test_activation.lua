@@ -843,6 +843,55 @@ unannounced["are the user's after disable in a window that showed another render
   eq(winopts(), { 1, "n" })
 end
 
+-- A window with the options 1 and "n" on a rendered buffer, which then showed a second one without
+-- autocommands. Returns both buffers.
+local function switched_without_autocommands()
+  child.cmd("setlocal conceallevel=1 concealcursor=n")
+  open_headings()
+  local first = child.api.nvim_get_current_buf()
+  local second = child.lua([[
+    local buf = vim.fn.bufadd("tests/fixtures/basic.md")
+    vim.fn.bufload(buf)
+    require("rubric.attach").enable(buf)
+    return buf
+  ]])
+  child.cmd("noautocmd buffer " .. second)
+  draw()
+  eq(winopts(), { 2, "v" })
+  return first, second
+end
+
+unannounced["are the user's in the buffer before it, disabled meanwhile"] = function()
+  local first = switched_without_autocommands()
+  child.lua("require('rubric.attach').disable(...)", { first })
+  child.cmd("buffer " .. first)
+  eq(winopts(), { 1, "n" })
+end
+
+unannounced["are the user's after one of them was set in a rendered buffer"] = function()
+  local first, second = switched_without_autocommands()
+  child.cmd("setlocal concealcursor=nc")
+  child.cmd("noautocmd buffer " .. first)
+  draw()
+  child.cmd("noautocmd buffer " .. second)
+  draw()
+  eq(winopts(), { 2, "v" })
+  child.cmd("Rubric disable")
+  eq(winopts(), { 0, "nc" })
+end
+
+unannounced["are rubric's when the buffer was enabled while another one was shown"] = function()
+  child.lua([[require("rubric").setup({ enabled = false })]])
+  child.cmd("edit tests/fixtures/basic.md | Rubric enable")
+  open_headings()
+  local buf = child.api.nvim_get_current_buf()
+  child.cmd("noautocmd edit tests/fixtures/heading.txt")
+  child.lua("require('rubric.attach').enable(...)", { buf })
+  child.cmd("noautocmd buffer " .. buf)
+  draw()
+  eq(winopts(), { 2, "v" })
+end
+
 unannounced["are left alone on a buffer that is not rendered"] = function()
   open_headings()
   local win = open_unentered(child.api.nvim_create_buf(false, true), without_autocommands(FLOAT))
@@ -858,12 +907,14 @@ unannounced["are set only once"] = function()
   eq(winopts_of(win), { 3, "v" })
 end
 
-unannounced["are kept on a special buffer where the plugin set 'conceallevel'"] = MiniTest.new_set({
+unannounced["are kept on a special buffer where the plugin set them"] = MiniTest.new_set({
   -- The options the plugin sets, and those the window has then (the user's global ones are 1, "").
   parametrize = {
     { {}, { 2, "v" } },
     { { conceallevel = 3 }, { 3, "" } },
     { { conceallevel = 3, concealcursor = "nvic" }, { 3, "nvic" } },
+    { { conceallevel = 0 }, { 0, "" } },
+    { { conceallevel = 1, concealcursor = "nvic" }, { 1, "nvic" } },
   },
 }, {
   test = function(options, expected)

@@ -509,8 +509,8 @@ window sets after the filetype is kept.
 A window that shows a rendered buffer without autocommands (|nvim_open_win()|
 with `noautocmd`, as some preview windows are opened, or `:noautocmd buffer`)
 gets the two options right after Neovim first draws it. In a special buffer
-rendered because of its filetype, a window whose 'conceallevel' was set by
-then keeps both options as they are.
+rendered because of its filetype, a window in which one of them was set to
+another value than your global one by then keeps both as they are.
 
 'conceallevel' 2 would also turn on the conceals of Neovim's own tree-sitter
 highlighting of Markdown, which hides the fence lines of code blocks,

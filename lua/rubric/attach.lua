@@ -346,7 +346,7 @@ end
 ---A window opened, or given another buffer, without autocommands (`nvim_open_win()` with
 ---`noautocmd`, as preview windows are, or `:noautocmd buffer`) has no event that sets its options.
 ---It is noticed when Neovim draws it; an option cannot be set while Neovim draws, so that is
----scheduled. In a special buffer rendered because of its filetype, a window whose 'conceallevel'
+---scheduled. In a special buffer rendered because of its filetype, a window whose options
 ---the plugin that owns it set before that is left alone, as on_filetype() does.
 ---@param win integer
 ---@param buf integer
@@ -763,6 +763,7 @@ function M.enable(buf, auto)
   sync_parser(buf)
   create_global_autocmds()
   attached[buf] = { auto = auto == true, reveal = false }
+  require("rubric.winopts").rendered(buf)
   create_buffer_autocmds(buf)
   local state = attached[buf]
   watch_text(buf, state)

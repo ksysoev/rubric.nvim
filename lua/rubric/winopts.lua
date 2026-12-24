@@ -149,38 +149,73 @@ function M.apply(win)
   end
 end
 
----Whether something set 'conceallevel' in `win`: it has neither Neovim's default nor the user's
----global value. The global value of the current window is no help for that window itself:
----`vim.wo[win]` sets both.
+---Whether something set the options of `win`: one has another value than a new window gets, the
+---user's global one. The global value of the current window is no help for that window itself
+---(`vim.wo[win]` sets both): it is compared with Neovim's default.
 ---@param win integer
 ---@return boolean
 local function is_customized(win)
-  local value = get(win, "conceallevel")
-  if value == vim.api.nvim_get_option_info2("conceallevel", {}).default then
-    return false
+  local current = win == vim.api.nvim_get_current_win()
+  for name in pairs(VALUES) do
+    local initial
+    if current then
+      initial = vim.api.nvim_get_option_info2(name, {}).default
+    else
+      initial = vim.api.nvim_get_option_value(name, { scope = "global" })
+    end
+    if get(win, name) ~= initial then
+      return true
+    end
   end
-  return win == vim.api.nvim_get_current_win()
-    or value ~= vim.api.nvim_get_option_value("conceallevel", { scope = "global" })
+  return false
+end
+
+---Rubric's values were set in `win` with another buffer: save those the window has now for the
+---buffer it shows, which they came with, and keep the ones saved before for the other buffers.
+---@param win integer
+local function save_for_buffer(win)
+  local earlier = copied[win] and saved(win) or {}
+  if not copied[win] and originals[win] then
+    copied[win] = {}
+    for buf in pairs(seen[win] or {}) do
+      copied[win][buf] = originals[win]
+    end
+  end
+  local values = {}
+  for name, value in pairs(VALUES) do
+    values[name] = get(win, name)
+    -- Only the other option was set since rubric set both.
+    if values[name] == value and earlier[name] ~= nil then
+      values[name] = earlier[name]
+    end
+  end
+  adopt(win, values)
 end
 
 ---Set rubric's values on a window no event told of (`is_announced()`).
 ---@param win integer
----@param keep_custom boolean leave a window alone in which something set 'conceallevel'
+---@param keep_custom boolean leave a window alone whose options something set
 function M.apply_unannounced(win, keep_custom)
   if not has_values(win) then
     if keep_custom and is_customized(win) then
       return
     end
-    -- Rubric's values were set with another buffer: those the window has now came with this one.
     if applied[win] then
-      local values = {}
-      for name in pairs(VALUES) do
-        values[name] = get(win, name)
-      end
-      adopt(win, values)
+      save_for_buffer(win)
     end
   end
   M.apply(win)
+end
+
+---`buf` is rendered from now on: a window that showed it before and shows another buffer now needs
+---its options set when it shows `buf` again, also without an event.
+---@param buf integer
+function M.rendered(buf)
+  for win, shown in pairs(announced) do
+    if shown == buf and not (vim.api.nvim_win_is_valid(win) and vim.api.nvim_win_get_buf(win) == buf) then
+      announced[win] = nil
+    end
+  end
 end
 
 ---Put back the window's own values, while the window has rubric's: values something else set
