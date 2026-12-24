@@ -127,11 +127,17 @@ local function quotes_around(node)
   return quotes
 end
 
----Draw a bar in place of each `>` of a prefix node.
+---A bar to show in place of a `>`.
+---@class rubric.elements.quotes.Bar
+---@field col integer column of the `>`, 0-based
+---@field chunk [string, string] virtual text: the glyph, in the color of its quote or callout
+
+---The bars of a prefix node, one for each `>` in it, outermost quote first.
 ---@param ctx rubric.render.Context
 ---@param callouts rubric.elements.quotes.Callouts
 ---@param node TSNode a block_quote_marker or block_continuation
-local function render_bars(ctx, callouts, node)
+---@return rubric.elements.quotes.Bar[]
+local function bars_of(ctx, callouts, node)
   local config = ctx.config.quotes
   local row, start_col, end_row, end_col = node:range()
   local line = ctx:line(row)
@@ -142,23 +148,35 @@ local function render_bars(ctx, callouts, node)
     -- node of their own, before this one.
     quotes = { quotes[#quotes] }
   end
+  ---@type rubric.elements.quotes.Bar[]
+  local bars = {}
   -- A continuation holds one `>` per quote it continues, outermost first. It has fewer than
   -- there are quotes around it on a lazy line and where an inner quote ends.
-  local index, from = 0, 1
-  while true do
+  local from = 1
+  for _, quote in ipairs(quotes) do
     local pos = text:find(">", from, true)
     if not pos then
       break
     end
-    index, from = index + 1, pos + 1
-    local quote = quotes[index]
-    if not quote then
-      break
-    end
+    from = pos + 1
     local callout = callout_of(ctx, callouts, quote)
-    local col = start_col + pos - 1
-    local virt_text = { { config.glyph, callout and callout.config.highlight or config.highlight } }
-    if config.repeat_linebreak then
+    bars[#bars + 1] = {
+      col = start_col + pos - 1,
+      chunk = { config.glyph, callout and callout.config.highlight or config.highlight },
+    }
+  end
+  return bars
+end
+
+---Draw a bar in place of each `>` of a prefix node.
+---@param ctx rubric.render.Context
+---@param callouts rubric.elements.quotes.Callouts
+---@param node TSNode a block_quote_marker or block_continuation
+local function render_bars(ctx, callouts, node)
+  local row = node:range()
+  for _, bar in ipairs(bars_of(ctx, callouts, node)) do
+    local col, virt_text = bar.col, { bar.chunk }
+    if ctx.config.quotes.repeat_linebreak then
       -- Only an overlay is repeated on the screen lines a long line wraps to. It is drawn at
       -- a window column, over whatever is there: over the text on those screen lines, unless
       -- 'breakindent' indents them, and in a window scrolled sideways ('nowrap').
@@ -169,6 +187,56 @@ local function render_bars(ctx, callouts, node)
       ctx:mark(row, col, { virt_text = virt_text, virt_text_pos = "inline", right_gravity = false })
     end
   end
+end
+
+---The start of a virtual line that continues `row` below it: blank, with the bars of the row's
+---quotes in the columns the row shows them in. It is read from the tree, so it does not matter
+---whether the bars of `row` are drawn yet, or by which context.
+---@param ctx rubric.render.Context
+---@param row integer
+---@param width integer screen columns of the row's text to stand for: its indentation and quote marks
+---@return [string, string?][] chunks virtual text; empty for a width of 0
+function M.prefix(ctx, row, width)
+  local config = ctx.config.quotes
+  ---@type rubric.elements.quotes.Bar[]
+  local bars = {}
+  if config.enabled then
+    ---@type rubric.elements.quotes.Callouts
+    local callouts = {}
+    for _, node in get_query():iter_captures(ctx.root, ctx.buf, row, row + 1) do
+      if node:range() == row then
+        vim.list_extend(bars, bars_of(ctx, callouts, node))
+      end
+    end
+  end
+
+  ---@type [string, string?][]
+  local chunks = {}
+  -- The columns filled so far, and those that glyphs wider than the `>` add to the row.
+  local filled, added = 0, 0
+  local function fill(column)
+    if column > filled then
+      chunks[#chunks + 1] = { (" "):rep(column - filled) }
+      filled = column
+    end
+  end
+  local line = ctx:line(row)
+  for _, bar in ipairs(bars) do
+    local column = require("rubric.util").display_width(line:sub(1, bar.col))
+    if column >= width then
+      break
+    end
+    fill(column + added)
+    chunks[#chunks + 1] = bar.chunk
+    local glyph_width = vim.api.nvim_strwidth(bar.chunk[1])
+    filled = filled + glyph_width
+    if not config.repeat_linebreak then
+      -- Inline, the glyph moves the rest of the row; an overlay covers what is there.
+      added = added + glyph_width - 1
+    end
+  end
+  fill(width + added)
+  return chunks
 end
 
 ---Draw the quote bars and the callout headers between `ctx.first` and `ctx.last`.
