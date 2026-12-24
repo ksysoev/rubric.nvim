@@ -35,7 +35,7 @@
 -- compiles, drops and recompiles its code without end, and on macOS arm64 that code is now and
 -- then wrong: drawings came out garbled on Neovim 0.11.7 (issue #72), and drawing a few thousand
 -- diagrams in a row crashed one Neovim in four, 0.11.7 and 0.12.6 alike. Small diagrams are drawn
--- faster this way, the largest ones up to about half slower. The other modules a diagram goes
+-- faster this way, the largest ones slower. The other modules a diagram goes
 -- through do the same.
 if jit then
   jit.off(true, true)
@@ -1230,6 +1230,26 @@ local function middle_port(ports)
     second and second.port
 end
 
+---What middle_port() returned for the ports of a net on one rank, by the list of the ports: it is
+---asked once for each of them, while no vertex moves.
+---@alias rubric.mermaid.layout.Middles table<rubric.mermaid.layout.Port[], { middle: integer, first: rubric.mermaid.layout.Port, second?: rubric.mermaid.layout.Port }>
+
+---middle_port(), remembered in `middles`.
+---@param ports rubric.mermaid.layout.Port[]
+---@param middles rubric.mermaid.layout.Middles
+---@return integer middle
+---@return rubric.mermaid.layout.Port first
+---@return rubric.mermaid.layout.Port|nil second
+local function known_middle(ports, middles)
+  local known = middles[ports]
+  if not known then
+    local middle, first, second = middle_port(ports)
+    known = { middle = middle, first = first, second = second }
+    middles[ports] = known
+  end
+  return known.middle, known.first, known.second
+end
+
 ---What the placing of a rank goes by, each by vertex id.
 ---@class rubric.mermaid.layout.Wishes
 ---@field wanted table<integer, integer> where the vertex would be; for one with a leader, how far after its leader
@@ -1252,10 +1272,12 @@ end
 ---not the middle itself.
 ---@param vertex rubric.mermaid.layout.Vertex
 ---@param side "up"|"down"
+---@param middles rubric.mermaid.layout.Middles
 ---@return rubric.mermaid.layout.Vertex|nil
-local function leader_of(vertex, side)
+local function leader_of(vertex, side, middles)
   for _, port in ipairs(vertex[side]) do
-    local _, first, second = middle_port((net_ports(port, side)))
+    local own = net_ports(port, side)
+    local _, first, second = known_middle(own, middles)
     if first ~= port and second ~= port then
       return first.vertex
     end
@@ -1266,15 +1288,16 @@ end
 ---Where the nets of `vertex` on `side` ask it to be, each net in which it is the middle one.
 ---@param vertex rubric.mermaid.layout.Vertex
 ---@param side "up"|"down"
+---@param middles rubric.mermaid.layout.Middles
 ---@return rubric.mermaid.layout.Place[]
-local function asked_places(vertex, side)
+local function asked_places(vertex, side, middles)
   ---@type rubric.mermaid.layout.Place[]
   local places = {}
   for _, port in ipairs(vertex[side]) do
     local own, others = net_ports(port, side)
-    local own_middle, first, second = middle_port(own)
+    local own_middle, first, second = known_middle(own, middles)
     if first == port or second == port then
-      local target, other = middle_port(others)
+      local target, other = known_middle(others, middles)
       -- A long edge passing by weighs less than a line between two boxes or along a long edge.
       local weight = (vertex.node == nil) == (other.vertex.node == nil) and 2 or 1
       places[#places + 1] = { place = vertex.c + target - own_middle, weight = weight, net = port.net }
@@ -1296,14 +1319,16 @@ end
 local function wishes_of(rank, side)
   ---@type rubric.mermaid.layout.Wishes
   local wishes = { wanted = {}, weights = {}, leaders = {} }
+  ---@type rubric.mermaid.layout.Middles
+  local middles = {}
   for _, vertex in ipairs(rank) do
-    local places = asked_places(vertex, side)
+    local places = asked_places(vertex, side, middles)
     local total = 0
     for _, place in ipairs(places) do
       total = total + place.weight
     end
     wishes.weights[vertex.id] = total
-    local leader = leader_of(vertex, side) or leader_of(vertex, side == "up" and "down" or "up")
+    local leader = leader_of(vertex, side, middles) or leader_of(vertex, side == "up" and "down" or "up", middles)
     if #places > 0 then
       -- Between two nets, one is straight: the mean would bend both. The same one on either
       -- rank (a forward net, the first one), or the two ranks would pull each other along for
@@ -1723,6 +1748,21 @@ end
 ---@return rubric.mermaid.layout.Part|nil stuck a part of a circle of such demands, when there is one
 local function sort_parts(parts, earlier)
   local sorted, placed = {}, {}
+  -- What each part gains by coming before all the others left, kept up to date as parts are
+  -- placed: counting the crossings of every pair again for each place takes far longer.
+  ---@type table<rubric.mermaid.layout.Part, integer>
+  local gains = {}
+  for _, part in ipairs(parts) do
+    gains[part] = 0
+  end
+  for index, part in ipairs(parts) do
+    for second = index + 1, #parts do
+      local other = parts[second]
+      local gain = crossings(other, part) - crossings(part, other)
+      gains[part] = gains[part] + gain
+      gains[other] = gains[other] - gain
+    end
+  end
   while #sorted < #parts do
     ---@type rubric.mermaid.layout.Part|nil
     local best
@@ -1732,16 +1772,8 @@ local function sort_parts(parts, earlier)
       for _, other in ipairs(earlier[part]) do
         free = free and placed[other] == true
       end
-      if free then
-        local gain = 0
-        for _, other in ipairs(parts) do
-          if other ~= part and not placed[other] then
-            gain = gain + crossings(other, part) - crossings(part, other)
-          end
-        end
-        if gain > best_gain then
-          best, best_gain = part, gain
-        end
+      if free and gains[part] > best_gain then
+        best, best_gain = part, gains[part]
       end
     end
     if not best then
@@ -1749,6 +1781,11 @@ local function sort_parts(parts, earlier)
     end
     placed[best] = true
     sorted[#sorted + 1] = best
+    for _, part in ipairs(parts) do
+      if not placed[part] then
+        gains[part] = gains[part] - (crossings(best, part) - crossings(part, best))
+      end
+    end
   end
   for _, part in ipairs(parts) do
     -- Only a part with stubs on both sides can be in a circle, and cutting it breaks the circle.
