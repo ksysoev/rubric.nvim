@@ -841,6 +841,252 @@ T["undo"]["repeats an insert with `.`"] = function()
   eq(lines(), { "| aX    | bbb |", "|:------|----:|", "| ccXcc |   d |" })
 end
 
+T["long table"] = MiniTest.new_set()
+
+-- A table with `count` body rows, all of which change when it is aligned.
+local function long_table(count)
+  local text = { "| name | n |", "|:-|-:|" }
+  for index = 1, count do
+    text[index + 2] = ("| row %d | %d |"):format(index, index)
+  end
+  return text
+end
+
+-- Every edit costs time for each cell of the buffer (its syntax trees), and again in an undo: so a
+-- long table is one edit, whatever its number of rows.
+T["long table"]["is one edit, also for undo and redo"] = function()
+  local raw = long_table(200)
+  vim.list_extend(raw, { "", "end" })
+  open(raw)
+  child.lua([[
+    _G.edits = 0
+    vim.api.nvim_buf_attach(0, false, { on_bytes = function() _G.edits = _G.edits + 1 end })
+  ]])
+  local function edits()
+    return child.lua("local n = _G.edits; _G.edits = 0; return n")
+  end
+  child.api.nvim_win_set_cursor(0, { 5, 3 })
+  local seq = undo_seq()
+  child.cmd("Rubric table align")
+  eq(edits(), 1)
+  eq(undo_seq(), seq + 1)
+  local aligned = lines()
+  eq({ aligned[1], aligned[2], aligned[3], aligned[202] }, {
+    "| name    |   n |",
+    "|:--------|----:|",
+    "| row 1   |   1 |",
+    "| row 200 | 200 |",
+  })
+  eq({ aligned[203], aligned[204] }, { "", "end" })
+  eq(cursor(), { 5, 3 })
+  child.type_keys("u")
+  eq(edits(), 1)
+  eq(lines(), raw)
+  child.type_keys("<C-r>")
+  eq(edits(), 1)
+  eq(lines(), aligned)
+end
+
+T["long table"]["is one edit when insert mode is left, and in a cell move"] = function()
+  open(long_table(100))
+  child.cmd("Rubric table align")
+  child.lua([[
+    _G.edits = 0
+    vim.api.nvim_buf_attach(0, false, { on_bytes = function() _G.edits = _G.edits + 1 end })
+  ]])
+  child.api.nvim_win_set_cursor(0, { 3, 2 })
+  child.type_keys("i", "longer ")
+  child.lua("_G.edits = 0")
+  child.type_keys("<Esc>")
+  eq(child.lua_get("_G.edits"), 1)
+  eq(lines()[4], "| row 2        |   2 |")
+  eq(cursor(), { 3, 8 })
+
+  open(long_table(100))
+  child.api.nvim_win_set_cursor(0, { 102, 13 })
+  child.lua([[
+    _G.edits = 0
+    vim.api.nvim_buf_attach(0, false, { on_bytes = function() _G.edits = _G.edits + 1 end })
+  ]])
+  child.type_keys("<Tab>")
+  -- The new row, and the table.
+  eq(child.lua_get("_G.edits"), 2)
+  eq(lines()[103], "|         |     |")
+  eq(cursor(), { 103, 2 })
+end
+
+-- The text the marks of the namespace `test` are on, by id.
+local function marked_text()
+  return child.lua([[
+    local found = {}
+    for _, mark in ipairs(vim.api.nvim_buf_get_extmarks(0, _G.ns, 0, -1, { details = true })) do
+      local text = vim.api.nvim_buf_get_text(0, mark[2], mark[3], mark[4].end_row, mark[4].end_col, {})
+      found[tostring(mark[1])] = { mark[2], table.concat(text, "/") }
+    end
+    return found
+  ]])
+end
+
+T["long table"]["keeps the marks on their text"] = function()
+  local raw = long_table(100)
+  table.insert(raw, 1, "")
+  table.insert(raw, 1, "top")
+  open(raw)
+  child.lua([[
+    _G.ns = vim.api.nvim_create_namespace("test")
+    local function mark(id, row, col, end_row, end_col, opts)
+      opts = vim.tbl_extend("error", { id = id, end_row = end_row, end_col = end_col }, opts or {})
+      vim.api.nvim_buf_set_extmark(0, _G.ns, row, col, opts)
+    end
+    -- "5" of row 5; "row 6"; from the text above the table into it.
+    mark(1, 8, 10, 8, 11, { hl_group = "Error", priority = 7 })
+    mark(2, 9, 2, 9, 7, { virt_text = { { "note", "Comment" } }, virt_text_win_col = 30, sign_text = "Y" })
+    mark(3, 0, 0, 8, 7, { sign_text = "X" })
+    vim.fn.sign_define("TestSign", { text = "S" })
+    vim.fn.sign_place(4, "group", "TestSign", vim.api.nvim_get_current_buf(), { lnum = 10, priority = 12 })
+    vim.fn.sign_place(5, "", "TestSign", vim.api.nvim_get_current_buf(), { lnum = 11 })
+  ]])
+  local function details()
+    return child.lua([[
+      local found = {}
+      for _, mark in ipairs(vim.api.nvim_buf_get_extmarks(0, _G.ns, 0, -1, { details = true })) do
+        mark[4].end_col = nil
+        found[#found + 1] = mark[4]
+      end
+      return found
+    ]])
+  end
+  local function signs()
+    local buf = child.api.nvim_get_current_buf()
+    return {
+      child.fn.sign_getplaced(buf, { group = "group" })[1].signs[1],
+      child.fn.sign_getplaced(buf, { group = "" })[1].signs[1],
+    }
+  end
+  local marks, options, placed = marked_text(), details(), signs()
+  eq({ marks["1"], marks["2"] }, { { 8, "5" }, { 9, "row 6" } })
+  eq({ placed[1].lnum, placed[2].lnum }, { 10, 11 })
+
+  child.cmd("4Rubric table align")
+  eq(lines()[9], "| row 5   |   5 |")
+  local after = marked_text()
+  eq({ after["1"], after["2"], after["3"][1] }, { { 8, "5" }, { 9, "row 6" }, 0 })
+  eq(vim.endswith(after["3"][2], "/| row 5"), true)
+  eq(details(), options)
+  eq(signs(), placed)
+
+  child.cmd("undo")
+  eq(marked_text(), marks)
+end
+
+T["long table"]["keeps the marks of its lines"] = function()
+  open(long_table(100))
+  child.api.nvim_win_set_cursor(0, { 9, 3 })
+  child.type_keys("ma", "Vj", "<Esc>")
+  child.api.nvim_win_set_cursor(0, { 12, 3 })
+  child.type_keys("i", "x", "<Esc>")
+  -- The table was aligned when insert mode was left.
+  eq(lines()[13], "| row 11  |  11 |")
+  local function rows()
+    return child.lua([[
+      return vim.tbl_map(function(name) return vim.fn.getpos(name)[2] end, { "'a", "'<", "'>", "'^" })
+    ]])
+  end
+  eq(rows(), { 9, 9, 10, 12 })
+  local changes = child.lua("return vim.tbl_map(function(c) return c.lnum end, vim.fn.getchangelist()[1])")
+  eq(vim.list_contains(changes, 12), true)
+  child.type_keys("u")
+  eq(rows(), { 9, 9, 10, 12 })
+end
+
+T["long table"]["does not bring back the marks a plugin deletes when the text changes"] = function()
+  open(long_table(100))
+  child.lua([[
+    _G.ns = vim.api.nvim_create_namespace("test")
+    vim.api.nvim_buf_set_extmark(0, _G.ns, 8, 2, { end_row = 8, end_col = 5, hl_group = "Error" })
+    vim.api.nvim_buf_attach(0, false, {
+      on_lines = function(_, buf) vim.api.nvim_buf_clear_namespace(buf, _G.ns, 0, -1) end,
+    })
+  ]])
+  child.cmd("Rubric table align")
+  eq(marked_text(), {})
+end
+
+T["long table"]["keeps the marks that go when their text is replaced"] = function()
+  open(long_table(100))
+  child.lua([[
+    _G.ns = vim.api.nvim_create_namespace("test")
+    local opts = { id = 1, end_row = 8, end_col = 7, hl_group = "Error", invalidate = true, undo_restore = false }
+    vim.api.nvim_buf_set_extmark(0, _G.ns, 8, 2, opts)
+  ]])
+  child.cmd("Rubric table align")
+  eq(marked_text(), { ["1"] = { 8, "row 7" } })
+  eq(child.lua_get("vim.api.nvim_buf_get_extmark_by_id(0, _G.ns, 1, { details = true })[3].undo_restore"), false)
+end
+
+T["long table"]["leaves the marks a plugin sets when the text changes"] = function()
+  open(long_table(100))
+  child.lua([[
+    _G.ns = vim.api.nvim_create_namespace("test")
+    vim.fn.sign_define("TestSign", { text = "S" })
+    local function set(buf, row, text)
+      -- The first mark moves, the second one shows another text at the same place.
+      vim.api.nvim_buf_set_extmark(buf, _G.ns, row, 0, { id = 1, virt_text = { { "same" } } })
+      vim.api.nvim_buf_set_extmark(buf, _G.ns, 30, 0, { id = 2, virt_text = { { text } } })
+      vim.fn.sign_place(3, "", "TestSign", buf, { lnum = row })
+    end
+    set(vim.api.nvim_get_current_buf(), 20, "old")
+    vim.api.nvim_buf_attach(0, false, { on_lines = function(_, buf) set(buf, 25, "new") end })
+  ]])
+  child.cmd("Rubric table align")
+  local found = child.lua([[
+    local found = {}
+    for _, mark in ipairs(vim.api.nvim_buf_get_extmarks(0, _G.ns, 0, -1, { details = true })) do
+      found[mark[1] ] = { mark[2], mark[4].virt_text[1][1] }
+    end
+    found[3] = vim.fn.sign_getplaced(0, { group = "" })[1].signs[1].lnum
+    return found
+  ]])
+  eq(found, { { 25, "same" }, { 30, "new" }, 25 })
+end
+
+T["long table"]["is aligned when a sign on it is defined no more"] = function()
+  open(long_table(100))
+  child.lua([[
+    vim.fn.sign_define("TestSign", { text = "S" })
+    vim.fn.sign_place(4, "", "TestSign", vim.api.nvim_get_current_buf(), { lnum = 10 })
+    vim.fn.sign_undefine("TestSign")
+  ]])
+  child.api.nvim_win_set_cursor(0, { 7, 10 })
+  child.cmd("Rubric table align")
+  eq(lines()[7], "| row 5   |   5 |")
+  eq(cursor(), { 7, 14 })
+end
+
+T["long table"]["keeps the cursors of the other windows in their cells"] = function()
+  open(long_table(100))
+  child.api.nvim_win_set_cursor(0, { 7, 10 })
+  child.cmd("split")
+  child.api.nvim_win_set_cursor(0, { 8, 2 })
+  child.cmd("Rubric table align")
+  eq(lines()[7], "| row 5   |   5 |")
+  eq(cursor(), { 8, 2 })
+  child.cmd("wincmd p")
+  eq(cursor(), { 7, 14 })
+end
+
+T["long table"]["leaves what is between two tables"] = function()
+  local raw = long_table(100)
+  vim.list_extend(raw, { "", "between |", "" })
+  vim.list_extend(raw, RAW)
+  open(raw)
+  child.cmd("%Rubric table align")
+  local aligned = lines()
+  eq(aligned[102], "| row 100 | 100 |")
+  eq(vim.list_slice(aligned, 103, 105), { "", "between |", "" })
+  eq(vim.list_slice(aligned, 106, 108), ALIGNED)
+end
+
 T["view"] = MiniTest.new_set()
 
 T["view"]["does not scroll the window"] = function()
