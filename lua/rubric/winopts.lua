@@ -21,18 +21,52 @@ local originals = {}
 ---@type table<integer, boolean>
 local applied = {}
 
----Windows whose saved values were copied from another window (`copy()`), with the buffers they
----hold for: those rendered in the window. With another buffer the window may have the same values
----as rubric's of its own, which are not to be replaced by the other window's.
----@type table<integer, table<integer, boolean>>
+---Windows whose saved values are another window's (`copy()`, `recall()`), with those values by the
+---buffer they hold for: those rendered in the window. With another buffer the window may have the
+---same values as rubric's of its own, which are not to be replaced by the other window's.
+---`originals` then has the first values the window got, for the next buffer rendered in it.
+---@type table<integer, table<integer, table<string, any>>>
 local copied = {}
 
----Whether the values saved for `win` are the ones to restore with the buffer it shows.
+---The user's values of the window that last showed a buffer, by buffer, while no window shows it.
+---Neovim gives a window that shows the buffer for the first time the options of that last window,
+---rubric's included. None when that window did not have rubric's values.
+---@type table<integer, table<string, any>>
+local remembered = {}
+
+---The buffers each window has shown: Neovim gives it its own options back with them, not those of
+---the window that last showed the buffer.
+---@type table<integer, table<integer, boolean>>
+local seen = {}
+
+---The values to restore in `win` with the buffer it shows, if any are saved.
 ---@param win integer
----@return boolean
-local function has_originals(win)
-  local bufs = copied[win]
-  return originals[win] ~= nil and (not bufs or bufs[vim.api.nvim_win_get_buf(win)] == true)
+---@return table<string, any>|nil
+local function saved(win)
+  if copied[win] then
+    return copied[win][vim.api.nvim_win_get_buf(win)]
+  end
+  return originals[win]
+end
+
+---The user's values of the window whose options Neovim gave to `win` with the buffer it shows.
+---@param win integer
+---@return table<string, any>|nil
+local function last_values(win)
+  local buf = vim.api.nvim_win_get_buf(win)
+  if seen[win] and seen[win][buf] then
+    return nil
+  end
+  return remembered[buf]
+end
+
+---Save the values of another window for `win`, with the buffer it shows.
+---@param win integer
+---@param values table<string, any>
+local function adopt(win, values)
+  originals[win] = originals[win] or values
+  copied[win] = copied[win] or {}
+  copied[win][vim.api.nvim_win_get_buf(win)] = values
 end
 
 local function get(win, name)
@@ -62,22 +96,39 @@ function M.is_applied(win)
   return applied[win] == true
 end
 
+---`win` has rubric's values and shows a buffer no other window showed: Neovim gave it those of the
+---window that last did (unless `win` showed the buffer before), so save the user's values of that
+---one. A window that has saved values of its own keeps them.
+---@param win integer
+local function recall(win)
+  local values = last_values(win)
+  if values and has_values(win) and (copied[win] or not originals[win]) and not saved(win) then
+    adopt(win, values)
+  end
+end
+
 ---Set rubric's values on `win`, saving the window's own first.
 ---@param win integer
 function M.apply(win)
   if not vim.api.nvim_win_is_valid(win) then
     return
   end
-  if not applied[win] and not (has_originals(win) and has_values(win)) then
+  recall(win)
+  if not applied[win] and not (saved(win) and has_values(win)) then
+    -- A filetype plugin may have set one of the options since: only the other one is rubric's.
+    local last = last_values(win) or {}
     local values = {}
-    for name in pairs(VALUES) do
+    for name, value in pairs(VALUES) do
       values[name] = get(win, name)
+      if values[name] == value and last[name] ~= nil then
+        values[name] = last[name]
+      end
     end
     originals[win] = values
     copied[win] = nil
   end
-  if copied[win] then
-    copied[win][vim.api.nvim_win_get_buf(win)] = true
+  if copied[win] and not saved(win) then
+    adopt(win, originals[win])
   end
   applied[win] = true
   for name, value in pairs(VALUES) do
@@ -91,10 +142,15 @@ end
 ---@param win integer
 function M.restore(win)
   applied[win] = nil
-  if not vim.api.nvim_win_is_valid(win) or not has_originals(win) or not has_values(win) then
+  if not vim.api.nvim_win_is_valid(win) then
     return
   end
-  for name, value in pairs(originals[win]) do
+  recall(win)
+  local values = saved(win)
+  if not values or not has_values(win) then
+    return
+  end
+  for name, value in pairs(values) do
     set(win, name, value)
   end
 end
@@ -124,11 +180,34 @@ function M.copy(from, to)
   if not vim.api.nvim_win_is_valid(from) or not vim.api.nvim_win_is_valid(to) then
     return
   end
-  if has_values(from) and has_values(to) then
-    originals[to] = originals[to] or vim.deepcopy(originals[from])
-    copied[to] = copied[to] or {}
-    copied[to][vim.api.nvim_win_get_buf(to)] = true
+  local values = saved(from)
+  if values and not saved(to) and has_values(from) and has_values(to) then
+    adopt(to, values)
   end
+end
+
+---The last window that shows a buffer is about to show another one, or to close: keep the user's
+---values for the next window that shows the buffer.
+---@param win integer
+---@param rendered boolean whether the buffer is rendered; otherwise the window's values are the user's
+function M.leave(win, rendered)
+  remembered[vim.api.nvim_win_get_buf(win)] = rendered and has_values(win) and saved(win) or nil
+end
+
+---`win` shows `buf` and has its options: the next window gets them from it, not from the window that
+---last showed the buffer.
+---@param win integer
+---@param buf integer
+function M.shown(win, buf)
+  remembered[buf] = nil
+  seen[win] = seen[win] or {}
+  seen[win][buf] = true
+end
+
+---Neovim forgets the window options it kept for `buf`: it was deleted.
+---@param buf integer
+function M.forget_buffer(buf)
+  remembered[buf] = nil
 end
 
 ---Drop what is saved for a closed window.
@@ -137,6 +216,7 @@ function M.forget(win)
   originals[win] = nil
   applied[win] = nil
   copied[win] = nil
+  seen[win] = nil
 end
 
 return M
