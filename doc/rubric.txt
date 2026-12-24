@@ -608,8 +608,10 @@ The rules:
       a wrapped line
 <  A wrapped line is indented deeper than the marker, with no blank line
   between. A line without indentation is not one, nor is a paragraph after a
-  blank line. Nested items, quotes, code blocks, headings and tables end the
-  text: `o` starts the new item above them.
+  blank line. Nested items, quotes, code blocks, headings, tables, HTML and
+  math (`$$`) end the text: `o` starts the new item above them.
+  Right after text, only `1.` starts a nested ordered list: `1984. was` is
+  text of the item, as in CommonMark.
 • Enter on an empty item ends the list: the marker goes, and no line is
   added. An empty item of a nested list moves one level out instead: it
   becomes an item of the list around it.
@@ -644,8 +646,8 @@ The rules:
 • `o` and `O` after CTRL-O in Insert mode work as in Normal mode.
 
 Everywhere else the keys do what they do without rubric: on a line that is
-in no list item and no quote, on a heading or a table row below the marker of
-an item, in a fenced code block, on a thematic break (`- - -`), in a buffer
+in no list item and no quote, on a line of a heading, a table, HTML or math
+below the marker of an item, in a fenced code block, on a thematic break (`- - -`), in a buffer
 that is not modifiable, and in a prompt buffer. So does Enter in Replace mode,
 after CTRL-X and with the cursor before the text of the line, and so do `o`
 and `O` with a count or on a closed fold.

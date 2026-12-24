@@ -335,13 +335,29 @@ local function is_lazy(text)
   return not (parse(text) or bare or is_html_block(text) or is_block(text))
 end
 
+---Whether a line with `text` starts a block whose lines are not wrapped text, although they may look
+---like it: an HTML block or a block of math.
+---@param text string the line without its indentation and the markers before it
+---@return boolean
+local function is_verbatim(text)
+  return is_html_block(text) or text:sub(1, 2) == "$$"
+end
+
 ---Whether a line with `text` goes on the text of the item above it, as a line that was wrapped. A
 ---line that starts with a pipe is one of a table, also before the table has its delimiter row.
 ---@param text string the line without its indentation and the `>` around the list
+---@param numbers boolean a number in `text` does not start an item: as in CommonMark, only `1.` does
+---so right after a paragraph (`1984. was` is text)
 ---@return boolean
-local function is_wrapped(text)
-  -- `1945.` may be the end of a sentence. A bullet on its own is an item about to be typed.
-  return text:find("^%d+[.)]$") ~= nil or (is_lazy(text) and text:sub(1, 1) ~= "|")
+local function is_wrapped(text, numbers)
+  if numbers then
+    local number, rest = text:match("^(%d+)[.)](.*)$")
+    -- `1945.` may be the end of a sentence. With a space after it, it is an item about to be typed.
+    if number and (rest == "" or (tonumber(number) ~= 1 and rest:find("%S"))) then
+      return true
+    end
+  end
+  return is_lazy(text) and text:sub(1, 1) ~= "|" and not is_verbatim(text)
 end
 
 ---The index in `line` where spaces that move it right go, for a line of an item.
@@ -562,12 +578,19 @@ end
 ---The last row of the text of `item`, whose marker is on row `row` of `buf`: that of the last
 ---wrapped line, or `row`. The wrapped lines are indented deeper than the marker and follow it
 ---with no blank line between. The text ends at a line of another kind: a nested item, a quote, a
----code block, a heading or a table.
+---code block, a heading, a table, HTML or math.
 ---@param buf integer
 ---@param row integer 0-based
 ---@param item rubric.continue.Item a list item
 ---@return integer last 0-based
 local function text_end(buf, row, item)
+  local own_text = (line_at(buf, row) or ""):sub(item.text_col + 1)
+  if is_verbatim(own_text) then
+    return row
+  end
+  local content = content_col(item, item.digits)
+  local own_item = parse(own_text)
+  local numbers = has_paragraph(own_text) and not (own_item and own_item.list)
   local last = row
   local line = line_at(buf, last + 1)
   while line do
@@ -576,45 +599,21 @@ local function text_end(buf, row, item)
       break
     end
     local text = line:sub(at.pos)
-    if text:find("^=+[ \t]*$") or text:find("^%-%-+[ \t]*$") then
+    -- With less indentation than the text of the item, `---` is a thematic break and `===` is text.
+    local inside = at.indent >= content
+    if inside and (text:find("^=+[ \t]*$") or text:find("^%-%-+[ \t]*$")) then
       -- The underline of a heading: the lines above it are the heading.
       return row
     elseif text:find("^[|: \t-]+$") and text:find("|", 1, true) and text:find("-", 1, true) then
       -- The delimiter row of a table: the line above it is the header.
       return math.max(row, last - 1)
-    elseif not is_wrapped(text) then
+    elseif not is_wrapped(text, numbers and inside) then
       break
     end
     last = last + 1
     line = line_at(buf, last + 1)
   end
   return last
-end
-
----The list item that a line without a marker may be a wrapped line of: the nearest one above, with
----no blank line and no line without indentation between.
----@param buf integer
----@param row integer 0-based, of the line
----@param quote integer the number of `>` before the text of the line
----@return rubric.continue.Item|nil item
----@return integer item_row 0-based
-local function item_above(buf, row, quote)
-  local line = line_at(buf, row - 1)
-  while line do
-    row = row - 1
-    local at = shape(line)
-    if at.quote ~= quote or at.pos > #line then
-      break
-    end
-    local item = parse(line)
-    if item and item.list then
-      return item, row
-    elseif at.indent == 0 then
-      break
-    end
-    line = line_at(buf, row - 1)
-  end
-  return nil, row
 end
 
 ---The item or quote line that a line of the buffer belongs to.
@@ -625,25 +624,48 @@ end
 ---@field text_col integer column (0-based, in bytes) where the text of the line starts
 ---@field empty boolean the line is an empty item or an empty line of a quote
 
+---Find the item of a line. The lines are read from the top of the block of indented lines around it,
+---as what a line is depends on the ones above: `1984. was` is text below text, else an item.
 ---@param buf integer
 ---@param row integer 0-based
 ---@return rubric.continue.Place|nil place nil when the line is not in the text of an item or quote
 local function find_place(buf, row)
   local line = line_at(buf, row) or ""
-  local item = parse(line)
-  if item and item.list then
-    local last = text_end(buf, row, item)
-    return { item = item, first = row, last = last, text_col = item.text_col, empty = item.empty }
-  end
   local at = shape(line)
-  if at.indent > 0 and at.pos <= #line then
-    local above, first = item_above(buf, row, at.quote)
-    local last = above and text_end(buf, first, above)
-    if above and last and last >= row then
-      return { item = above, first = first, last = last, text_col = at.pos - 1, empty = false }
+  if at.pos > #line and at.quote == 0 then
+    return nil
+  end
+  local top = row
+  local indent = at.pos <= #line and at.indent or 0
+  while indent > 0 do
+    local above = line_at(buf, top - 1)
+    local above_at = above and shape(above)
+    if not above or not above_at or above_at.quote ~= at.quote or above_at.pos > #above then
+      break
     end
+    top = top - 1
+    indent = above_at.indent
+  end
+  while top <= row do
+    local item = parse(line_at(buf, top) or "")
+    local last = top
+    if item and item.list then
+      last = text_end(buf, top, item)
+      if last >= row then
+        local own = top == row
+        return {
+          item = item,
+          first = top,
+          last = last,
+          text_col = own and item.text_col or at.pos - 1,
+          empty = own and item.empty,
+        }
+      end
+    end
+    top = last + 1
   end
   -- A line of a quote that is in no item.
+  local item = parse(line)
   return item and { item = item, first = row, last = row, text_col = item.text_col, empty = item.empty } or nil
 end
 

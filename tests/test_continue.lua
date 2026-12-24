@@ -1283,6 +1283,45 @@ T["wrapped items"]["o and O go below and above the whole item, from any of its l
       { "* a", " in", "  1945.", "\tb", "* x", "text" },
       { "* x", "* a", " in", "  1945.", "\tb", "text" },
     },
+    -- Right after text only `1.` starts a list.
+    {
+      { "1. a", "   1984. was", "   d", "2. e" },
+      { 1, 3 },
+      { "1. a", "   1984. was", "   d", "2. x", "3. e" },
+      { "1. x", "2. a", "   1984. was", "   d", "3. e" },
+    },
+    -- With less indentation than the text, `---` is a thematic break and `===` is text.
+    {
+      { "- a", "  b", " ---" },
+      { 1, 2 },
+      { "- a", "  b", "- x", " ---" },
+      { "- x", "- a", "  b", " ---" },
+    },
+    {
+      { "- a", " ===" },
+      { 1, 2 },
+      { "- a", " ===", "- x" },
+      { "- x", "- a", " ===" },
+    },
+    -- A number that does start an item: one of a list, and one with too little indentation.
+    {
+      { "- a", "  1. b", "  2. c", "     cc" },
+      { 3, 4 },
+      { "- a", "  1. b", "  2. c", "     cc", "  3. x" },
+      { "- a", "  1. b", "  2. x", "  3. c", "     cc" },
+    },
+    {
+      { "- 1. a", "  2. b" },
+      { 2, 2 },
+      { "- 1. a", "  2. b", "  3. x" },
+      { "- 1. a", "  2. x", "  3. b" },
+    },
+    {
+      { "1. a", " 2. b" },
+      { 2, 2 },
+      { "1. a", " 2. b", " 3. x" },
+      { "1. a", " 2. x", " 3. b" },
+    },
   }
   local cases = {}
   for _, item in ipairs(items) do
@@ -1295,7 +1334,7 @@ T["wrapped items"]["o and O go below and above the whole item, from any of its l
 end
 
 T["wrapped items"]["end at a line of another kind"] = function()
-  for _, block in ipairs({ "# H", "```", "| a |", "> q", "- n", "***", "<div>", "" }) do
+  for _, block in ipairs({ "# H", "```", "| a |", "> q", "- n", "***", "<div>", "$$", "" }) do
     local after = block == "" and "" or "  " .. block
     expect_cases({ { { "- a", "  b", after }, 1, { "o", "x" }, { "- a", "  b", "- x", after } } })
   end
@@ -1320,6 +1359,10 @@ T["wrapped items"]["a line that is no wrapped line keeps the default"] = functio
     { "- aaaa", "  | a | b |", "  |---|---|" },
     { "- aaaa", "  a | b", "  --|--", "  1 | 2" },
     { "- | a | b |", "  |---|---|", "  | 1 | 2 |" },
+    { "- <div>", "  text" },
+    { "- a", "  <div>", "  text" },
+    { "- a", "  $$", "  x = 1" },
+    { "- $$", "  x = 1", "  $$" },
     { "> - aaaa", "  bbbb" },
     { "text", "  more" },
   }
