@@ -229,6 +229,8 @@ T["Enter"]["leaves a separate list after the end of the list alone"] = function(
     { "text", "", "  para", "", "5. b" },
     { "  # H", "5. b" },
     { "  ---", "5. b" },
+    { "  <div>", "5. b" },
+    { "  <!-- c -->", "5. b" },
     { "", "  ```", "  code", "  ```", "5. b" },
     { "   - n", "", "  para", "", "5. b" },
     { "  - n", "", "  para", "", "5. b" },
@@ -255,8 +257,11 @@ T["Enter"]["leaves a separate list after the end of the list alone"] = function(
     { { "1. a", "2. b", "  lazy", "3. c" }, { "1. a", "2. ", "3. b", "  lazy", "4. c" } },
     { { "1. a", "2. b", "", "       code", "", "3. c" }, { "1. a", "2. ", "3. b", "", "       code", "", "4. c" } },
     { { "> 1. a", ">", "> 2. b" }, { "> 1. a", "> 2. ", ">", "> 3. b" } },
+    { { "1. a", "2. b", "  <kbd>x</kbd> y", "3. c" }, { "1. a", "2. ", "3. b", "  <kbd>x</kbd> y", "4. c" } },
+    { { "100. a", "101. b", "    # c", "102. d" }, { "100. a", "101. ", "102. b", "    # c", "103. d" } },
     -- A nested list with too little indentation is passed over, with its lines.
     { { "1. a", "  - n", "2. b" }, { "1. a", "2. ", "  - n", "3. b" } },
+    { { "1. a", "  -", "  - n", "2. b" }, { "1. a", "2. ", "  -", "  - n", "3. b" } },
     {
       { "100. a", "101. b", "  - n", "", "    more", "", "102. c" },
       { "100. a", "101. ", "102. b", "  - n", "", "    more", "", "103. c" },

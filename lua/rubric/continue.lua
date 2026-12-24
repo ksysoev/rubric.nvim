@@ -298,16 +298,40 @@ local function has_paragraph(text)
   return false
 end
 
+---The tags that start an HTML block, also right after a paragraph, as CommonMark lists them.
+---@type table<string, true>
+local HTML_BLOCKS = {}
+for tag in
+  ([[
+  address article aside base basefont blockquote body caption center col colgroup dd details dialog
+  dir div dl dt fieldset figcaption figure footer form frame frameset h1 h2 h3 h4 h5 h6 head header
+  hr html iframe legend li link main menu menuitem nav noframes ol optgroup option p param pre script
+  search section style summary table tbody td textarea tfoot th thead title tr track ul
+]]):gmatch("%S+")
+do
+  HTML_BLOCKS[tag] = true
+end
+
+---Whether `text` starts an HTML block that ends a paragraph: a comment or a tag like `<div>`. Other
+---tags (`<kbd>`) and autolinks (`<https://example.com>`) are text of the paragraph.
+---@param text string the line without its indentation
+---@return boolean
+local function is_html_block(text)
+  if text:find("^<%?") or text:find("^<!%-%-") or text:find("^<!%a") or text:find("^<!%[CDATA%[") then
+    return true
+  end
+  local tag, after = text:match("^</?(%w+)(.?)")
+  return tag ~= nil and HTML_BLOCKS[tag:lower()] ~= nil and after:find("^[%s/>]?$") ~= nil
+end
+
 ---Whether a line with `text` can go on a paragraph of an item without the indentation of the item
----(a lazy continuation line). A line that starts another block ends the item instead. Any HTML
----tag is taken for one, but not an autolink (`<https://example.com>`).
+---(a lazy continuation line). A line that starts another block ends the item instead.
 ---@param text string the line without its indentation and the `>` around the list
 ---@return boolean
 local function is_lazy(text)
   local after = marker_end(text, 1)
   local bare = after and not text:find("%S", after)
-  local html = text:find("^<") and not text:find("^<%a[%w+.-]+:")
-  return not (parse(text) or bare or html or is_block(text))
+  return not (parse(text) or bare or is_html_block(text) or is_block(text))
 end
 
 ---The index in `line` where spaces that move it right go, for a line of an item.
@@ -379,14 +403,18 @@ local function keep_inside(buf, move, last, quote)
       -- The list marker of a quote in the item is not one of the item.
       item = item and item.list and item.quote == 0 and item or nil
       if at.indent < content then
-        if item and own and at.indent > own.indent then
+        local deeper = own and at.indent - own.indent or 0
+        -- With the space, a marker that ends the line is an item too.
+        local nested = deeper > 0 and parse((" "):rep(at.indent) .. text .. " ") or nil
+        if nested and nested.list and nested.quote == 0 then
           ended = true
-          content = math.min(content, content_col(item, item.digits))
+          content = math.min(content, content_col(nested, nested.digits))
           paragraph = has_paragraph(text)
           fence = fence_run(text)
           inner = nil
-        elseif not paragraph or not is_lazy(text) then
+        elseif not paragraph or (deeper < 4 and not is_lazy(text)) then
           -- Only the next line of a paragraph may have less indentation. Any other ends the list.
+          -- With 4 columns more than the marker (`100. a`), no line starts another block.
           open = false
           break
         end
