@@ -30,7 +30,6 @@ M.DEBOUNCE_MS = 100
 ---@field limit? integer|false the width the buffer's lines wrap at (`util.wrap_width()`) at the last draw (false: no window wraps them)
 ---@field limit_pending? boolean a draw for another such width is scheduled
 ---@field watched? boolean the changes of its text are watched (watch_text())
----@field reveal_pending? boolean a look at the cursor line is scheduled (on_win_enter())
 ---@field winopts_pending? boolean setting the window options again is scheduled (on_filetype())
 ---@field windows_pending? boolean setting the options of windows no event told of is scheduled (watch_windows())
 
@@ -179,9 +178,31 @@ end
 -- every key (a change of the text does, after the debounce: watch_text(), TextChangedI).
 local function on_cursor_moved(buf)
   local state = attached[buf]
-  if state and state.reveal ~= require("rubric.render").reveal_row(buf) then
+  if state and state.reveal ~= (require("rubric.render").reveal_row(buf) or false) then
     render(buf)
   end
+end
+
+local reveals_pending = false
+
+---Look at the revealed line of every rendered buffer that a window shows once the command is over,
+---and draw those where it is another one by then. For a draw that may be made while another window
+---is the current one for a moment only (`nvim_win_set_buf()`, `nvim_buf_call()`, `win_execute()`):
+---it takes the cursor of that window for the one that reveals a line, and no event tells when the
+---real current window is back.
+local function check_reveals_later()
+  if reveals_pending then
+    return
+  end
+  reveals_pending = true
+  vim.schedule(function()
+    reveals_pending = false
+    for buf in pairs(attached) do
+      if #vim.fn.win_findbuf(buf) > 0 then
+        on_cursor_moved(buf)
+      end
+    end
+  end)
 end
 
 ---Whether `buf` is rendered.
@@ -297,8 +318,9 @@ end
 
 -- A window was entered, or shows another buffer or one loaded again (`:edit`). Neovim may put the
 -- cursor on its line only after these events (BufWinEnter comes with the cursor on line 1), and
--- without a CursorMoved when the window's cursor was at that position before: look at the cursor
--- once more when the command is over.
+-- without a CursorMoved when the window's cursor was at that position before. And the window may
+-- be the current one only while the event runs. So look at the revealed lines once more when the
+-- command is over.
 local function on_win_enter()
   local win = vim.api.nvim_get_current_win()
   local buf = vim.api.nvim_win_get_buf(win)
@@ -307,17 +329,7 @@ local function on_win_enter()
   winopts.sync(win, attached[buf] ~= nil)
   winopts.shown(win, buf)
   render_visible()
-  local state = attached[buf]
-  if state and not state.reveal_pending then
-    state.reveal_pending = true
-    vim.schedule(function()
-      state.reveal_pending = nil
-      -- Not when the current window shows another buffer by now: entering it drew this one.
-      if attached[buf] == state and vim.api.nvim_get_current_buf() == buf then
-        on_cursor_moved(buf)
-      end
-    end)
-  end
+  check_reveals_later()
 end
 
 -- The width the lines of a buffer wrap at changes without an event when the text of a window
@@ -748,8 +760,10 @@ function M.enable(buf, auto)
       -- The text may have changed unseen meanwhile.
       watch_text(buf, state)
       render(buf)
+      check_reveals_later()
     elseif owns_conceals(buf, state) ~= owned then
       render(buf)
+      check_reveals_later()
     end
     return true
   end
@@ -770,6 +784,7 @@ function M.enable(buf, auto)
   require("rubric.keymaps").apply(buf)
   sync_windows(buf)
   render(buf)
+  check_reveals_later()
   strip_syntax_later(buf)
   -- Once more after the other FileType autocommands: one of them may start tree-sitter
   -- highlighting (Neovim's Markdown filetype plugin does), which would otherwise keep its
@@ -876,6 +891,7 @@ function M.refresh()
       if was_attached then
         sync_parser(buf)
         render(buf)
+        check_reveals_later()
       end
       -- The keys of the editing helpers may have changed too.
       if attached[buf] then
