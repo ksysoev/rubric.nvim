@@ -558,7 +558,6 @@ local MISREAD_AFTER_EMPHASIS = {
   "Image ![alt](src.png) and ![alt2][ref] and ![ref] and ![x][nodef].",
   "",
   "[ref]: http://example.com",
-  "[alt2]: http://example.com",
 }
 
 -- 11 images, `target` after each alt text, and the definitions they need.
@@ -652,7 +651,7 @@ T["misread images"]["are raw when their label is not defined"] = function()
   local lines = vim.deepcopy(MISREAD_AFTER_EMPHASIS)
   -- The label decides, not the text, and a footnote is no label.
   lines[3] = "Image ![alt2][nodef] and ![alt2][^1] and ![nodef][]."
-  lines[#lines + 1] = "[^1]: note"
+  vim.list_extend(lines, { "[alt2]: http://example.com", "[^1]: note" })
   open_lines(lines)
   eq(marks(2), {})
 end
