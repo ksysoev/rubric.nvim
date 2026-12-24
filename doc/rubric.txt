@@ -630,8 +630,9 @@ the delimiter row of a second table), and one with an empty cell written
 without a space (`| a ||`). rubric reads these too, from a copy of the text
 with other characters in their place. The buffer does not change. Neovim's
 own tree-sitter highlighting does not do so: its colors may be off from such
-a row on. What cannot be read is a header with `||` between two texts
-(`| a || b |`): that table stays as written.
+a row on. A table stays as written when its header has `||` between two texts
+(`| a || b |`), or when a code span in it has `||`: escape these pipes
+(`\|\|`) to keep them in their cell.
 
 Tables are not drawn in a special buffer ('buftype' set) that is rendered
 because of its filetype, such as the floating windows of LSP hover and of

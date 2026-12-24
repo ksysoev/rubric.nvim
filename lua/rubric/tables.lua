@@ -66,6 +66,9 @@ local function get_around_query()
   return around_query
 end
 
+---@type vim.treesitter.Query|nil
+local error_query
+
 ---The row of the last row node of a `pipe_table` node, or nil when it has none. Not the node's
 ---end: the node ends where the next block starts.
 ---@param node TSNode a pipe_table
@@ -152,6 +155,30 @@ local function put_char(text, col, char)
   return text:sub(1, col) .. char .. text:sub(col + 2)
 end
 
+---The number of cells of a row.
+---@param text string the row
+---@return integer
+local function count_cells(text)
+  local pipes = separators(text)
+  local leading = text:find("^%s*|") and 1 or 0
+  local trailing = #pipes > 1 and not text:find("%S", pipes[#pipes] + 2) and 1 or 0
+  return #pipes + 1 - leading - trailing
+end
+
+---Whether a code span of `text` has two pipes next to each other (`a || b`). They separate cells, as
+---any pipe does, but are most likely meant as code: such a row is not made readable, so that
+---aligning its table does not write into the code.
+---@param text string
+---@return boolean
+local function has_pipes_in_code(text)
+  for _, code in text:gmatch("(`+)(.-)%1") do
+    if code:find("||", 1, true) then
+      return true
+    end
+  end
+  return false
+end
+
 ---A body row without separators right next to each other: a space stands for all but the first of
 ---them. It has fewer cells then, which tree-sitter allows in a body row.
 ---@param text string the row
@@ -192,8 +219,8 @@ end
 ---The lines of a buffer with other text in the table rows tree-sitter cannot read: a row of empty
 ---cells after the first body row is a parse error, a row of dashes (`| - | - |`) is read as the
 ---delimiter row of another table, and an empty cell needs a space (`| a ||`). A tree of the lines
----returned has all rows of the table. Each line keeps its length, and the text of its cells its
----place, so the nodes are where they would be in the buffer. Read the table from the buffer with
+---returned has all rows of the table, and the text of the cells keeps its place, so the nodes are
+---where they would be in the buffer (only a row of empty cells changes its length). Read the table from the buffer with
 ---find(): it takes the cells from the buffer's lines.
 ---@param lines string[]
 ---@return string[]|nil filled nil when there is no such row
@@ -201,7 +228,8 @@ function M.fill_rows(lines)
   local filled
   -- The lines with a pipe right above, in the same quote and list item: how many, and whether a
   -- delimiter row is among them. `indent` is where the text of the list item starts, if any.
-  local above, delimiter, depth, indent = 0, false, 0, 0
+  -- `cells` is the number of cells of the line right above.
+  local above, delimiter, depth, indent, cells = 0, false, 0, 0, 0
   for index, line in ipairs(lines) do
     local prefix, text = line:match("^([%s>]*)(.*)$")
     local _, quotes = prefix:gsub(">", "")
@@ -221,16 +249,17 @@ function M.fill_rows(lines)
       local row = line:sub(#before + 1)
       local new = row
       if row:find("^|[|%s]*$") then
-        new = put_char(row, 0, "x")
-      elseif above > 0 and is_dashes(row) then
-        -- The first one below a line is the delimiter row, any other one a body row.
-        if delimiter then
-          new = row:gsub("[:%-]", "x")
-        end
-        delimiter = true
+        local _, pipes = row:gsub("|", "")
+        new = "|" .. ("x|"):rep(math.max(pipes - 1, 1))
+      elseif delimiter and is_dashes(row) then
+        new = row:gsub("[:%-]", "x")
       end
-      if new:find("||", 1, true) then
-        if delimiter then
+      -- The first row of dashes with as many cells as the line above it is the delimiter row.
+      local body = delimiter
+      delimiter = delimiter or (above > 0 and is_dashes(row) and count_cells(row) == cells)
+      cells = count_cells(row)
+      if new:find("||", 1, true) and not has_pipes_in_code(new) then
+        if body then
           new = split_pipes(new)
         elseif is_dashes(lines[index + 1]) then
           new = fill_ends(new)
@@ -274,19 +303,39 @@ local function is_split(buf, node, next)
   return line:find("[^%s>]") ~= nil
 end
 
+---Whether a parse error touches the rows `first` to `last` (exclusive).
+---@param root TSNode root of the `markdown` tree of `buf`
+---@param buf integer
+---@param first integer 0-based
+---@param last integer 0-based, exclusive
+---@return boolean
+local function has_error_in(root, buf, first, last)
+  error_query = error_query or vim.treesitter.query.parse("markdown", "(ERROR) @error")
+  return error_query:iter_captures(root, buf, first, last)() ~= nil
+end
+
 ---Whether the tables of `buf` between the rows `first` and `last` (exclusive) may have rows that
----can only be read from the text of fill_rows(). A parse error counts wherever it is: one in a table
----goes on to the end of the text.
+---can only be read from the text of fill_rows().
 ---@param root TSNode root of the `markdown` tree of `buf`
 ---@param buf integer
 ---@param first integer 0-based
 ---@param last integer 0-based, exclusive
 ---@return boolean
 function M.needs_filling(root, buf, first, last)
+  local nodes = M.nodes(root, buf, first, last)
   if root:has_error() then
-    return true
+    if has_error_in(root, buf, first, last) then
+      return true
+    end
+    for _, node in ipairs(nodes) do
+      -- The error may be far below the rows asked for: the table ends where it starts.
+      local _, _, end_row = node:range()
+      if node:has_error() or has_error_in(root, buf, end_row, end_row + 1) then
+        return true
+      end
+    end
   end
-  for _, node in ipairs(M.nodes(root, buf, first, last)) do
+  for _, node in ipairs(nodes) do
     if is_split(buf, node:prev_named_sibling(), node) or is_split(buf, node, node:next_named_sibling()) then
       return true
     end

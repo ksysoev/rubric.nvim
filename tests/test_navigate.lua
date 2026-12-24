@@ -183,6 +183,14 @@ T["cells"]["rows of empty cells anywhere are rows"] = function()
   eq(cursor(), { 6, 2 })
 end
 
+T["cells"]["a header of empty cells is one"] = function()
+  open({ "||||", "|---|---|---|" })
+  put_cursor(1, 0)
+  child.type_keys("<Tab>")
+  eq(lines(), { "|   |   |   |", "|---|---|---|" })
+  eq(cursor(), { 1, 2 })
+end
+
 T["cells"]["a new row keeps the marks of a quote and the indentation of a list"] = function()
   open({ "> | a |", "> |---|", "> | b |" })
   put_cursor(3, 4)

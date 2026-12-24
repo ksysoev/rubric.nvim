@@ -1239,6 +1239,31 @@ T["unread rows"]["with an empty cell without a space are drawn"] = function()
   expect_no_errors()
 end
 
+T["unread rows"]["far below the window do not keep the table from being drawn"] = function()
+  local rows = { "Text", "", "| a | b |", "|---|---|" }
+  for index = 1, 400 do
+    rows[#rows + 1] = ("| r%d | %d |"):format(index, index)
+  end
+  open_lines(vim.list_extend(rows, { "|   |   |", "| x | y |" }))
+  child.cmd("normal! gg")
+  helpers.wait(
+    child,
+    "#vim.api.nvim_buf_get_extmarks(0, vim.api.nvim_get_namespaces().rubric, { 2, 0 }, { 2, -1 }, {}) > 0"
+  )
+  eq(screen_rows(3, 5), {
+    "┌──────┬─────┐",
+    "│ a    │ b   │",
+    "├──────┼─────┤",
+  })
+  child.cmd("normal! G")
+  helpers.wait(
+    child,
+    "#vim.api.nvim_buf_get_extmarks(0, vim.api.nvim_get_namespaces().rubric, { 405, 0 }, { 405, -1 }, {}) > 0"
+  )
+  eq(border_lines(), 1)
+  expect_no_errors()
+end
+
 T["unread rows"]["are measured once, and follow an edit made while they are parsed"] = function()
   local rows = { "| a | b |", "|---|---|" }
   for index = 1, 400 do

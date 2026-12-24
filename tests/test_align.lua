@@ -405,6 +405,26 @@ T[":Rubric table align"]["aligns tables with rows tree-sitter cannot read"] = fu
   eq(helpers.notifications(child), {})
 end
 
+T[":Rubric table align"]["writes nothing into text that only looks like such rows"] = function()
+  local texts = {
+    -- A delimiter row that is none.
+    { "| a | b |", "|---|---||", "| 1 | 2 |" },
+    { "| a | b |", "|---||---|", "| 1 | 2 |" },
+    -- Code with two pipes.
+    { "| op | m |", "|---|---|", "| `a || b` | or |" },
+  }
+  for _, text in ipairs(texts) do
+    open(text)
+    child.cmd("%Rubric table align")
+    eq(lines(), text)
+  end
+  eq(#helpers.notifications(child), #texts)
+  -- A row of dashes with another number of cells than the line above it starts no table.
+  open({ "a | b", "|---|", "| c | d |", "|---|---|", "| 1 | 22 |" })
+  align_all()
+  eq(lines(), { "a | b", "|---|", "| c | d  |", "|---|----|", "| 1 | 22 |" })
+end
+
 T[":Rubric table align"]["reads a line with a NUL byte as one line"] = function()
   open({ "a\0b", "", "| a |", "|-|", "| bb |", "| |" }, "text")
   align_all()
