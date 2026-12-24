@@ -32,16 +32,18 @@ local function atx_level(node)
   return nil, nil
 end
 
+---The level of a setext heading from its underline child, and that child.
 ---@param node TSNode
----@return integer|nil
+---@return integer|nil level
+---@return TSNode|nil underline
 local function setext_level(node)
   for child in node:iter_children() do
     local level = SETEXT_LEVELS[child:type()]
     if level then
-      return level
+      return level, child
     end
   end
-  return nil
+  return nil, nil
 end
 
 ---@param ctx rubric.render.Context
@@ -77,17 +79,14 @@ end
 ---@param ctx rubric.render.Context
 ---@param node TSNode
 local function render_setext(ctx, node)
-  local level = setext_level(node)
-  if not level then
+  local level, underline = setext_level(node)
+  if not level or not underline then
     return
   end
   local hl = level_config(ctx, level).highlight
-  local start_row, _, end_row, end_col = node:range()
-  -- The node ends at column 0 of the row after the underline when the underline ends its line.
-  if end_col == 0 then
-    end_row = end_row - 1
-  end
-  for row = start_row, end_row do
+  -- Up to the underline: the heading node itself ends in the row after it, past the quote marks or
+  -- the indentation of the container.
+  for row = node:start(), (underline:start()) do
     ctx:mark(row, 0, { end_col = #ctx:line(row), hl_group = hl })
   end
 end
