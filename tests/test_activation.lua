@@ -954,4 +954,198 @@ T["window options"]["that are rubric's values by the user's choice are kept on d
   eq(winopts(), { 1, "n" })
 end
 
+T["window options"]["of two rendered buffers in one window"] = MiniTest.new_set({
+  -- Without 'hidden' a buffer is unloaded when the window shows the other one.
+  parametrize = { { "hidden" }, { "nohidden" } },
+})
+
+local two_buffers = T["window options"]["of two rendered buffers in one window"]
+
+local BASIC = "tests/fixtures/basic.md"
+
+-- Edit `path` with these options, not rendered; returns the buffer.
+local function edit_with(path, conceallevel, concealcursor)
+  child.cmd("edit " .. path)
+  child.cmd(("setlocal conceallevel=%d concealcursor=%s"):format(conceallevel, concealcursor))
+  return child.api.nvim_get_current_buf()
+end
+
+two_buffers["are the user's for one enabled while no window shows it"] = function(hidden)
+  child.cmd("set " .. hidden)
+  child.lua([[require("rubric").setup({ enabled = false })]])
+  local first = edit_with(BASIC, 1, "n")
+  edit_with(HEADINGS, 3, "nc")
+  child.cmd("Rubric enable")
+  child.lua("require('rubric.attach').enable(...)", { first })
+  child.cmd("buffer " .. first)
+  eq(winopts(), { 2, "v" })
+  child.cmd("Rubric disable")
+  eq(winopts(), { 1, "n" })
+end
+
+two_buffers["are those of each after disable"] = function(hidden)
+  child.cmd("set " .. hidden)
+  child.lua([[require("rubric").setup({ enabled = false })]])
+  local first = edit_with(BASIC, 1, "n")
+  child.cmd("Rubric enable")
+  local second = edit_with(HEADINGS, 3, "nc")
+  child.cmd("Rubric enable")
+  child.cmd("buffer " .. first)
+  eq(winopts(), { 2, "v" })
+  child.cmd("Rubric disable")
+  eq(winopts(), { 1, "n" })
+  child.cmd("buffer " .. second)
+  eq(winopts(), { 2, "v" })
+  child.cmd("Rubric disable")
+  eq(winopts(), { 3, "nc" })
+  child.cmd("buffer " .. first)
+  eq(winopts(), { 1, "n" })
+end
+
+two_buffers["are those an autocommand sets for each file"] = function(hidden)
+  child.cmd("set " .. hidden)
+  child.cmd("autocmd BufReadPre basic.md setlocal conceallevel=1 concealcursor=n")
+  child.cmd("autocmd BufReadPre headings.md setlocal conceallevel=3 concealcursor=nc")
+  child.cmd("edit " .. BASIC)
+  child.cmd("edit " .. HEADINGS)
+  eq(winopts(), { 2, "v" })
+  child.cmd("Rubric disable")
+  eq(winopts(), { 3, "nc" })
+  child.cmd("edit " .. BASIC)
+  eq(winopts(), { 2, "v" })
+  child.cmd("Rubric disable")
+  eq(winopts(), { 1, "n" })
+end
+
+two_buffers["are the user's for one disabled while no window shows it"] = function(hidden)
+  child.cmd("set " .. hidden)
+  child.lua([[require("rubric").setup({ enabled = false })]])
+  local first = edit_with(BASIC, 1, "n")
+  child.cmd("Rubric enable")
+  edit_with(HEADINGS, 3, "nc")
+  child.cmd("Rubric enable")
+  child.lua("require('rubric.attach').disable(...)", { first })
+  child.cmd("buffer " .. first)
+  eq(winopts(), { 1, "n" })
+end
+
+T["window options"]["equal to rubric's, set by the user"] = MiniTest.new_set()
+
+local equal = T["window options"]["equal to rubric's, set by the user"]
+
+-- A rendered buffer disabled again, with rubric's values set by the user then.
+local function set_after_disable()
+  child.cmd("setlocal conceallevel=1 concealcursor=n")
+  open_headings()
+  child.cmd("Rubric disable")
+  eq(winopts(), { 1, "n" })
+  child.cmd("setlocal conceallevel=2 concealcursor=v")
+end
+
+equal["stay when the window is entered again"] = function()
+  set_after_disable()
+  child.cmd("new")
+  child.cmd("wincmd p")
+  eq(winopts(), { 2, "v" })
+end
+
+equal["stay when the window shows another buffer in between"] = MiniTest.new_set({
+  parametrize = { { "hidden" }, { "nohidden" } },
+}, {
+  test = function(hidden)
+    child.cmd("set " .. hidden)
+    set_after_disable()
+    child.cmd("edit tests/fixtures/heading.txt")
+    child.cmd("buffer #")
+    eq(winopts(), { 2, "v" })
+  end,
+})
+
+equal["stay on a text file in a window that showed a rendered buffer"] = function()
+  child.cmd("setlocal conceallevel=1 concealcursor=n")
+  open_headings()
+  child.cmd("edit tests/fixtures/heading.txt")
+  child.cmd("setlocal conceallevel=2 concealcursor=v")
+  child.cmd("new")
+  child.cmd("wincmd p")
+  eq(winopts(), { 2, "v" })
+end
+
+equal["come back after the buffer was rendered again"] = function()
+  set_after_disable()
+  child.cmd("Rubric enable")
+  child.cmd("Rubric disable")
+  eq(winopts(), { 2, "v" })
+end
+
+equal["stay in a window opened without autocommands, on a buffer rendered then"] = function()
+  child.lua([[require("rubric").setup({ enabled = false })]])
+  edit_with(HEADINGS, 1, "n")
+  local win = open_unentered(0, without_autocommands({ split = "right" }))
+  child.api.nvim_set_option_value("conceallevel", 2, { scope = "local", win = win })
+  child.api.nvim_set_option_value("concealcursor", "v", { scope = "local", win = win })
+  child.cmd("Rubric enable")
+  child.cmd("Rubric disable")
+  eq(winopts(), { 1, "n" })
+  eq(winopts_of(win), { 2, "v" })
+end
+
+-- Whether lua/rubric/winopts.lua keeps anything under the key `id`, a window or a buffer, in the
+-- tables of its state: neither is reused by Neovim, so that is not seen otherwise.
+local function is_kept(id)
+  return child.lua(
+    [[
+      local id = ...
+      local function has_key(value, depth)
+        if type(value) ~= "table" or depth > 2 then
+          return false
+        end
+        for key, inner in pairs(value) do
+          if key == id or has_key(inner, depth + 1) then
+            return true
+          end
+        end
+        return false
+      end
+      for _, func in pairs(require("rubric.winopts")) do
+        local index = 1
+        while true do
+          local name, value = debug.getupvalue(func, index)
+          if not name then
+            break
+          end
+          if has_key(value, 1) then
+            return true
+          end
+          index = index + 1
+        end
+      end
+      return false
+    ]],
+    { id }
+  )
+end
+
+T["window options"]["saved for a buffer are dropped when it is wiped out"] = function()
+  open_headings()
+  local buf = child.api.nvim_get_current_buf()
+  child.cmd("split")
+  child.cmd("edit " .. BASIC)
+  child.cmd("wincmd p")
+  child.cmd("edit " .. BASIC)
+  eq(is_kept(buf), true)
+  child.cmd("bwipeout " .. buf)
+  eq(is_kept(buf), false)
+end
+
+T["window options"]["saved for a window are dropped when it closes"] = function()
+  open_headings()
+  child.cmd("split")
+  local win = child.api.nvim_get_current_win()
+  child.cmd("edit " .. BASIC)
+  eq(is_kept(win), true)
+  child.cmd("close")
+  eq(is_kept(win), false)
+end
+
 return T
