@@ -181,7 +181,7 @@ T["setup()"]["defaults of the code block options"] = function()
   -- No alias names itself: that would be no alias.
   for alias, parser in pairs(aliases) do
     MiniTest.expect.no_equality(alias, parser)
-    eq({ alias, alias:match("^[%l%d_]+$") }, { alias, alias })
+    eq({ alias, alias:match("^[%l%d_+#]+$") }, { alias, alias })
   end
 end
 
@@ -235,10 +235,10 @@ T["setup()"]["merges the Mermaid options"] = function()
 end
 
 T["setup()"]["rejects an alias whose name Neovim cannot look up"] = function()
-  local res = setup({ code = { aliases = { ["c++"] = "cpp" } } })
+  local res = setup({ code = { aliases = { ["{.python}"] = "python" } } })
   eq(res.ok, nil)
   expect_contains(res.err, "code.aliases")
-  expect_contains(res.err, 'invalid alias "c++"')
+  expect_contains(res.err, 'invalid alias "{.python}"')
   eq(helpers.notifications(child)[1].level, vim.log.levels.ERROR)
 end
 
@@ -329,6 +329,7 @@ T["setup()"]["defaults and merge of the table options"] = function()
   }
   eq(child.lua_get('require("rubric.config").get()').tables, {
     enabled = true,
+    auto_align = true,
     border = border,
     highlight = "RubricTableBorder",
     header_highlight = "RubricTableHeader",
@@ -344,7 +345,13 @@ T["setup()"]["defaults and merge of the table options"] = function()
       return require("rubric.config").get()
     ]])
   border.vertical = "┃"
-  eq(config.tables, { enabled = true, border = border, highlight = "RubricTableBorder", header_highlight = "Title" })
+  eq(config.tables, {
+    enabled = true,
+    auto_align = true,
+    border = border,
+    highlight = "RubricTableBorder",
+    header_highlight = "Title",
+  })
   eq(helpers.notifications(child), {})
 end
 
@@ -370,19 +377,33 @@ end
 
 T["setup()"]["defaults of the editing options"] = function()
   local config = child.lua_get('require("rubric.config").get()')
-  eq(config.keymaps, { checkbox = "<C-Space>", list_enter = "<CR>", list_below = "o", list_above = "O" })
+  eq(config.keymaps, {
+    checkbox = "<C-Space>",
+    list_enter = "<CR>",
+    list_below = "o",
+    list_above = "O",
+    table_next = "<Tab>",
+    table_prev = "<S-Tab>",
+  })
   eq(config.checkboxes.cycle, { " ", "x" })
 end
 
 T["setup()"]["merges the editing options"] = function()
   local config = child.lua([[
       require("rubric").setup({
-        keymaps = { checkbox = false, list_enter = "<S-CR>", list_above = false },
+        keymaps = { checkbox = false, list_enter = "<S-CR>", list_above = false, table_prev = false },
         checkboxes = { cycle = { " ", "x", "-" } },
       })
       return require("rubric.config").get()
     ]])
-  eq(config.keymaps, { checkbox = false, list_enter = "<S-CR>", list_below = "o", list_above = false })
+  eq(config.keymaps, {
+    checkbox = false,
+    list_enter = "<S-CR>",
+    list_below = "o",
+    list_above = false,
+    table_next = "<Tab>",
+    table_prev = false,
+  })
   -- A list replaces the default.
   eq(config.checkboxes.cycle, { " ", "x", "-" })
   eq(config.checkboxes.enabled, true)
@@ -396,10 +417,14 @@ T["setup()"]["rejects a key that is not a string or false and keeps the previous
   expect_contains(res.err, "keymaps.checkbox")
   expect_contains(res.err, "a key (as in a mapping's left side), or false for no key")
   eq(res.log_level, "debug")
-  eq(
-    child.lua_get('require("rubric.config").get().keymaps'),
-    { checkbox = "<C-Space>", list_enter = "<CR>", list_below = "o", list_above = "O" }
-  )
+  eq(child.lua_get('require("rubric.config").get().keymaps'), {
+    checkbox = "<C-Space>",
+    list_enter = "<CR>",
+    list_below = "o",
+    list_above = "O",
+    table_next = "<Tab>",
+    table_prev = "<S-Tab>",
+  })
   local notes = helpers.notifications(child)
   eq(#notes, 1)
   eq(notes[1].level, vim.log.levels.ERROR)
@@ -430,6 +455,8 @@ T["validate()"]["checks the editing options"] = function()
     { keymaps = { list_enter = "" } },
     { keymaps = { list_below = 1 } },
     { keymaps = { list_above = { "O" } } },
+    { keymaps = { table_next = 1 } },
+    { keymaps = { table_prev = true } },
     { checkboxes = { cycle = {} } },
     { checkboxes = { cycle = "x" } },
     { checkboxes = { cycle = { " ", 1 } } },
@@ -451,6 +478,7 @@ T["validate()"]["checks the editing options"] = function()
     { keymaps = { checkbox = false } },
     { keymaps = { checkbox = "<leader>x" } },
     { keymaps = { list_enter = false, list_below = false, list_above = false } },
+    { keymaps = { table_next = false, table_prev = "<C-h>" } },
     { keymaps = { list_enter = "<S-CR>", list_below = "<leader>o", list_above = "<leader>O" } },
     { checkboxes = { cycle = { "x" } } },
     { checkboxes = { cycle = { " ", "x", "-", "wip" } } },
@@ -566,7 +594,7 @@ T["validate()"]["checks the code block options"] = function()
     -- Only `false` removes an alias.
     { code = { aliases = { sh = true } } },
     { code = { aliases = { sh = { "bash" } } } },
-    { code = { aliases = { ["c++"] = "cpp" } } },
+    { code = { aliases = { [".python"] = "python" } } },
     { code = { aliases = { ["objective-c"] = "objc" } } },
     { code = { aliases = { [""] = "lua" } } },
   }
@@ -583,6 +611,7 @@ T["validate()"]["checks the code block options"] = function()
     { code = { label_icon = false } },
     { code = { syntax_fallback = false } },
     { code = { aliases = { sh = false, objective_c = "objc", F90 = "fortran" } } },
+    { code = { aliases = { ["c++"] = "cpp", ["F#"] = false } } },
     { code = {} },
     { code = { aliases = {} } },
   }
@@ -680,6 +709,9 @@ T["validate()"]["returns ok, the first error and the unknown paths"] = function(
   -- when a table is drawn).
   eq(validate({ tables = false }).ok, false)
   eq(validate({ tables = { enabled = 1 } }).ok, false)
+  eq(validate({ tables = { auto_align = 1 } }).ok, false)
+  eq(validate({ tables = { auto_align = "yes" } }).ok, false)
+  eq(validate({ tables = { auto_align = false } }), { ok = true, unknown = {} })
   eq(validate({ tables = { highlight = {} } }).ok, false)
   eq(validate({ tables = { header_highlight = 1 } }).ok, false)
   eq(validate({ tables = { border = "single" } }).ok, false)
@@ -698,6 +730,105 @@ T["validate()"]["returns ok, the first error and the unknown paths"] = function(
   eq(res.ok, false)
   expect_contains(res.err, "log_level")
   eq(res.unknown, { "x" })
+end
+
+-- The options that take a highlight group: those of the defaults, found by their value, and the
+-- ones that have no default. Each is a list of keys.
+local function highlight_options()
+  local paths = {
+    { "checkboxes", "unchecked", "text_highlight" },
+    { "checkboxes", "checked", "text_highlight" },
+    { "checkboxes", "custom", "!", "highlight" },
+    { "checkboxes", "custom", "!", "text_highlight" },
+  }
+  local function walk(tbl, prefix)
+    for key, value in pairs(tbl) do
+      local path = vim.list_extend(vim.deepcopy(prefix), { key })
+      if type(value) == "table" then
+        walk(value, path)
+      elseif type(value) == "string" and value:find("^Rubric") then
+        paths[#paths + 1] = path
+      end
+    end
+  end
+  walk(child.lua_get('require("rubric.config").defaults'), {})
+  return paths
+end
+
+T["highlight options"] = MiniTest.new_set()
+
+T["highlight options"]["reject an invalid group name and keep the previous config"] = function()
+  local previous = child.lua([[
+      require("rubric").setup({ log_level = "debug" })
+      return require("rubric.config").get()
+    ]])
+  local paths = highlight_options()
+  -- The walk found the options of the defaults: 6 headings and the other elements'.
+  eq(#paths > 25, true)
+  for _, path in ipairs(paths) do
+    local name = table.concat(path, ".")
+    local opts = {}
+    local tbl = opts
+    for i = 1, #path - 1 do
+      tbl[path[i]] = {}
+      tbl = tbl[path[i]]
+    end
+    tbl[path[#path]] = "has space"
+    local res = child.lua(
+      [[
+        local ok, err = require("rubric").setup(...)
+        return { ok = ok, err = err, config = require("rubric.config").get() }
+      ]],
+      { opts }
+    )
+    eq({ name, res.ok }, { name, nil })
+    expect_contains(res.err, name .. ": expected a highlight group name")
+    eq({ name, res.config }, { name, previous })
+  end
+end
+
+T["highlight options"]["accept the names Neovim accepts, and no other"] = function()
+  local names = { "", "NONE", "1a", "@markup.list", "Foo-bar_1", "é", ("a"):rep(200), ("a"):rep(201) }
+  for byte = 1, 127 do
+    names[#names + 1] = "A" .. string.char(byte)
+  end
+  local res = child.lua(
+    [[
+      local buf = vim.api.nvim_create_buf(false, true)
+      local ns = vim.api.nvim_create_namespace("test")
+      local out = {}
+      for i, name in ipairs(...) do
+        -- An error in the name is raised only inside a :try.
+        vim.g.test_name = name
+        vim.g.test_ids = { buf, ns }
+        local neovim = pcall(
+          vim.cmd,
+          "try | call nvim_buf_set_extmark(g:test_ids[0], g:test_ids[1], 0, 0, #{end_row: 0, hl_group: g:test_name})"
+            .. " | catch | throw v:exception | endtry"
+        )
+        local rubric = require("rubric.config").validate({ links = { highlight = name } })
+        out[i] = { neovim = neovim, rubric = rubric }
+      end
+      return out
+    ]],
+    { names }
+  )
+  local accepted = 0
+  for i, name in ipairs(names) do
+    eq({ name, res[i].rubric }, { name, res[i].neovim })
+    accepted = accepted + (res[i].rubric and 1 or 0)
+  end
+  -- Letters, digits and `_.@-`, and all the names of the list but "é" and the one too long.
+  eq(accepted, 26 * 2 + 10 + 4 + 6)
+end
+
+T["highlight options"]["leave a buffer rendered after an invalid group name"] = function()
+  child.lua([[require("rubric").setup({ headings = { h1 = { highlight = "has space" } } })]])
+  helpers.edit(child, "tests/fixtures/headings.md")
+  eq(#helpers.mark_rows(child) > 0, true)
+  local notes = helpers.notifications(child)
+  eq(#notes, 1)
+  expect_contains(notes[1].msg, "[rubric] invalid config: headings.h1.highlight")
 end
 
 T["preset"] = MiniTest.new_set()

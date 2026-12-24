@@ -15,7 +15,7 @@ vim.api.nvim_create_user_command("Rubric", function(opts)
   require("rubric.commands").run(opts)
 end, {
   nargs = "*",
-  -- For the subcommands that take one (:Rubric checkbox); the others ignore it.
+  -- For the subcommands that take one (:Rubric checkbox, :Rubric table align); the others ignore it.
   range = true,
   desc = "rubric.nvim: render Markdown in place",
   complete = function(arglead, cmdline, cursorpos)
@@ -40,6 +40,12 @@ end, { desc = "Rubric: new list item below" })
 vim.keymap.set("n", "<Plug>(rubric-list-above)", function()
   require("rubric.continue").above()
 end, { desc = "Rubric: new list item above" })
+vim.keymap.set({ "n", "i" }, "<Plug>(rubric-table-next)", function()
+  require("rubric.navigate").press(1)
+end, { desc = "Rubric: next table cell" })
+vim.keymap.set({ "n", "i" }, "<Plug>(rubric-table-prev)", function()
+  require("rubric.navigate").press(-1)
+end, { desc = "Rubric: previous table cell" })
 
 vim.api.nvim_create_autocmd("FileType", {
   group = vim.api.nvim_create_augroup("rubric.filetype", { clear = true }),

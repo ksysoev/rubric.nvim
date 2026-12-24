@@ -363,6 +363,134 @@ T["matches a label that ends with an escaped bracket"] = function()
   })
 end
 
+-- Labels with a NUL byte. open_lines() writes the lines with writefile(), which takes a "\n" in a
+-- line for a NUL.
+T["labels with a NUL byte"] = MiniTest.new_set()
+
+local function expect_no_errors()
+  eq(helpers.notifications(child), {})
+  eq(child.v.errmsg, "")
+end
+
+T["labels with a NUL byte"]["match their definition, and the lines after are drawn"] = function()
+  open_lines({ "text [a\nb] x", "", "[u](v) *e* `c`", "", "[a\nb]: http://x" })
+  eq(child.lua_get("vim.api.nvim_buf_get_lines(0, 0, 1, false)[1]:byte(8)"), 0)
+  eq(marks(0), {
+    "5-6 conceal",
+    "5 glyph [↗ ] RubricLink",
+    "6-9 RubricLink",
+    "9-10 conceal",
+  })
+  eq(marks(2), {
+    "0-1 conceal",
+    "0 glyph [↗ ] RubricLink",
+    "1-2 RubricLink",
+    "2-6 conceal",
+    "7-8 conceal",
+    "9-10 conceal",
+    "7-10 RubricItalic",
+    "11-12 conceal",
+    "12-13 RubricInlineCode",
+    "13-14 conceal",
+  })
+  expect_no_errors()
+end
+
+T["labels with a NUL byte"]["match whatever the case and the whitespace"] = function()
+  open_lines({ "[t][Ä\nB  c]", "", "[ä\nb C]: url" })
+  eq(marks(0), {
+    "0-1 conceal",
+    "0 glyph [↗ ] RubricLink",
+    "1-2 RubricLink",
+    "2-12 conceal",
+  })
+  expect_no_errors()
+end
+
+T["labels with a NUL byte"]["do not affect an unrelated reference link"] = function()
+  open_lines({ "text [q] x", "", "[a\nb]: http://x", "[q]: http://y" })
+  eq(marks(0), {
+    "5-6 conceal",
+    "5 glyph [↗ ] RubricLink",
+    "6-7 RubricLink",
+    "7-8 conceal",
+  })
+  expect_no_errors()
+end
+
+T["labels with a NUL byte"]["stay raw without a definition, and the markup after is drawn"] = function()
+  open_lines({ "text [a\nb] *e*", "", "*f*" })
+  eq(marks(0), { "11-12 conceal", "13-14 conceal", "11-14 RubricItalic" })
+  eq(marks(2), { "0-1 conceal", "2-3 conceal", "0-3 RubricItalic" })
+  expect_no_errors()
+end
+
+T["labels with a NUL byte"]["do not match a label with a space in its place"] = function()
+  open_lines({ "[a\nb] and [c d]", "", "[a b]: http://x", "[c\nd]: http://y" })
+  eq(marks(0), {})
+  expect_no_errors()
+end
+
+-- What a footnote's definition can look like. The parser reads all but the last as the definition
+-- of a link's label.
+local FOOTNOTE_DEFINITIONS = {
+  { kind = "one word", text = "word" },
+  { kind = "a bare URL", text = "https://example.com" },
+  { kind = "a URL with a title", text = 'https://example.com "Title"' },
+  { kind = "several words", text = "Some words of text." },
+}
+
+T["leaves footnote references raw"] = MiniTest.new_set()
+
+for _, case in ipairs(FOOTNOTE_DEFINITIONS) do
+  T["leaves footnote references raw"]["defined as " .. case.kind] = function()
+    -- The normal link on the last row shows that the buffer is rendered.
+    open_lines({
+      "One[^1] and named[^note].",
+      "Two[^1][^note] and three[^1][^note][^1].",
+      "[text][^1] [^1][r] [^1][] ![^1] ![alt][^1] ![^1][r] ![^1][]",
+      "[r]",
+      "",
+      "[^1]: " .. case.text,
+      "",
+      "[^note]: " .. case.text,
+      "",
+      "[r]: url",
+    })
+    eq(marks(0), {})
+    eq(marks(1), {})
+    eq(marks(2), {})
+    eq(helpers.mark_rows(child), { 3 })
+    -- Back to the top of the file, with the cursor on a blank line.
+    child.cmd("normal! gg5G")
+    eq(screen_rows(2), { "One[^1] and named[^note].", "Two[^1][^note] and three[^1][^note][^1]." })
+  end
+end
+
+T["renders a reference link next to a footnote reference"] = function()
+  open_lines({ "text[^1] and [t][r]", "", "[^1]: word", "[r]: url" })
+  eq(marks(0), {
+    "13-14 conceal",
+    "13 glyph [↗ ] RubricLink",
+    "14-15 RubricLink",
+    "15-19 conceal",
+  })
+end
+
+T["renders an inline link and image whose text starts with a caret"] = function()
+  open_lines({ "[^up](https://example.com) ![^up](a.png)", "", "[^up]: word" })
+  eq(marks(0), {
+    "0-1 conceal",
+    "0 glyph [↗ ] RubricLink",
+    "1-4 RubricLink",
+    "4-26 conceal",
+    "27-29 conceal",
+    "27 glyph [▨ ] RubricImage",
+    "29-32 RubricImage",
+    "32-40 conceal",
+  })
+end
+
 T["shows autolinks as a glyph and their address"] = function()
   open_inline(18)
   -- Auto <http://example.com> and <a@b.c>.

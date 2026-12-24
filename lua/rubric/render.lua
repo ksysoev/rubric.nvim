@@ -377,6 +377,60 @@ local function get_parser(buf)
   return own_parsers[buf]
 end
 
+---The root of the `markdown` tree of `buf`, parsed now: the tree of the last draw may be behind
+---the text. Only the blocks are parsed (no range is given, so no injected language is), which is
+---what a reader of tables needs (lua/rubric/align.lua). For a buffer rubric renders: for another
+---one this would create a parser of rubric's own that nothing forgets.
+---@param buf integer
+---@return TSNode|nil root nil when the buffer has no parser or cannot be parsed
+function M.root(buf)
+  local parser = get_parser(buf)
+  if not parser then
+    return nil
+  end
+  local ok, trees = pcall(parser.parse, parser)
+  if not ok or type(trees) ~= "table" or not trees[1] then
+    require("rubric.log").warn("render: parsing buffer %d failed: %s", buf, tostring(trees))
+    return nil
+  end
+  return trees[1]:root()
+end
+
+---Whether `query` has the pattern of queries/markdown/injections.scm.
+---@param query vim.treesitter.Query|nil
+---@return boolean
+local function reads_all_names(query)
+  return type(query) == "table" and vim.list_contains(query.captures, "_rubric")
+end
+
+---Make the parser of `buf` read the block languages that queries/markdown/injections.scm adds
+---(`c++`, `{.python}`). A parser made before rubric was on 'runtimepath' (a lazy-loaded plugin)
+---keeps the injection query of that time, and nothing public replaces it: the field is private,
+---hence the pcall. Such a parser would go on without colors for these blocks.
+---@param buf integer
+---@return boolean changed whether the query was replaced: the buffer must be parsed again
+function M.sync_injections(buf)
+  local ok, changed = pcall(function()
+    local parser = get_parser(buf) --[[@as table]]
+    if not parser or reads_all_names(parser._injection_query) then
+      return false
+    end
+    local query = vim.treesitter.query.get("markdown", "injections")
+    if not reads_all_names(query) then
+      -- Neovim keeps a query it has read; it misses a 'runtimepath' changed in an autocommand.
+      ---@diagnostic disable-next-line: undefined-field
+      vim.treesitter.query.get:clear("markdown", "injections")
+      query = vim.treesitter.query.get("markdown", "injections")
+    end
+    if not reads_all_names(query) then
+      return false
+    end
+    parser._injection_query = query
+    return true
+  end)
+  return ok and changed
+end
+
 ---Make the next parse of `buf` start over, injected languages included: a code block parsed
 ---before its language got an alias (lua/rubric/languages.lua) has no injected tree until then.
 ---@param buf integer

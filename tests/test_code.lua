@@ -278,6 +278,18 @@ T["fenced blocks"]["draw no error for an unclosed or an empty block"] = function
   expect_no_errors()
 end
 
+T["fenced blocks"]["are drawn with a NUL byte in a line"] = function()
+  buffer({ "text", "", "```lua", "local x = '\0'", "```", "", "```lua", "y = 1", "```" })
+  wait_marks()
+  local fence = { band = full_band(0), hidden = { 0, 6 }, label = { col = 0, text = "lua", hl = LABEL_HL } }
+  eq(parts(2), fence)
+  eq(parts(3), { band = full_band(0) })
+  eq(parts(4), { band = full_band(0), hidden = { 0, 3 } })
+  -- The other blocks too.
+  eq(parts(6), fence)
+  expect_no_errors()
+end
+
 T["width"] = MiniTest.new_set()
 
 T["width"]["full reaches the right edge of every window"] = function()
@@ -318,6 +330,16 @@ T["width"]["block ends at the longest line of the block"] = function()
   eq(parts(8), { band = band(8) })
   eq(parts(9).padding, pad(3, 8))
   helpers.expect_screenshot(child)
+end
+
+T["width"]["block counts a NUL byte as the two columns it is shown in"] = function()
+  setup({ code = { width = "block" } })
+  buffer({ "text", "", "```", "a\0b", "123456", "```" })
+  wait_marks()
+  -- `a^@b` is 4 of the block's 6 columns.
+  eq(parts(3).padding, { col = 3, chunks = { { "  ", "RubricCode" } } })
+  eq(parts(4).padding, nil)
+  expect_no_errors()
 end
 
 T["width"]["block pads the cursor line by its original text"] = function()
@@ -501,6 +523,9 @@ T["aliases"]["map the default names to parsers once a buffer is rendered"] = fun
   for alias, parser in pairs(expected) do
     eq({ alias, get_lang(alias) }, { alias, parser })
   end
+  -- Registered under the names that queries/markdown/injections.scm rewrites these to.
+  eq({ get_lang("c_plus_plus"), get_lang("c_hash"), get_lang("f_hash") }, { "cpp", "c_sharp", "fsharp" })
+  expected["c++"], expected["c#"], expected["f#"] = "cpp", "c_sharp", "fsharp"
   eq(child.lua_get([[require("rubric.config").get().code.aliases]]), expected)
 end
 
@@ -662,11 +687,160 @@ T["aliases"]["apply to rendered buffers when setup() changes them"] = function()
 end
 
 T["aliases"]["show no label for a name Neovim cannot look up"] = function()
-  buffer({ "text", "", "```c++", "int x;", "```", "", "```{.lua}", "local x", "```" })
+  buffer({ "text", "", "```a.lua", "int x;", "```", "", "```{=lua}", "local x", "```" })
   child.cmd("normal! 2G")
   helpers.wait(child, "#vim.api.nvim_buf_get_extmarks(0, vim.api.nvim_get_namespaces().rubric, 0, -1, {}) > 0")
-  eq(parts(2), { band = full_band(0), hidden = { 0, 6 } })
+  eq(parts(2), { band = full_band(0), hidden = { 0, 8 } })
   eq(parts(6), { band = full_band(0), hidden = { 0, 9 } })
+  expect_no_errors()
+end
+
+T["aliases"]["map names with + and # to parsers"] = function()
+  -- The parsers of the defaults are not installed in the child: aliases to ones that are.
+  setup({ code = { aliases = { ["C++"] = "c", ["f#"] = "lua", ["objective_c++"] = "c" } } })
+  buffer({ "text", "", "```c++", "int x;", "```", "", "```F# x=1", "local x = 1", "```", "", "```objective-c++" })
+  child.api.nvim_buf_set_lines(0, -1, -1, false, { "int y;", "```" })
+  child.cmd("normal! 2G")
+  wait_injected("c", 3)
+  wait_injected("lua", 7)
+  wait_injected("c", 11)
+  eq(parts(2).label, { col = 0, text = "c++", hl = LABEL_HL })
+  eq(parts(6).label, { col = 0, text = "F#", hl = LABEL_HL })
+  eq(parts(10).label, { col = 0, text = "objective-c++", hl = LABEL_HL })
+  -- `false` removes one, a default included.
+  setup({ code = { aliases = { ["c++"] = false } } })
+  wait_injected("markdown", 3)
+  helpers.wait(child, [[require("rubric.languages").resolve("c++") == nil]])
+  eq(child.lua_get([[require("rubric.languages").syntax("c++")]]), vim.NIL)
+  expect_no_errors()
+end
+
+T["aliases"]["read a Pandoc class as the language"] = function()
+  buffer({
+    "text",
+    "",
+    "```{.lua}",
+    "local x = 1",
+    "```",
+    "",
+    "~~~{.viml #id key=val}",
+    "let x = 1",
+    "~~~",
+    "",
+    "> ```{.lua .numberLines}",
+    "> local x = 1",
+    "> ```",
+  })
+  child.cmd("normal! 2G")
+  wait_injected("lua", 3)
+  wait_injected("vim", 7)
+  eq(child.lua_get([[vim.treesitter.get_parser(0):language_for_range({ 11, 2, 11, 3 }):lang()]]), "lua")
+  -- The label is the name, without the dot.
+  eq(parts(2).label, { col = 0, text = "lua", hl = LABEL_HL })
+  eq(parts(6).label, { col = 0, text = "viml", hl = LABEL_HL })
+  eq(parts(10).label, { col = 2, text = "lua", hl = LABEL_HL })
+  expect_no_errors()
+end
+
+T["aliases"]["find a Pandoc class after spaces, an id and other attributes"] = function()
+  setup({ code = { aliases = { ["c++"] = "c" } } })
+  -- The info string, the language of its label and the injected one; false: none.
+  local cases = {
+    { "{ .lua }", "lua", "lua" },
+    { "{  .lua .numberLines}", "lua", "lua" },
+    { "{#id .lua}", "lua", "lua" },
+    { '{#id .lua .numberLines startFrom="100"}', "lua", "lua" },
+    { "{ #id .viml }", "viml", "vim" },
+    { "{#id .c++}", "c++", "c" },
+    { "{key=val .lua}", "lua", "lua" },
+    { [[{#id a="x .vim" b='y .vim' c.d=e.f .lua}]], "lua", "lua" },
+    { "{.lua #id}", "lua", "lua" },
+    -- Not Pandoc's, but the Markdown grammar ends a name at a comma.
+    { "{.lua, .vim}", "lua", "lua" },
+    { "{ .lua, .vim}", "lua", "lua" },
+    -- The name comes first here, and the class is not the language.
+    { "{lua .vim}", "lua", "lua" },
+    { "lua { .vim }", "lua", "lua" },
+    { "{#id}", false, false },
+    { "{ #lua }", false, false },
+    { "{#id.lua}", false, false },
+    { "{#id .a.lua}", false, false },
+    { "{ =lua }", false, false },
+    { "{ lua }", false, false },
+    { "{ .lua } x", false, false },
+    { "{ }", false, false },
+  }
+  for _, case in ipairs(cases) do
+    local info, label, lang = unpack(case)
+    child.cmd("enew!")
+    buffer({ "text", "", "```" .. info, "x", "```" })
+    wait_marks()
+    local regions = child.lua([[
+        local parser = vim.treesitter.get_parser(0)
+        parser:parse(true)
+        local found = {}
+        for name, tree in pairs(parser:children()) do
+          for _ = 1, name == "markdown_inline" and 0 or #tree:included_regions() do
+            found[#found + 1] = name
+          end
+        end
+        return found
+      ]])
+    eq({ info, regions }, { info, lang and { lang } or {} })
+    eq({ info, (parts(2).label or {}).text }, { info, label or nil })
+  end
+  expect_no_errors()
+end
+
+T["aliases"]["read a very long info string without a freeze"] = function()
+  local word = ("a"):rep(50000)
+  for _, info in ipairs({ word, "{" .. word, "{ ." .. word, "{ #" .. word, "{ " .. word .. "=" }) do
+    local ms = child.lua(
+      [[
+        local info = ...
+        local text = "```" .. info .. "\nx\n```\n"
+        local start = vim.uv.hrtime()
+        require("rubric.languages").pandoc_class(info)
+        vim.treesitter.get_string_parser(text, "markdown"):parse(true)
+        return (vim.uv.hrtime() - start) / 1e6
+      ]],
+      { info }
+    )
+    -- A few milliseconds; more than ten seconds when the time grows with the square of the length.
+    eq({ info:sub(1, 3), ms < 2000 }, { info:sub(1, 3), true })
+  end
+end
+
+T["aliases"]["inject a block once whose name the injection query rewrites"] = function()
+  setup({ code = { aliases = { ["c++"] = "c" } } })
+  buffer({ "```c++", "int x;", "```", "", "```{.c}", "int y;", "```", "", "```c", "int z;", "```" })
+  wait_injected("c", 9)
+  local count = child.lua([[
+      local parser = vim.treesitter.get_parser(0)
+      parser:parse(true)
+      return #parser:children().c:included_regions()
+    ]])
+  eq(count, 3)
+end
+
+T["aliases"]["map names with + in a buffer parsed before rubric was on 'runtimepath'"] = function()
+  child.lua([[
+      local rtp = vim.opt.runtimepath:get()
+      local root = table.remove(rtp, 1)
+      vim.opt.runtimepath = rtp
+      vim.api.nvim_buf_set_lines(0, 0, -1, false, { "text", "", "```c++", "int x;", "```", "", "```{.lua}", "x()", "```" })
+      vim.cmd("noautocmd setlocal filetype=markdown")
+      vim.treesitter.start(0, "markdown")
+      vim.treesitter.get_parser(0):parse(true)
+      -- No OptionSet event, as in an autocommand: Neovim keeps the query it has read.
+      vim.cmd("noautocmd let &runtimepath = " .. vim.fn.string(root .. "," .. vim.o.runtimepath))
+    ]])
+  wait_injected("markdown", 7)
+  setup({ code = { aliases = { ["c++"] = "c" } } })
+  child.cmd("Rubric enable")
+  local buf = child.api.nvim_get_current_buf()
+  wait_injected_in(buf, "c")
+  wait_injected("lua", 7)
   expect_no_errors()
 end
 
@@ -744,7 +918,7 @@ T["syntax fallback"]["leaves a language with neither a parser nor a syntax file 
 end
 
 T["syntax fallback"]["finds no syntax for a name that is no language"] = function()
-  local names = { "nolang", "c++", "{.python}", "syntax", "nosyntax", "hitest", "2html", "manual", "synload", "" }
+  local names = { "nolang", "a.python", "{=python}", "syntax", "nosyntax", "hitest", "2html", "manual", "synload", "" }
   for _, name in ipairs(names) do
     eq({ name, child.lua_get([[require("rubric.languages").syntax(...)]], { name }) }, { name, vim.NIL })
   end
@@ -896,6 +1070,16 @@ T["syntax fallback"]["colors a block in a list or a quote at its columns"] = fun
   -- A fence indented at the top level: its lines lose that indentation, when they have it.
   eq(colors(16), { { 2, 5, "pythonStatement" }, { 6, 7, "pythonFunction" } })
   eq(colors(17), { { 0, 3, "pythonStatement" }, { 4, 5, "pythonFunction" } })
+  expect_no_errors()
+end
+
+T["syntax fallback"]["colors a line with a NUL byte at its columns"] = function()
+  buffer({ "text", "", "> ```python", "> s = '\0' # hi", "> ```" })
+  wait_colors(3)
+  local found = colors(3)
+  -- The comment, after the NUL: `> s = '\0' ` is 10 bytes.
+  eq(found[#found], { 10, 14, "pythonComment" })
+  eq(parts(3).band, full_band(2))
   expect_no_errors()
 end
 
@@ -1054,11 +1238,53 @@ T["syntax fallback"]["finds the syntax of a name whose syntax file has another n
   -- The default aliases, registered when a buffer is enabled.
   buffer({ "text" })
   local expected = { cs = "cs", sh = "sh", py = "python", rs = "rust", yml = "yaml", python = "python" }
+  expected["c++"], expected["c#"], expected[".python"], expected[".py"] = "cpp", "cs", "python", "python"
   for name, syntax in pairs(expected) do
     eq({ name, child.lua_get([[require("rubric.languages").syntax(...)]], { name }) }, { name, syntax })
   end
-  for _, name in ipairs({ "nolang", "{.python}", "c++" }) do
+  for _, name in ipairs({ "nolang", "a.python", "{=python}" }) do
     eq({ name, child.lua_get([[require("rubric.languages").syntax(...)]], { name }) }, { name, vim.NIL })
+  end
+  expect_no_errors()
+end
+
+T["syntax fallback"]["colors and labels blocks tagged c++, c# and {.python}"] = function()
+  buffer({
+    "text",
+    "",
+    "```c++",
+    "class A;",
+    "```",
+    "",
+    "```c#",
+    "class A {}",
+    "```",
+    "",
+    "```{.python}",
+    "import os",
+    "```",
+  })
+  child.cmd("normal! 2G")
+  wait_colors(11)
+  eq(colors(3)[1], { 0, 5, "cppStructure" })
+  eq(#colors(7) > 0, true)
+  eq(colors(11)[1], { 0, 6, "pythonInclude" })
+  eq(parts(2).label, { col = 0, text = "c++", hl = LABEL_HL })
+  eq(parts(6).label, { col = 0, text = "c#", hl = LABEL_HL })
+  eq(parts(10).label, { col = 0, text = "python", hl = LABEL_HL })
+  -- An alias of the user's own picks the syntax.
+  setup({ code = { aliases = { ["c++"] = "python" } } })
+  eq(child.lua_get([[require("rubric.languages").syntax("c++")]]), "python")
+  expect_no_errors()
+end
+
+T["syntax fallback"]["colors and labels blocks tagged { .python } and {#id .python}"] = function()
+  buffer({ "text", "", "```{ .python }", "import os", "```", "", "```{#id .python}", "import os", "```" })
+  child.cmd("normal! 2G")
+  wait_colors(7)
+  for _, row in ipairs({ 2, 6 }) do
+    eq(colors(row + 1)[1], { 0, 6, "pythonInclude" })
+    eq(parts(row).label, { col = 0, text = "python", hl = LABEL_HL })
   end
   expect_no_errors()
 end

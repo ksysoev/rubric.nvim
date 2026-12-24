@@ -181,6 +181,19 @@ local TD_LINES = {
 
 T["diagram"] = MiniTest.new_set()
 
+T["diagram"]["is drawn for a block with the Pandoc class .mermaid"] = function()
+  buffer({ "text", "", "```{.mermaid}", "flowchart TD", "  A --> B", "```" })
+  helpers.wait(child, "#vim.api.nvim_buf_get_extmarks(0, vim.api.nvim_get_namespaces().rubric, 0, -1, {}) > 0")
+  eq(parts(2).hidden, { 0, 13 })
+  eq(diagram_at(2) ~= nil, true)
+end
+
+T["diagram"]["is drawn for a block with the class .mermaid after an id"] = function()
+  buffer({ "text", "", "```{#fig .mermaid}", "flowchart TD", "  A --> B", "```" })
+  helpers.wait(child, "#vim.api.nvim_buf_get_extmarks(0, vim.api.nvim_get_namespaces().rubric, 0, -1, {}) > 0")
+  eq(diagram_at(2) ~= nil, true)
+end
+
 T["diagram"]["takes the place of the block as virtual text"] = function()
   open(TD, 1)
   -- The first rows of the diagram stand on the lines of the block, whose text is hidden.
@@ -286,6 +299,13 @@ T["diagram"]["draws shapes, labels, kinds of links and a subgraph in its frame"]
   })
   expect_no_errors()
   helpers.expect_screenshot(child)
+end
+
+T["diagram"]["shows a NUL byte of a label as the buffer does"] = function()
+  buffer({ "text", "", "```mermaid", "flowchart TD", "  A[x\0y]", "```" })
+  helpers.wait(child, "#vim.api.nvim_buf_get_extmarks(0, vim.api.nvim_get_namespaces().rubric, 0, -1, {}) > 0")
+  eq(diagram_at(2), { "┌──────┐", "│ x^@y │", "└──────┘" })
+  expect_no_errors()
 end
 
 T["diagram"]["leaves the text of the buffer as it is"] = function()
@@ -685,6 +705,14 @@ T["fallback"]["keeps a block that does not parse a code block"] = function()
   eq(parts(2).inline.chunks, { { 'mermaid: line 2: cannot parse "?"', HINT_HL } })
   eq(parts(3), { band = BAND })
   eq(parts(7).inline.chunks, { { "mermaid: the diagram is empty", HINT_HL } })
+end
+
+T["fallback"]["draws a block that does not parse with a NUL byte in it"] = function()
+  buffer({ "text", "", "```mermaid", "flowchart TD", "  A\0 --> B", "```" })
+  helpers.wait(child, "#vim.api.nvim_buf_get_extmarks(0, vim.api.nvim_get_namespaces().rubric, 0, -1, {}) > 0")
+  eq(parts(2).band, BAND)
+  eq(parts(2).inline.chunks[1][1], 'mermaid: line 2: cannot parse "^@ --> B"')
+  expect_no_errors()
 end
 
 T["fallback"]["shows the hint whatever code.label says"] = function()

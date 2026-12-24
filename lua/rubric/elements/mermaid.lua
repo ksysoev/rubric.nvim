@@ -15,7 +15,8 @@ local M = {}
 ---@alias rubric.elements.mermaid.Shown "drawn"|"revealed"|"fallback"
 
 ---The source of the diagram in `block`: its lines without the fences, each without the list
----indentation and quote marks before it.
+---indentation and quote marks before it. A NUL byte is written `^@`, as Neovim shows it in the
+---buffer: neither Vim's string functions nor virtual text take one.
 ---@param ctx rubric.render.Context
 ---@param block rubric.elements.code.Block a fenced block
 ---@return string
@@ -29,7 +30,7 @@ local function source(ctx, block)
       lines[index] = line:sub(math.min(prefix, #line) + 1)
     end
   end
-  return table.concat(lines, "\n")
+  return (table.concat(lines, "\n"):gsub("%z", "^@"))
 end
 
 ---A row of the diagram as virtual text, each run in the highlight group of its kind.
@@ -80,7 +81,7 @@ local function drawn_rows(ctx, block, height)
   local lines = vim.api.nvim_buf_get_lines(ctx.buf, block.first, block.last + 1, false)
   for index, line in ipairs(lines) do
     rows[index] = block.first + index - 1
-    widths[rows[index]] = vim.fn.strdisplaywidth(line)
+    widths[rows[index]] = require("rubric.util").display_width(line)
   end
   if height < #rows then
     if (lines[1] or ""):sub(1, block.col):find("[^%s>]") then
@@ -132,12 +133,13 @@ local function slots_of(ctx, block, diagram, left)
     local line = ctx:line(row)
     local col = math.min(row ~= block.first and block.prefixes[row] or block.col, #line)
     -- A line shorter than the block's indentation (a blank one in a list item) is filled up.
-    local pad = math.max(left - vim.fn.strdisplaywidth(line:sub(1, col)), 0)
+    local pad = math.max(left - require("rubric.util").display_width(line:sub(1, col)), 0)
+    local text_width = require("rubric.util").display_width(line)
     slots[index] = {
       row = row,
       col = col,
       pad = pad,
-      width = vim.fn.strdisplaywidth(line) + inline_width(ctx, row) + pad + vim.api.nvim_strwidth(diagram.lines[index]),
+      width = text_width + inline_width(ctx, row) + pad + vim.api.nvim_strwidth(diagram.lines[index]),
     }
   end
   return slots
@@ -229,7 +231,7 @@ function M.draw(ctx, block)
     return ctx:seen(narrow) and "fallback" or "drawn"
   end
   ctx:once(key)
-  local left = vim.fn.strdisplaywidth(ctx:line(block.first):sub(1, block.col))
+  local left = require("rubric.util").display_width(ctx:line(block.first):sub(1, block.col))
   local slots = slots_of(ctx, block, diagram, left)
   -- Less the cell 'list' shows at the end of a line, where it does.
   local limit = require("rubric.util").wrap_width(ctx.buf)

@@ -342,6 +342,91 @@ T["window options"]["set by the next buffer's ftplugin are kept"] = function()
   eq(winopts(), { 1, "c" })
 end
 
+T["window options"]["are set again after a FileType autocommand that runs after rubric's"] = function()
+  child.cmd("setlocal conceallevel=1 concealcursor=n")
+  open_headings()
+  child.cmd("split")
+  -- As a filetype plugin of the user's (after/ftplugin/markdown.vim) does.
+  child.cmd("autocmd FileType markdown setlocal conceallevel=0 concealcursor=nc")
+  child.cmd("set filetype=markdown")
+  -- The event is over once the child answers: what rubric scheduled has run.
+  eq(winopts(), { 2, "v" })
+  child.cmd("wincmd w")
+  eq(winopts(), { 2, "v" })
+  child.cmd("filetype detect")
+  eq(winopts(), { 2, "v" })
+  -- The values to restore are still the ones from before rubric, in both windows.
+  child.cmd("Rubric disable")
+  eq(winopts(), { 1, "n" })
+  child.cmd("wincmd w")
+  eq(winopts(), { 1, "n" })
+end
+
+T["window options"]["are not set again once the buffer is disabled within the FileType event's command"] = function()
+  child.cmd("setlocal conceallevel=1 concealcursor=n")
+  open_headings()
+  child.cmd("set filetype=markdown | Rubric disable")
+  eq(winopts(), { 1, "n" })
+end
+
+T["window options"]["set after the filetype on a special buffer's window are kept"] = function()
+  -- As a plugin that shows Markdown in a floating window: filetype first, then the options.
+  child.lua([[
+    local scratch = vim.api.nvim_create_buf(false, true)
+    vim.api.nvim_buf_set_lines(scratch, 0, -1, false, { "# One", "", "text" })
+    vim.bo[scratch].filetype = "markdown"
+    _G.float = vim.api.nvim_open_win(scratch, false, { relative = "editor", row = 1, col = 1, width = 10, height = 3 })
+    vim.wo[_G.float].conceallevel = 3
+    vim.wo[_G.float].concealcursor = "nvic"
+  ]])
+  eq(child.lua_get([[{ vim.wo[_G.float].conceallevel, vim.wo[_G.float].concealcursor }]]), { 3, "nvic" })
+end
+
+T["window options"]["are set again after a FileType autocommand that runs before rubric's"] = function()
+  child.cmd("setlocal conceallevel=1 concealcursor=n")
+  open_headings()
+  child.cmd("autocmd FileType markdown setlocal conceallevel=0 concealcursor=nc")
+  -- Load the plugin file again: its FileType autocommand now comes after the one above.
+  child.lua([[
+    vim.g.loaded_rubric = nil
+    vim.cmd.runtime("plugin/rubric.lua")
+    _G.seen = {}
+    vim.api.nvim_create_autocmd("FileType", {
+      pattern = "markdown",
+      callback = function()
+        _G.seen = { vim.wo.conceallevel, vim.wo.concealcursor }
+      end,
+    })
+  ]])
+  child.cmd("set filetype=markdown")
+  -- Already within the event, not only once it is over.
+  eq(child.lua_get("_G.seen"), { 2, "v" })
+  eq(winopts(), { 2, "v" })
+end
+
+T["window options"]["are set again by :Rubric enable on a rendered buffer"] = function()
+  open_headings()
+  child.cmd("setlocal conceallevel=0 concealcursor=nc")
+  child.cmd("Rubric enable")
+  eq(winopts(), { 2, "v" })
+end
+
+T["window options"]["are left alone by a FileType event on a buffer that is not rendered"] = function()
+  open_headings()
+  child.cmd("Rubric disable")
+  child.cmd("autocmd FileType markdown setlocal conceallevel=1 concealcursor=c")
+  child.cmd("set filetype=markdown")
+  eq(winopts(), { 1, "c" })
+end
+
+T["window options"]["are left alone by a FileType event that stops the rendering"] = function()
+  open_headings()
+  child.cmd("autocmd FileType text setlocal conceallevel=1 concealcursor=c")
+  child.cmd("set filetype=text")
+  eq(has_marks(), false)
+  eq(winopts(), { 1, "c" })
+end
+
 T["window options"]["of a split are the user's after disable"] = function()
   child.cmd("setlocal conceallevel=1 concealcursor=n")
   open_headings()
@@ -349,6 +434,317 @@ T["window options"]["of a split are the user's after disable"] = function()
   eq(winopts(), { 2, "v" })
   child.cmd("Rubric disable")
   eq(winopts(), { 1, "n" })
+  child.cmd("wincmd w")
+  eq(winopts(), { 1, "n" })
+end
+
+-- Open a window on `buf` without entering it; returns its id.
+local function open_unentered(buf, config)
+  local current = child.api.nvim_get_current_win()
+  local win = child.api.nvim_open_win(buf, false, config)
+  eq(child.api.nvim_get_current_win(), current)
+  return win
+end
+
+local function winopts_of(win)
+  return child.lua(
+    [[
+      local win = ...
+      return {
+        vim.api.nvim_get_option_value("conceallevel", { scope = "local", win = win }),
+        vim.api.nvim_get_option_value("concealcursor", { scope = "local", win = win }),
+      }
+    ]],
+    { win }
+  )
+end
+
+local FLOAT = { relative = "editor", row = 1, col = 1, width = 10, height = 2 }
+
+T["window options"]["of a window opened without entering it"] = MiniTest.new_set()
+
+local unentered = T["window options"]["of a window opened without entering it"]
+
+unentered["are the user's after disable"] = MiniTest.new_set({
+  parametrize = { { { split = "right" } }, { { split = "below", win = -1 } }, { FLOAT } },
+}, {
+  test = function(config)
+    child.cmd("setlocal conceallevel=1 concealcursor=n")
+    open_headings()
+    local win = open_unentered(0, config)
+    eq(winopts_of(win), { 2, "v" })
+    child.cmd("Rubric disable")
+    eq(winopts(), { 1, "n" })
+    eq(winopts_of(win), { 1, "n" })
+  end,
+})
+
+unentered["are the user's after disable, opened from a window that is not rendered"] = MiniTest.new_set({
+  -- Whether the split is made from the rendered window (`win`) or from the current one.
+  parametrize = { { true }, { false } },
+}, {
+  test = function(from_rendered)
+    child.cmd("setlocal conceallevel=1 concealcursor=n")
+    open_headings()
+    local rendered = child.api.nvim_get_current_win()
+    local buf = child.api.nvim_get_current_buf()
+    child.cmd("vsplit tests/fixtures/heading.txt")
+    local win = open_unentered(buf, { split = "below", win = from_rendered and rendered or nil })
+    eq(winopts_of(win), { 2, "v" })
+    child.lua("require('rubric.attach').disable(...)", { buf })
+    eq(winopts_of(rendered), { 1, "n" })
+    eq(winopts_of(win), { 1, "n" })
+  end,
+})
+
+unentered["are those of the window it is split from"] = function()
+  child.cmd("setlocal conceallevel=1 concealcursor=n")
+  open_headings()
+  child.cmd("Rubric disable")
+  child.cmd("split")
+  child.cmd("setlocal conceallevel=3 concealcursor=nc")
+  child.cmd("Rubric enable")
+  -- From the other window, entered last, and not the one left last.
+  child.cmd("wincmd w")
+  local win = open_unentered(0, { split = "right" })
+  child.cmd("Rubric disable")
+  eq(winopts(), { 1, "n" })
+  eq(winopts_of(win), { 1, "n" })
+end
+
+unentered["are left alone when it shows another buffer"] = function()
+  child.cmd("setlocal conceallevel=1 concealcursor=n")
+  open_headings()
+  local win = open_unentered(child.api.nvim_create_buf(false, true), FLOAT)
+  -- The values rubric uses, but set by the plugin that owns the window.
+  child.api.nvim_set_option_value("conceallevel", 2, { scope = "local", win = win })
+  child.api.nvim_set_option_value("concealcursor", "v", { scope = "local", win = win })
+  child.api.nvim_set_current_win(win)
+  eq(winopts(), { 2, "v" })
+end
+
+unentered["are the user's when the buffer comes back to it after disable"] = function()
+  child.cmd("setlocal conceallevel=1 concealcursor=n")
+  open_headings()
+  local buf = child.api.nvim_get_current_buf()
+  local win = open_unentered(child.api.nvim_create_buf(false, true), { split = "right" })
+  child.cmd("Rubric disable")
+  child.api.nvim_win_set_buf(win, buf)
+  eq(winopts_of(win), { 1, "n" })
+end
+
+unentered["are left alone when it shows another buffer, with rubric's values as the global ones"] = function()
+  child.cmd("set conceallevel=2 concealcursor=v")
+  child.cmd("setlocal conceallevel=1 concealcursor=n")
+  open_headings()
+  local win = open_unentered(child.api.nvim_create_buf(false, true), { split = "right" })
+  eq(winopts_of(win), { 2, "v" })
+end
+
+unentered["are left alone after disable"] = function()
+  child.cmd("setlocal conceallevel=1 concealcursor=n")
+  open_headings()
+  child.cmd("Rubric disable")
+  child.cmd("setlocal conceallevel=2 concealcursor=v")
+  local win = open_unentered(0, { split = "right" })
+  child.api.nvim_set_current_win(win)
+  eq(winopts(), { 2, "v" })
+end
+
+T["window options"]["of another buffer are kept in a window that showed a rendered one"] = function()
+  child.cmd("setlocal conceallevel=1 concealcursor=n")
+  open_headings()
+  local buf = child.api.nvim_get_current_buf()
+  child.cmd("vsplit tests/fixtures/heading.txt")
+  local text = child.api.nvim_get_current_buf()
+  local win = open_unentered(text, FLOAT)
+  child.api.nvim_set_current_win(win)
+  child.cmd("setlocal conceallevel=2 concealcursor=v")
+  child.cmd("buffer " .. buf)
+  child.cmd("buffer " .. text)
+  eq(winopts(), { 2, "v" })
+  -- Rendered now, with values of its own to go back to.
+  child.cmd("Rubric enable")
+  child.cmd("Rubric disable")
+  eq(winopts(), { 2, "v" })
+end
+
+T["window options"]["of a split are the user's after disable of a second rendered buffer"] = function()
+  child.cmd("setlocal conceallevel=1 concealcursor=n")
+  open_headings()
+  child.cmd("split")
+  child.cmd("edit tests/fixtures/basic.md")
+  child.cmd("buffer " .. vim.fn.fnameescape(HEADINGS))
+  child.cmd("buffer #")
+  eq(winopts(), { 2, "v" })
+  child.cmd("Rubric disable")
+  MiniTest.expect.no_equality(winopts(), { 2, "v" })
+end
+
+T["window options"]["of a new window on a buffer no window showed"] = MiniTest.new_set()
+
+local reopened = T["window options"]["of a new window on a buffer no window showed"]
+
+-- Close the only window of the current buffer, from another one; returns the buffer.
+local function close_only_window()
+  local buf, win = child.api.nvim_get_current_buf(), child.api.nvim_get_current_win()
+  child.cmd("new")
+  child.api.nvim_win_close(win, false)
+  eq(child.fn.win_findbuf(buf), {})
+  return buf
+end
+
+reopened["are the user's after disable"] = MiniTest.new_set({
+  -- Without 'hidden' the buffer is unloaded, and rendered again when it is loaded.
+  parametrize = { { "hidden" }, { "nohidden" } },
+}, {
+  test = function(hidden)
+    child.cmd("set " .. hidden)
+    child.cmd("setlocal conceallevel=1 concealcursor=n")
+    open_headings()
+    local buf = close_only_window()
+    child.cmd("sbuffer " .. buf)
+    eq(winopts(), { 2, "v" })
+    -- And once more, from the window that got them.
+    close_only_window()
+    child.cmd("sbuffer " .. buf)
+    eq(winopts(), { 2, "v" })
+    child.cmd("Rubric disable")
+    eq(winopts(), { 1, "n" })
+  end,
+})
+
+reopened["are the user's after disable, when the last window shows another buffer"] = function()
+  child.cmd("setlocal conceallevel=1 concealcursor=n")
+  open_headings()
+  local buf = child.api.nvim_get_current_buf()
+  child.cmd("edit tests/fixtures/heading.txt")
+  local win = open_unentered(buf, { split = "right" })
+  eq(winopts_of(win), { 2, "v" })
+  child.lua("require('rubric.attach').disable(...)", { buf })
+  eq(winopts_of(win), { 1, "n" })
+end
+
+reopened["are those of the last window, split from one on another rendered buffer"] = function()
+  child.cmd("setlocal conceallevel=1 concealcursor=n")
+  open_headings()
+  local buf = close_only_window()
+  child.cmd("edit tests/fixtures/basic.md")
+  child.cmd("sbuffer " .. buf)
+  child.cmd("Rubric disable")
+  eq(winopts(), { 1, "n" })
+end
+
+reopened["are the user's when it was disabled meanwhile"] = function()
+  child.cmd("setlocal conceallevel=1 concealcursor=n")
+  open_headings()
+  local buf = close_only_window()
+  child.lua("require('rubric.attach').disable(...)", { buf })
+  child.cmd("sbuffer " .. buf)
+  eq(winopts(), { 1, "n" })
+end
+
+reopened["are the user's when a filetype plugin sets one of them"] = function()
+  child.cmd("set nohidden")
+  child.cmd("setlocal conceallevel=1 concealcursor=n")
+  open_headings()
+  local buf = close_only_window()
+  -- BufReadPre stands in for a filetype plugin that runs before rubric's FileType autocommand.
+  child.cmd("autocmd BufReadPre * setlocal conceallevel=3")
+  child.cmd("sbuffer " .. buf)
+  eq(winopts(), { 2, "v" })
+  child.cmd("Rubric disable")
+  eq(winopts(), { 3, "n" })
+end
+
+reopened["are kept when the user set rubric's values after disable"] = function()
+  child.cmd("setlocal conceallevel=1 concealcursor=n")
+  open_headings()
+  child.cmd("Rubric disable")
+  child.cmd("setlocal conceallevel=2 concealcursor=v")
+  local buf = close_only_window()
+  child.cmd("sbuffer " .. buf)
+  eq(winopts(), { 2, "v" })
+end
+
+reopened["are kept apart for each buffer of a split"] = function()
+  child.cmd("setlocal conceallevel=1 concealcursor=n")
+  open_headings()
+  local first = child.api.nvim_get_current_buf()
+  child.cmd("split")
+  local win = child.api.nvim_get_current_win()
+  child.cmd("new")
+  child.cmd("setlocal conceallevel=3 concealcursor=nc")
+  child.cmd("edit tests/fixtures/basic.md")
+  child.cmd("setlocal conceallevel=3 concealcursor=nc")
+  child.cmd("Rubric disable")
+  child.cmd("setlocal conceallevel=3 concealcursor=nc")
+  child.cmd("Rubric enable")
+  local second = close_only_window()
+  child.api.nvim_set_current_win(win)
+  child.cmd("buffer " .. second)
+  child.cmd("buffer " .. first)
+  child.cmd("Rubric disable")
+  eq(winopts(), { 1, "n" })
+  child.cmd("buffer " .. second)
+  child.cmd("Rubric disable")
+  eq(winopts(), { 3, "nc" })
+end
+
+reopened["are its own when the window showed the buffer before"] = function()
+  open_headings()
+  child.cmd("Rubric disable")
+  child.cmd("setlocal conceallevel=2 concealcursor=")
+  local buf, own = child.api.nvim_get_current_buf(), child.api.nvim_get_current_win()
+  child.cmd("split")
+  child.cmd("setlocal conceallevel=1 concealcursor=n")
+  local other = child.api.nvim_get_current_win()
+  child.api.nvim_set_current_win(own)
+  child.cmd("edit tests/fixtures/heading.txt")
+  child.lua("require('rubric.attach').enable(...)", { buf })
+  child.api.nvim_win_close(other, false)
+  child.cmd("buffer " .. buf)
+  eq(winopts(), { 2, "v" })
+  child.cmd("Rubric disable")
+  eq(winopts(), { 2, "" })
+end
+
+reopened["are the global ones after :bdelete"] = function()
+  child.cmd("set conceallevel=2 concealcursor=v")
+  child.cmd("setlocal conceallevel=1 concealcursor=n")
+  open_headings()
+  child.cmd("Rubric disable")
+  child.cmd("setlocal conceallevel=1 concealcursor=n")
+  child.cmd("Rubric enable")
+  local buf = child.api.nvim_get_current_buf()
+  child.cmd("new")
+  child.cmd("bdelete " .. buf)
+  child.cmd("sbuffer " .. buf)
+  child.cmd("Rubric disable")
+  eq(winopts(), { 2, "v" })
+end
+
+reopened["are the user's after :set nobuflisted"] = function()
+  child.cmd("setlocal conceallevel=1 concealcursor=n")
+  open_headings()
+  local buf = close_only_window()
+  child.api.nvim_set_option_value("buflisted", false, { buf = buf })
+  child.cmd("sbuffer " .. buf)
+  child.cmd("Rubric disable")
+  eq(winopts(), { 1, "n" })
+end
+
+T["window options"]["that are rubric's values by the user's choice are kept on disable"] = function()
+  child.lua([[require("rubric").setup({ enabled = false })]])
+  child.cmd("setlocal conceallevel=1 concealcursor=n")
+  open_headings()
+  child.cmd("split")
+  child.cmd("setlocal conceallevel=2 concealcursor=v")
+  child.cmd("Rubric enable")
+  child.cmd("wincmd w")
+  child.cmd("wincmd w")
+  child.cmd("Rubric disable")
+  eq(winopts(), { 2, "v" })
   child.cmd("wincmd w")
   eq(winopts(), { 1, "n" })
 end

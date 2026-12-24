@@ -182,6 +182,37 @@ M.register("checkbox", {
   end,
 })
 
+M.register("table", {
+  desc = "Align the table under the cursor, or every table in the range; move to its next or previous cell",
+  impl = function(args, opts)
+    local action = args[1]
+    if #args > 1 or not vim.list_contains({ "align", "next", "prev" }, action) then
+      return nil, "usage: :Rubric table align|next|prev"
+    end
+    if action ~= "align" then
+      return require("rubric.navigate").move(action == "next" and 1 or -1)
+    end
+    local first, last = vim.fn.line("."), vim.fn.line(".")
+    if opts.range > 0 then
+      first, last = opts.line1, opts.line2
+    end
+    local count, err = require("rubric.align").align(0, first, last)
+    if not count then
+      return nil, err
+    end
+    return true
+  end,
+  complete = function(arglead, args)
+    -- The actions take no argument.
+    if #args > 0 then
+      return {}
+    end
+    return vim.tbl_filter(function(action)
+      return vim.startswith(action, arglead)
+    end, { "align", "next", "prev" })
+  end,
+})
+
 M.register("health", {
   desc = "Run :checkhealth rubric",
   impl = function()

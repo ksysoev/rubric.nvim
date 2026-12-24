@@ -1,7 +1,9 @@
 ---@brief Which buffers are rendered, and when they are drawn again.
 --- plugin/rubric.lua calls `on_filetype()` for every FileType event; the :Rubric enable, disable
 --- and toggle subcommands call `enable()`, `disable()` and `toggle()`. A buffer the user enabled
---- is rendered again when it is loaded again (`on_loaded()`). A rendered buffer is drawn
+--- is rendered again when it is loaded again (`on_loaded()`). A FileType event on a rendered
+--- buffer sets the options of its windows again (lua/rubric/winopts.lua). A rendered buffer is
+--- drawn
 --- again when its text changes (after DEBOUNCE_MS; whoever changes it, also while another buffer
 --- is current, and when it is read again from its file), when the cursor moves to another line,
 --- when a window showing it scrolls or is resized, when 'wrap' or another option that changes
@@ -10,7 +12,9 @@
 --- buffer anew (the cursor line of the current window is the one that shows its original text).
 --- See |rubric-activation|.
 --- A rendered buffer also loses the conceals of Neovim's own Markdown highlighting
---- (lua/rubric/conceals.lua), until it is detached.
+--- (lua/rubric/conceals.lua for tree-sitter, lua/rubric/legacy_conceals.lua for the syntax file),
+--- until it is detached. And the table under its cursor is aligned when insert mode is left
+--- (lua/rubric/align.lua).
 
 local M = {}
 
@@ -22,10 +26,12 @@ M.DEBOUNCE_MS = 100
 ---@field reveal? integer|false row revealed by the last draw (false: none)
 ---@field auto boolean enabled because of its filetype, rather than by :Rubric enable
 ---@field conceals_pending? boolean a `conceals.apply()` is scheduled
+---@field syntax_pending? boolean a `legacy_conceals.apply()` is scheduled, or runs
 ---@field limit? integer|false the width the buffer's lines wrap at (`util.wrap_width()`) at the last draw (false: no window wraps them)
 ---@field limit_pending? boolean a draw for another such width is scheduled
 ---@field watched? boolean the changes of its text are watched (watch_text())
 ---@field reveal_pending? boolean a look at the cursor line is scheduled (on_win_enter())
+---@field winopts_pending? boolean setting the window options again is scheduled (on_filetype())
 
 ---Rendered buffers.
 ---@type table<integer, rubric.attach.State>
@@ -65,6 +71,31 @@ local function strip_conceals(buf, state)
   if owns_conceals(buf, state) then
     require("rubric.conceals").apply(buf)
   end
+end
+
+---Turn the conceals of the Markdown syntax file off in `buf`, once the current command is over.
+---Not at once: `Syntax` autocommands may come before Neovim's own, which loads the syntax, and
+---cannot load it again; and tree-sitter highlighting may start right after the syntax was loaded
+---(Neovim 0.12), which then has no use for it. `syntax_pending` stays set while the syntax is
+---loaded again, so the `Syntax` event of that does not ask for another time.
+---@param buf integer
+local function strip_syntax_later(buf)
+  local state = attached[buf]
+  if not state or state.syntax_pending then
+    return
+  end
+  state.syntax_pending = true
+  vim.schedule(function()
+    if attached[buf] == state and vim.api.nvim_buf_is_loaded(buf) and owns_conceals(buf, state) then
+      local legacy_conceals = require("rubric.legacy_conceals")
+      legacy_conceals.apply(buf)
+      -- A `Syntax` autocommand of the user's may have disabled the buffer meanwhile.
+      if attached[buf] ~= state then
+        legacy_conceals.restore(buf)
+      end
+    end
+    state.syntax_pending = nil
+  end)
 end
 
 local function render(buf)
@@ -224,6 +255,33 @@ local function on_scrolled()
   end
 end
 
+---The window last entered or left. While a new window is announced (WinNew) that is the one that
+---was current before it, whether the new one is entered (`:split`) or not (`nvim_open_win()`).
+---@type integer|nil
+local last_window
+
+---Neovim gives a new window the options of the window it is split from, and a window that shows a
+---buffer for the first time those of another window showing it, rubric's values among them: take
+---over the saved values of that window too. It shows the same buffer in both cases (a new window
+---starts with the buffer of the one it is split from). It is mostly the last window, but may be
+---another one (`nvim_open_win()` with `win`), and Neovim does not tell which. Only while that
+---buffer is rendered: otherwise the values are not rubric's.
+---@param win integer
+local function inherit_winopts(win)
+  local winopts = require("rubric.winopts")
+  local buf = vim.api.nvim_win_get_buf(win)
+  if not attached[buf] then
+    return
+  end
+  if last_window and vim.api.nvim_win_is_valid(last_window) and vim.api.nvim_win_get_buf(last_window) == buf then
+    winopts.copy(last_window, win)
+  end
+  -- The first copy counts: a window that has saved values keeps them.
+  for _, other in ipairs(vim.fn.win_findbuf(buf)) do
+    winopts.copy(other, win)
+  end
+end
+
 -- A window was entered, or shows another buffer or one loaded again (`:edit`). Neovim may put the
 -- cursor on its line only after these events (BufWinEnter comes with the cursor on line 1), and
 -- without a CursorMoved when the window's cursor was at that position before: look at the cursor
@@ -231,7 +289,10 @@ end
 local function on_win_enter()
   local win = vim.api.nvim_get_current_win()
   local buf = vim.api.nvim_win_get_buf(win)
-  require("rubric.winopts").sync(win, attached[buf] ~= nil)
+  inherit_winopts(win)
+  local winopts = require("rubric.winopts")
+  winopts.sync(win, attached[buf] ~= nil)
+  winopts.shown(win, buf)
   render_visible()
   local state = attached[buf]
   if state and not state.reveal_pending then
@@ -299,11 +360,85 @@ local function watch_highlighters()
   })
 end
 
-local global_group
+---Whether the insert being made started from Visual block mode (`<C-v>` and `I`, `A` or `c`).
+local block_insert = false
 
----The window current before the last WinLeave.
----@type integer|nil
-local last_window
+---Whether an insert that started from Visual block mode is being made. Neovim repeats it on the other
+---lines of the block when it ends, by how much its first line grew: nothing else may change that
+---line until then.
+---@return boolean
+function M.in_block_insert()
+  return block_insert
+end
+
+---Whether Normal mode was reached from the mode of a `<C-o>` command, and it is not known yet
+---whether the insert is over (see on_ctrl_o_normal()).
+local ctrl_o_normal = false
+
+---Align the table that has the row `row` of `buf` once the command being run is over, if Neovim
+---is in Normal mode then and `buf` is still the current buffer and rendered. The row is the one
+---the insert ended on: the cursor may be elsewhere by then (a macro, keys typed ahead).
+---@param buf integer
+---@param row integer 0-based
+---@param before? fun() called first, when the command is over
+local function align_later(buf, row, before)
+  local state = attached[buf]
+  vim.schedule(function()
+    if before then
+      before()
+    end
+    -- Only in Normal mode: while an insert goes on, the text is not to change under it, and a
+    -- change of the first line of an insert from Visual block mode would be repeated on the
+    -- other lines of the block. The next time insert mode is left aligns then.
+    if attached[buf] == state and vim.api.nvim_get_current_buf() == buf and vim.api.nvim_get_mode().mode == "n" then
+      require("rubric.align").on_insert_leave(buf, row)
+    end
+  end)
+end
+
+-- Insert or Replace mode was left: align the table the cursor is in (lua/rubric/align.lua), when
+-- Normal mode is what was reached. InsertLeave also comes with `<C-o>`, in the mode `niI`, which
+-- is no end of the insert. And not ModeChanged: `:normal` run from insert mode (a mapping with
+-- `<Cmd>normal! l<CR>`) changes the mode to Normal and back while the insert goes on, with no
+-- InsertLeave.
+-- The alignment is made now, so that what follows `<Esc>` in a mapping (`<Esc>:w<CR>`) has the
+-- aligned text. But not after an insert from Visual block mode: Neovim still has to repeat what
+-- was typed on the other lines of the block, and it reads that from how much the first line
+-- grew, so aligning now would be repeated with it. That alignment waits until the command is
+-- over. So does the one of an insert made inside a `<C-o>` command (`<C-o>:normal! ix<CR>`): the
+-- insert around it may go on (on_ctrl_o_normal()).
+local function on_insert_leave()
+  local buf = vim.api.nvim_get_current_buf()
+  local block = block_insert
+  block_insert = false
+  if not attached[buf] or ctrl_o_normal or vim.api.nvim_get_mode().mode ~= "n" then
+    return
+  end
+  if block then
+    align_later(buf, vim.api.nvim_win_get_cursor(0)[1] - 1)
+  else
+    require("rubric.align").on_insert_leave(buf)
+  end
+end
+
+-- Normal mode was reached from the mode of a `<C-o>` command (`niI`, `niR` or `niV`: Insert,
+-- Replace or Virtual Replace mode). Either the command ended the insert (`<C-o>:stopinsert`),
+-- or it runs Normal mode commands and the insert goes on after it (`<C-o>:normal! l`): only when
+-- the command is over does the mode tell which. Until then no insert that ends is the end of
+-- the outer one.
+local function on_ctrl_o_normal()
+  local buf = vim.api.nvim_get_current_buf()
+  block_insert = false
+  if ctrl_o_normal then
+    return
+  end
+  ctrl_o_normal = true
+  align_later(buf, vim.api.nvim_win_get_cursor(0)[1] - 1, function()
+    ctrl_o_normal = false
+  end)
+end
+
+local global_group
 
 -- Autocommands for every window, created on the first enable().
 local function create_global_autocmds()
@@ -331,15 +466,20 @@ local function create_global_autocmds()
   })
   add({ "BufWinEnter", "WinEnter" }, on_win_enter)
   add({ "WinScrolled", "WinResized" }, on_scrolled)
-  -- A split copies the options of the window it was split from, rubric's among them. That window
-  -- is the one last left: `winnr("#")` does not find it from a new tab page (`:tab split`).
-  add("WinLeave", function()
+  -- Not `winnr("#")`: it does not find the window a new tab page is split from (`:tab split`), and
+  -- is not the current window when a new one is not entered.
+  last_window = vim.api.nvim_get_current_win()
+  add({ "WinEnter", "WinLeave" }, function()
     last_window = vim.api.nvim_get_current_win()
   end)
+  local winopts = require("rubric.winopts")
+  for _, win in ipairs(vim.api.nvim_list_wins()) do
+    winopts.shown(win, vim.api.nvim_win_get_buf(win))
+  end
   add("WinNew", function()
-    if last_window then
-      require("rubric.winopts").copy(last_window, vim.api.nvim_get_current_win())
-    end
+    local win = vim.api.nvim_get_current_win()
+    inherit_winopts(win)
+    winopts.shown(win, vim.api.nvim_win_get_buf(win))
   end)
   -- Also for disabled buffers: unloading detaches rubric's own parser, which must not be reused.
   vim.api.nvim_create_autocmd("BufUnload", {
@@ -348,16 +488,71 @@ local function create_global_autocmds()
       require("rubric.render").forget(args.buf)
     end,
   })
+  -- The syntax of a buffer was loaded, with its conceals: a filetype was set, `:syntax on`,
+  -- `vim.treesitter.stop()`.
+  vim.api.nvim_create_autocmd("Syntax", {
+    group = global_group,
+    callback = function(args)
+      strip_syntax_later(args.buf)
+    end,
+  })
+  -- No window shows the buffer any more, but for the one leaving it.
+  vim.api.nvim_create_autocmd("BufWinLeave", {
+    group = global_group,
+    callback = function(args)
+      for _, win in ipairs(vim.fn.win_findbuf(args.buf)) do
+        winopts.leave(win, attached[args.buf] ~= nil)
+      end
+    end,
+  })
+  -- Later: the BufWinLeave of the closing window comes after this event. Window ids are not reused.
   vim.api.nvim_create_autocmd("WinClosed", {
     group = global_group,
     callback = function(args)
-      require("rubric.winopts").forget(tonumber(args.match) or -1)
+      vim.schedule(function()
+        winopts.forget(tonumber(args.match) or -1)
+      end)
     end,
   })
   vim.api.nvim_create_autocmd("BufWipeout", {
     group = global_group,
     callback = function(args)
       parsed_generation[args.buf] = nil
+      winopts.forget_buffer(args.buf)
+    end,
+  })
+  -- `:bdelete` drops the window options Neovim keeps for the buffer. `:set nobuflisted` has this
+  -- event too, with the option off already, and keeps them.
+  vim.api.nvim_create_autocmd("BufDelete", {
+    group = global_group,
+    callback = function(args)
+      if vim.bo[args.buf].buflisted then
+        winopts.forget_buffer(args.buf)
+      end
+    end,
+  })
+  -- An insert left with CTRL-C has no InsertLeave. This comes before the ModeChanged of an insert,
+  -- and not when one goes on after a `:normal`.
+  add("InsertEnter", function()
+    block_insert = false
+  end)
+  vim.api.nvim_create_autocmd("ModeChanged", {
+    group = global_group,
+    pattern = { "*:i*", "*:R*" },
+    callback = function(args)
+      -- The match is `old:new`, and "\22" is `<C-v>`. Kept over a `<C-o>` command: the insert goes
+      -- on after it.
+      if args.match:sub(1, 1) == "\22" then
+        block_insert = true
+      end
+    end,
+  })
+  add("InsertLeave", on_insert_leave)
+  vim.api.nvim_create_autocmd("ModeChanged", {
+    group = global_group,
+    pattern = { "niI:n", "niR:n", "niV:n" },
+    callback = function()
+      on_ctrl_o_normal()
     end,
   })
   add("ColorScheme", function()
@@ -400,15 +595,18 @@ local function sync_languages()
   require("rubric.syntax").retry()
 end
 
----Make `buf` be parsed again when the aliases changed since it last was: highlighting may have
+---Make `buf` be parsed again when the aliases changed since it last was, or when its parser was
+---made before rubric's injection query could be read: highlighting may have
 ---parsed it before, and its code blocks were then read with the aliases of that time. That holds
 ---for every buffer, not only for the one rendered when the registration changed.
 ---@param buf integer
 local function sync_parser(buf)
+  local render_module = require("rubric.render")
   local generation = require("rubric.languages").generation()
-  if (parsed_generation[buf] or 0) ~= generation then
+  local injections_changed = render_module.sync_injections(buf)
+  if injections_changed or (parsed_generation[buf] or 0) ~= generation then
     parsed_generation[buf] = generation
-    require("rubric.render").invalidate(buf)
+    render_module.invalidate(buf)
   end
 end
 
@@ -456,8 +654,10 @@ function M.detach(buf, unloading)
   require("rubric.keymaps").remove(buf)
   if unloading then
     require("rubric.conceals").forget(buf)
+    require("rubric.legacy_conceals").forget(buf)
   else
     require("rubric.conceals").restore(buf)
+    require("rubric.legacy_conceals").restore(buf)
   end
   if vim.api.nvim_buf_is_valid(buf) then
     sync_windows(buf)
@@ -474,8 +674,9 @@ local function warn_missing_parser(err, auto)
   end
 end
 
----Render `buf`. One that is rendered already is left as it is, unless the changes of its text
----are no longer watched (watch_text()): then it is watched and drawn again.
+---Render `buf`. One that is rendered already is left as it is, but for the options of its
+---windows, which are set again, unless the changes of its text are no longer watched
+---(watch_text()): then it is watched and drawn again.
 ---@param buf? integer default: the current buffer
 ---@param auto? boolean enabled because of its filetype
 ---@return boolean ok false when a parser is missing: the buffer stays raw, and a warning is shown
@@ -489,9 +690,13 @@ function M.enable(buf, auto)
     local state = attached[buf]
     local owned = owns_conceals(buf, state)
     state.auto = state.auto and auto == true
+    -- A FileType autocommand that ran before this one (a filetype plugin) may have set the
+    -- options of its windows.
+    sync_windows(buf)
     -- A special buffer the user now enabled loses Neovim's conceals (owns_conceals()), and gets
     -- what is not drawn while it keeps them (tables).
     strip_conceals(buf, state)
+    strip_syntax_later(buf)
     if not state.watched and vim.api.nvim_buf_is_loaded(buf) then
       -- The text may have changed unseen meanwhile.
       watch_text(buf, state)
@@ -517,6 +722,7 @@ function M.enable(buf, auto)
   require("rubric.keymaps").apply(buf)
   sync_windows(buf)
   render(buf)
+  strip_syntax_later(buf)
   -- Once more after the other FileType autocommands: one of them may start tree-sitter
   -- highlighting (Neovim's Markdown filetype plugin does), which would otherwise keep its
   -- conceals until the next draw.
@@ -569,7 +775,12 @@ end
 
 ---Handle a FileType event: render a buffer of a listed filetype, stop rendering one that
 ---got another filetype or that `enabled = false` no longer renders (unless the user enabled it
----with :Rubric enable).
+---with :Rubric enable). The windows of a rendered buffer get rubric's options again: a filetype
+---plugin or another FileType autocommand may set them (`setlocal conceallevel=0`), before this
+---one or after it. So once now (enable()) and once when the event is over. Not the second time
+---for a special buffer that keeps Neovim's conceals (owns_conceals()): the plugin that fills a
+---floating window sets its filetype and then the options of the window, and those are not a
+---filetype plugin's.
 ---@param buf integer
 function M.on_filetype(buf)
   local config = require("rubric.config").get()
@@ -581,6 +792,16 @@ function M.on_filetype(buf)
     M.enable(buf, true)
   elseif state and state.auto and not wanted then
     M.detach(buf)
+  end
+  state = attached[buf]
+  if state and not state.winopts_pending then
+    state.winopts_pending = true
+    vim.schedule(function()
+      state.winopts_pending = nil
+      if attached[buf] == state and vim.api.nvim_buf_is_valid(buf) and owns_conceals(buf, state) then
+        sync_windows(buf)
+      end
+    end)
   end
 end
 

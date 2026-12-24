@@ -23,10 +23,10 @@ text, in every mode. Rendering only adds extmarks: the text is never changed.
   their own color, which the quote's bars take too. A title written after the marker is kept.
 - Horizontal rules (`---`, `***`, `___`) show a line across the window.
 - Code blocks show on a background band, with their fences hidden and their language as a label. The code keeps the
-  colors of Neovim's tree-sitter highlighting when the language has a parser; names such as `sh`, `js` and `yml` are
-  mapped to their parsers by an alias table. A block whose language has no parser is colored with Vim's regex syntax
-  for the language (`syntax/python.vim`), so most languages are colored with no parser installed. Indented code
-  blocks get the band too.
+  colors of Neovim's tree-sitter highlighting when the language has a parser; names such as `sh`, `js` and `c++` are
+  mapped to their parsers by an alias table, and Pandoc's `{.python}` and `{#id .python}` are read as `python`. A block
+  whose language has no parser is colored with Vim's regex syntax for the language (`syntax/python.vim`), so most
+  languages are colored with no parser installed. Indented code blocks get the band too.
 - A `mermaid` code block that holds a simple flowchart is drawn as a text diagram in its place (see
   [Mermaid diagrams](#mermaid-diagrams)).
 - Tables show with borders and aligned columns, whatever the alignment of the source, with the delimiter row as the
@@ -59,20 +59,37 @@ Editing:
 - Enter in Insert mode, and `o` and `O` in Normal mode, continue the list item or block quote of the cursor line: the
   same indentation and marker, the next number for an ordered item, an empty `[ ]` for a task item. Enter in the
   text of an item splits it. Enter on an empty item ends the list, or moves a nested item one level out. The ordered
-  items after a new one are renumbered. A continuation and its text are one undo step.
+  items after a new one are renumbered. Where a number gets longer (`9.` to `10.`), the lines nested in the item are
+  indented to stay in it. A continuation and its text are one undo step, and `.` repeats one made with `o` or `O`
+  (not one made with Enter).
 - Outside lists and quotes, and in fenced code blocks, the three keys do what they do without rubric. Enter still
   accepts the selected entry of the popup menu, and a global mapping another plugin has on Enter (autopairs) still
   runs where rubric has nothing to do. A buffer-local mapping of a key is used instead of rubric's. Turn the keys off
   with `keymaps = { list_enter = false, list_below = false, list_above = false }`, or map
   `<Plug>(rubric-list-enter)`, `<Plug>(rubric-list-below)` and `<Plug>(rubric-list-above)` yourself.
+- Leaving insert mode in a pipe table aligns it in the source: every cell is padded to the width of its column, the
+  delimiter row is widened and keeps its alignment colons, and missing pipes and cells are added. Wide characters
+  (CJK, emoji) count as two columns. The cursor stays in its cell, and the alignment is an undo step of its own:
+  `u` takes it back and keeps what was typed. `tables.auto_align = false` turns it off.
+- `:Rubric table align` aligns the table under the cursor, and with a range every table in it:
+  `:%Rubric table align`. It works in any buffer.
+- Tab and Shift-Tab in a table, in Insert and Normal mode, move to the next and the previous cell and align the table.
+  Tab in the last cell adds a row. A move that changes the text is one undo step. `:Rubric table next` and
+  `:Rubric table prev` do the same.
+- Outside tables, and in fenced code blocks, Tab and Shift-Tab do what they do without rubric. While a completion menu
+  is open or a snippet is active, another plugin's mapping of Tab is used, in a table too. See
+  `:h rubric-table-completion` for how to change that. Move or turn the keys off with
+  `keymaps = { table_next = "<C-l>", table_prev = false }`, or map `<Plug>(rubric-table-next)` and
+  `<Plug>(rubric-table-prev)` yourself.
 
 Commands and window options:
 
 - `:Rubric enable`, `:Rubric disable`, `:Rubric toggle`: switch rendering for the current buffer.
 - rubric sets `conceallevel` (2) and `concealcursor` (`v`) on windows that show a rendered buffer, and puts the
-  previous values back when rendering is disabled or the window shows another buffer. Neovim's own tree-sitter
-  conceals of Markdown (code fence lines, backticks, emphasis markers, link URLs) are turned off in rendered buffers,
-  so only what rubric renders itself is hidden; other buffers keep them, and `:Rubric disable` brings them back.
+  previous values back when rendering is disabled or the window shows another buffer. Neovim's own conceals
+  of Markdown (code fence lines, backticks, emphasis markers, link URLs), from tree-sitter highlighting and from the
+  bundled syntax file, are turned off in rendered buffers, so only what rubric renders itself is hidden; other buffers
+  keep them, and `:Rubric disable` brings them back.
 
 ### Mermaid diagrams
 
@@ -219,6 +236,7 @@ require("rubric").setup({
       sh = "bash", shell = "bash", zsh = "bash", js = "javascript", jsx = "javascript", ts = "typescript",
       py = "python", rb = "ruby", rs = "rust", yml = "yaml", md = "markdown", golang = "go", cs = "c_sharp",
       csharp = "c_sharp", kt = "kotlin", viml = "vim", vimscript = "vim", jsonc = "json", docker = "dockerfile",
+      ["c++"] = "cpp", ["c#"] = "c_sharp", ["f#"] = "fsharp",
     },
   },
   mermaid = {
@@ -242,6 +260,7 @@ require("rubric").setup({
     },
     highlight = "RubricTableBorder",
     header_highlight = "RubricTableHeader", -- the header's text
+    auto_align = true, -- align the table under the cursor when insert mode is left
   },
   -- The keys of the editing helpers, set in rendered buffers: a key, or false for no key.
   keymaps = {
@@ -249,6 +268,8 @@ require("rubric").setup({
     list_enter = "<CR>", -- Insert mode: continue the list item or quote
     list_below = "o", -- new list item or quote line below
     list_above = "O", -- new list item or quote line above
+    table_next = "<Tab>", -- in a table: next cell, or a new row after the last one
+    table_prev = "<S-Tab>", -- in a table: previous cell
   },
 })
 ```

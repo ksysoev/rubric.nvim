@@ -64,7 +64,7 @@ end
 ---@return integer
 local function displayed_width(line, cell, shown)
   if not shown or cell.col == cell.end_col then
-    return vim.fn.strdisplaywidth(cell.text)
+    return require("rubric.util").display_width(cell.text)
   end
   local width = 0
   ---@type table<integer, boolean> by byte column
@@ -88,28 +88,13 @@ local function displayed_width(line, cell, shown)
       from = col + 1
     end
   end
-  width = width + vim.fn.strdisplaywidth(table.concat(visible))
+  width = width + require("rubric.util").display_width(table.concat(visible))
   for _, glyph in ipairs(shown.glyphs) do
     if glyph.col >= cell.col and glyph.col < cell.end_col then
       width = width + glyph.width
     end
   end
   return width
-end
-
----The spaces left and right of a cell's content that has `extra` columns to spare.
----@param align rubric.tables.Align
----@param extra integer
----@return integer left
----@return integer right
-local function padding(align, extra)
-  if align == "right" then
-    return extra, 0
-  elseif align == "center" then
-    local left = math.floor(extra / 2)
-    return left, extra - left
-  end
-  return 0, extra
 end
 
 ---A horizontal line of the table: the top or bottom border, or the line under the header.
@@ -183,7 +168,8 @@ local function layout_row(config, tbl, row, line, widths, cell_width)
     if cell.col == cell.end_col then
       pad(cell.from, cell.to, widths[column] + 2)
     else
-      local left, right = padding(tbl.aligns[column], widths[column] - cell_width(row, cell))
+      local extra = widths[column] - cell_width(row, cell)
+      local left, right = require("rubric.tables").padding(tbl.aligns[column], extra)
       pad(cell.from, cell.col, left + 1)
       if row.kind == "header" then
         marks[#marks + 1] = { cell.col, { end_col = cell.end_col, hl_group = config.header_highlight } }
@@ -386,7 +372,7 @@ local function measure(ctx, tbl, recorder)
     local layout = row.kind == "delimiter" and layout_delimiter(config, row, line, widths)
       or layout_row(config, tbl, row, line, widths, cell_width)
     local on_row = shown[row.row]
-    flow = math.max(flow, vim.fn.strdisplaywidth(line) + layout.added + (on_row and on_row.added or 0))
+    flow = math.max(flow, require("rubric.util").display_width(line) + layout.added + (on_row and on_row.added or 0))
   end
 
   measured.drawable = true

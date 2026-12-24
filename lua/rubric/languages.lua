@@ -5,6 +5,9 @@
 --- `yml`) are neither, so rubric registers them from the alias table of the config. The
 --- registration is global to the Neovim session, like every other: a name that is taken, by a
 --- parser or by an earlier registration, is left alone. See |rubric-code-aliases|.
+--- Neovim rejects a name with other characters than letters, digits, `_` and `-`.
+--- queries/markdown/injections.scm rewrites the ones people write (`c++`, `c#`, `{.python}`) to
+--- a name it takes, and normalize() does the same here.
 
 local M = {}
 
@@ -46,13 +49,40 @@ local SYNTAX_NAMES = {
 ---code blocks that were read with other aliases.
 local generation = 0
 
----A language name as Neovim's injection reads it (`resolve_lang()` in
----vim/treesitter/languagetree.lua): lower case, `-` as `_`. Nil for a name that is not made of
----letters, digits and `_` (`c++`, `{.python}`): Neovim rejects those.
+---The language `text` names, `text` being the language of a code block as the Markdown parser
+---gives it: without the `.` of a Pandoc class (`.python` in `{.python}`).
+---@param text string
+---@return string
+function M.name(text)
+  return (text:gsub("^%.", ""))
+end
+
+---The first class of the Pandoc attributes `info` (`python` in `{ .python }` and in
+---`{#id key="value" .python}`), `info` being the text after a fence. Nil when it is not made of
+---attributes only, or when something else than an id or a `key=value` pair comes before the class
+---(`{python .x}`). Nil too when the class comes right after the brace: the Markdown parser gives
+---that one as the language. The same steps as in queries/markdown/injections.scm, which says what
+---the frontiers are for: keep the two equal.
+---@param info string
+---@return string|nil
+function M.pandoc_class(info)
+  if not info:match("^{[^.]") then
+    return nil
+  end
+  local rest = info:gsub('="[^"]*"', "="):gsub("='[^']*'", "=")
+  rest = rest:gsub("%f[^%s{}][^%s{}]+=[^%s}]*", ""):gsub("([%s{])#[^%s}]*", "%1")
+  return rest:match("^{%s*%.([^%s},]+)%f[%s},][^}]*}%s*$")
+end
+
+---A language name as Neovim's injection reads it: rewritten by queries/markdown/injections.scm
+---(no leading `.`, `+` as `_plus`, `#` as `_hash`: keep the two equal), then by `resolve_lang()`
+---in vim/treesitter/languagetree.lua (lower case, `-` as `_`). So `c++` is `c_plus_plus`. Nil for
+---a name that is still not made of letters, digits and `_`: Neovim rejects those.
 ---@param name string
 ---@return string|nil
 local function normalize(name)
-  local lang = name:gsub("%s+", ""):lower():gsub("%-", "_")
+  local lang = M.name(name):gsub("%+", "_plus"):gsub("#", "_hash")
+  lang = lang:gsub("%s+", ""):lower():gsub("%-", "_")
   if not lang:match("^[%w_]+$") then
     return nil
   end
@@ -181,11 +211,13 @@ end
 ---@return string|nil
 local function user_alias(lang)
   local config = require("rubric.config")
-  local alias = config.get().code.aliases[lang]
-  if type(alias) ~= "string" or alias == config.defaults.code.aliases[lang] then
-    return nil
+  for name, alias in pairs(config.get().code.aliases) do
+    -- The names of the config are as people write them (`c++`).
+    if normalize(name) == lang and alias and alias ~= config.defaults.code.aliases[name] then
+      return alias
+    end
   end
-  return alias
+  return nil
 end
 
 ---The names a syntax file of the language `lang` may have, in the order they are tried: the
