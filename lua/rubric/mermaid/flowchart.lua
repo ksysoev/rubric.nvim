@@ -2,11 +2,15 @@
 --- rubric.mermaid.Graph out. It reads the part of the syntax rubric draws: the header with its
 --- direction, nodes of the classic shapes (`A`, `A[Text]`, `A(Text)`, `A{Text}`, …) with quoted
 --- text and entity codes, links of each kind (`-->`, `---`, `-.->`, `==>`, longer ones, with
---- arrowheads, circles or crosses on one end or both, and labels), chains of them, `&` between nodes, `;`
---- and `%%` comment lines. Styles, classes and click actions are read and left out: rubric does
---- not apply them. Anything else is an error that names the line and the construct, never a
---- guess: a diagram rubric cannot draw right is left as its source. Errors are returned, not
---- thrown.
+--- arrowheads, circles or crosses on one end or both, and labels), chains of them, `&` between nodes,
+--- subgraphs (`subgraph` … `end`, nested, with links to and from them), `;` and `%%` comment lines.
+--- Styles, classes and click actions are read and left out: rubric does not apply them. Anything
+--- else is an error that names the line and the construct, never a guess: a diagram rubric cannot
+--- draw right is left as its source. Errors are returned, not thrown.
+---
+--- A node is a member of the first subgraph to end that names it in its body, as in Mermaid: a
+--- subgraph nested in another ends first, so a node both name is the inner one's. An id that names
+--- a subgraph is that subgraph wherever it is used, also in a link written before the subgraph.
 
 local Graph = require("rubric.mermaid.graph")
 
@@ -24,8 +28,6 @@ local DIRECTIONS = { TD = "TB", TB = "TB", BT = "BT", LR = "LR", RL = "RL" }
 ---an error.
 ---@type table<string, string>
 local STATEMENTS = {
-  subgraph = "subgraphs are",
-  ["end"] = "subgraphs are",
   direction = "direction statements are",
 }
 
@@ -81,6 +83,21 @@ local QUOTE_LENGTH = 20
 ---@field pos integer byte index of the next character to read
 ---@field lnum integer the line's number in the diagram, from 1
 
+---A subgraph whose `end` is not read yet.
+---@class rubric.mermaid.flowchart.Open
+---@field subgraph rubric.mermaid.Subgraph
+---@field lnum integer the line of its `subgraph` statement
+---@field mentioned string[] the ids its statements name, in order, once each
+---@field seen table<string, boolean>
+
+---What the parser keeps while it reads, besides the graph.
+---@class rubric.mermaid.flowchart.State
+---@field graph rubric.mermaid.Graph
+---@field open rubric.mermaid.flowchart.Open[] the subgraphs being read, the innermost last
+---@field closed rubric.mermaid.flowchart.Open[] the subgraphs read, in the order of their `end`
+---@field outlined table<string, integer> the ids given a text or a shape, with the line of the first time
+---@field links table<string, integer> the line of each link between a subgraph and another end, by "from\0to"
+
 ---A link as it is read, before it joins its nodes.
 ---@class rubric.mermaid.flowchart.Link: rubric.mermaid.EdgeOptions
 ---@field line rubric.mermaid.Line
@@ -95,7 +112,7 @@ local function fail(scanner, message)
 end
 
 ---@param scanner rubric.mermaid.flowchart.Scanner
----@param what string the construct, with its verb: "subgraphs are"
+---@param what string the construct, with its verb: "invisible links are"
 ---@return nil
 ---@return string
 local function unsupported(scanner, what)
@@ -233,13 +250,15 @@ local function read_shape(scanner)
   return false
 end
 
----Read a node at the scanner's position and add it to `graph`. A class after it (`A:::name`) is
----skipped.
+---Read a node at the scanner's position and add it to the graph, and to what the innermost open
+---subgraph names. A class after it (`A:::name`) is skipped. The id of a subgraph is no node: it
+---is returned as it is.
 ---@param scanner rubric.mermaid.flowchart.Scanner
----@param graph rubric.mermaid.Graph
+---@param state rubric.mermaid.flowchart.State
 ---@return string|nil id
 ---@return string|nil err
-local function read_node(scanner, graph)
+local function read_node(scanner, state)
+  local graph = state.graph
   local text = scanner.text
   local id, stop = text:match(ID, scanner.pos)
   if not id then
@@ -255,22 +274,31 @@ local function read_node(scanner, graph)
   end
   scanner.pos = text:match("^:::[%w_%-]+()", scanner.pos) or scanner.pos
   if outline then
+    if graph:subgraph(id) then
+      return fail(scanner, ('"%s" names a node and a subgraph'):format(clip(id)))
+    end
+    state.outlined[id] = state.outlined[id] or scanner.lnum
     graph:add_node(id, outline.label, outline.shape)
-  else
+  elseif not graph:subgraph(id) then
     graph:add_node(id)
+  end
+  local open = state.open[#state.open]
+  if open and not open.seen[id] then
+    open.seen[id] = true
+    open.mentioned[#open.mentioned + 1] = id
   end
   return id
 end
 
 ---Read nodes joined by `&` (`A & B`), or a single node.
 ---@param scanner rubric.mermaid.flowchart.Scanner
----@param graph rubric.mermaid.Graph
+---@param state rubric.mermaid.flowchart.State
 ---@return string[]|nil ids
 ---@return string|nil err
-local function read_group(scanner, graph)
+local function read_group(scanner, state)
   local ids = {}
   while true do
-    local id, err = read_node(scanner, graph)
+    local id, err = read_node(scanner, state)
     if not id then
       return nil, err
     end
@@ -456,6 +484,14 @@ local function read_link(scanner)
   return link
 end
 
+---Whether a link follows the word of `text` that ends before `after`.
+---@param text string
+---@param after integer
+---@return boolean
+local function is_link(text, after)
+  return text:match("^%s*[%-=~<&]", after) ~= nil or text:match("^%s*[ox][%-=]", after) ~= nil
+end
+
 ---Whether the word of `text` that ends before `after` is the keyword of a statement, not the
 ---id of a node: the statement ends there, or a space and something other than a link follow.
 ---@param text string
@@ -469,13 +505,102 @@ local function is_keyword(text, after)
   return text:match("^%s", after) ~= nil and not following:match("[%-=~<&]")
 end
 
----Read one statement into `graph`: a chain of nodes, or groups of nodes joined by `&`, joined by
----links. A link joins every node of the group before it to every node of the group after it.
+---Read the rest of a `subgraph` statement, from the scanner's position after the keyword: an id
+---(`one`), an id and a title in brackets (`one [Title]`, `one["Title"]`), a quoted title
+---(`"Title"`), or a title of words (`Title with spaces`), which is then the id too.
 ---@param scanner rubric.mermaid.flowchart.Scanner
----@param graph rubric.mermaid.Graph
+---@return string|nil id
+---@return string[]|string|nil title the lines of the title; the error when there is no id
+local function read_subgraph_header(scanner)
+  skip_spaces(scanner)
+  local text = scanner.text
+  if scanner.pos > #text then
+    return fail(scanner, "a subgraph has no name")
+  end
+  local id, stop = text:match(ID, scanner.pos)
+  local bracket = id and text:match("^%s*%[()", stop)
+  ---@type string|nil
+  local raw
+  if bracket then
+    scanner.pos = bracket
+    local err
+    raw, err = read_text(scanner, "]", NODE_TEXT)
+    if err then
+      return nil, err
+    end
+    if not raw then
+      scanner.pos = bracket - 1
+      return cannot_parse(scanner)
+    end
+  elseif text:sub(scanner.pos, scanner.pos) == '"' then
+    local err
+    raw, err = read_text(scanner, "", NODE_TEXT)
+    if err then
+      return nil, err
+    end
+    if not raw then
+      return cannot_parse(scanner)
+    end
+  else
+    -- Words up to the end of the line: the title, and the id.
+    local words_end = text:match('^[^%[%]%(%){}"|;]*()', scanner.pos)
+    if words_end <= #text then
+      scanner.pos = words_end
+      return cannot_parse(scanner)
+    end
+    raw = text:sub(scanner.pos)
+    scanner.pos = #text + 1
+  end
+  skip_spaces(scanner)
+  if scanner.pos <= #text then
+    return cannot_parse(scanner)
+  end
+  local title = label_lines(raw)
+  if not title then
+    return fail(scanner, "a subgraph has an empty title")
+  end
+  return bracket and id or table.concat(title, " "), title
+end
+
+---Read a `subgraph` statement: open a subgraph, nested in the innermost open one.
+---@param scanner rubric.mermaid.flowchart.Scanner
+---@param state rubric.mermaid.flowchart.State
 ---@return boolean|nil ok
 ---@return string|nil err
-local function read_statement(scanner, graph)
+local function open_subgraph(scanner, state)
+  local id, title = read_subgraph_header(scanner)
+  if not id then
+    return nil, title --[[@as string]]
+  end
+  ---@cast title string[]
+  local graph = state.graph
+  if state.outlined[id] then
+    return fail(scanner, ('"%s" names a node and a subgraph'):format(clip(id)))
+  end
+  -- A link before the subgraph named it as a node.
+  graph:remove_node(id)
+  local parent = state.open[#state.open]
+  local subgraph, err = graph:add_subgraph(id, title, parent and parent.subgraph)
+  if not subgraph then
+    return fail(scanner, err or "cannot add a subgraph")
+  end
+  if parent and not parent.seen[id] then
+    parent.seen[id] = true
+    parent.mentioned[#parent.mentioned + 1] = id
+  end
+  state.open[#state.open + 1] = { subgraph = subgraph, lnum = scanner.lnum, mentioned = {}, seen = {} }
+  return true
+end
+
+---Read one statement into the graph: a chain of nodes, or groups of nodes joined by `&`, joined by
+---links, or the start or the end of a subgraph. A link joins every node of the group before it to
+---every node of the group after it.
+---@param scanner rubric.mermaid.flowchart.Scanner
+---@param state rubric.mermaid.flowchart.State
+---@return boolean|nil ok
+---@return string|nil err
+local function read_statement(scanner, state)
+  local graph = state.graph
   local word, after = scanner.text:match("^([%w_]+)()", scanner.pos)
   -- A keyword starts a statement, unless a link follows it: then it is the id of a node.
   if word and (STATEMENTS[word] or IGNORED[word]) and is_keyword(scanner.text, after) then
@@ -485,7 +610,24 @@ local function read_statement(scanner, graph)
     end
     return unsupported(scanner, STATEMENTS[word])
   end
-  local froms, err = read_group(scanner, graph)
+  if
+    word == "subgraph"
+    and (after > #scanner.text or scanner.text:match("^%s", after))
+    and not is_link(scanner.text, after)
+  then
+    scanner.pos = after
+    return open_subgraph(scanner, state)
+  end
+  if word == "end" and is_keyword(scanner.text, after) then
+    local open = table.remove(state.open)
+    if not open then
+      return fail(scanner, "`end` without a subgraph")
+    end
+    state.closed[#state.closed + 1] = open
+    scanner.pos = after
+    return true
+  end
+  local froms, err = read_group(scanner, state)
   while froms do
     local link
     link, err = read_link(scanner)
@@ -494,7 +636,7 @@ local function read_statement(scanner, graph)
       return link == false or nil, err
     end
     local tos
-    tos, err = read_group(scanner, graph)
+    tos, err = read_group(scanner, state)
     if not tos then
       return nil, err
     end
@@ -507,6 +649,8 @@ local function read_statement(scanner, graph)
         if not ok then
           return fail(scanner, edge_err or "cannot add an edge")
         end
+        local key = from .. "\0" .. to
+        state.links[key] = state.links[key] or scanner.lnum
       end
     end
     froms = tos
@@ -516,16 +660,16 @@ end
 
 ---Read the statements from the scanner's position to the end of its line.
 ---@param scanner rubric.mermaid.flowchart.Scanner
----@param graph rubric.mermaid.Graph
+---@param state rubric.mermaid.flowchart.State
 ---@return boolean|nil ok
 ---@return string|nil err
-local function read_statements(scanner, graph)
+local function read_statements(scanner, state)
   while true do
     scanner.pos = scanner.text:match("^[%s;]*()", scanner.pos)
     if scanner.pos > #scanner.text then
       return true
     end
-    local ok, err = read_statement(scanner, graph)
+    local ok, err = read_statement(scanner, state)
     if not ok then
       return nil, err
     end
@@ -562,39 +706,95 @@ local function read_header(scanner)
   return DIRECTIONS[direction]
 end
 
+---Give the subgraphs their members, now that every id is known to be a node or a subgraph: each
+---subgraph, in the order of their `end`, takes the nodes its statements named that no subgraph
+---took before. Then check what a layout cannot draw: an empty subgraph, and a link between a
+---subgraph and a node or a subgraph inside it.
+---@param state rubric.mermaid.flowchart.State
+---@return boolean|nil ok
+---@return string|nil err
+local function resolve_subgraphs(state)
+  local graph = state.graph
+  local lnums = {}
+  for _, closed in ipairs(state.closed) do
+    lnums[closed.subgraph] = closed.lnum
+    for _, id in ipairs(closed.mentioned) do
+      if graph:node(id) then
+        graph:add_member(closed.subgraph, id)
+      end
+    end
+  end
+  ---@param subgraph rubric.mermaid.Subgraph
+  ---@return boolean
+  local function has_nodes(subgraph)
+    if #subgraph.nodes > 0 then
+      return true
+    end
+    for _, child in ipairs(subgraph.children) do
+      if has_nodes(child) then
+        return true
+      end
+    end
+    return false
+  end
+  for _, subgraph in ipairs(graph.subgraphs) do
+    if not has_nodes(subgraph) then
+      return nil, ("line %d: a subgraph is empty"):format(lnums[subgraph])
+    end
+  end
+  for _, edge in ipairs(graph.edges) do
+    local from, to = graph:subgraph(edge.from), graph:subgraph(edge.to)
+    -- The subgraph of each end: its own for a subgraph, the one it is in for a node.
+    local from_in = from or graph:subgraph_of(edge.from)
+    local to_in = to or graph:subgraph_of(edge.to)
+    if (from and Graph.within(to_in, from)) or (to and Graph.within(from_in, to)) then
+      local lnum = state.links[edge.from .. "\0" .. edge.to]
+      return nil, ("line %d: links between a subgraph and its own nodes are not supported yet"):format(lnum)
+    end
+  end
+  return true
+end
+
 ---Parse a flowchart.
 ---@param lines string[] the lines of the diagram, without the fences of its code block
 ---@return rubric.mermaid.Graph|nil graph
 ---@return string|nil err a short reason, with the line it is about when there is one
 function M.parse(lines)
-  ---@type rubric.mermaid.Graph|nil
-  local graph
+  ---@type rubric.mermaid.flowchart.State|nil
+  local state
   for lnum, line in ipairs(lines) do
     local text = vim.trim(line)
     -- Only a whole line is a comment in Mermaid.
     if text ~= "" and not vim.startswith(text, "%%") then
       ---@type rubric.mermaid.flowchart.Scanner
       local scanner = { text = text, pos = 1, lnum = lnum }
-      if not graph then
+      if not state then
         local direction, err = read_header(scanner)
         if not direction then
           return nil, err
         end
-        graph = Graph.new(direction)
+        state = { graph = Graph.new(direction), open = {}, closed = {}, outlined = {}, links = {} }
       end
-      local ok, err = read_statements(scanner, graph)
+      local ok, err = read_statements(scanner, state)
       if not ok then
         return nil, err
       end
     end
   end
-  if not graph then
+  if not state then
     return nil, "the diagram is empty"
   end
-  if #graph.nodes == 0 then
+  if #state.open > 0 then
+    return nil, ("line %d: a subgraph is not closed"):format(state.open[#state.open].lnum)
+  end
+  local ok, err = resolve_subgraphs(state)
+  if not ok then
+    return nil, err
+  end
+  if #state.graph.nodes == 0 then
     return nil, "the diagram has no nodes"
   end
-  return graph
+  return state.graph
 end
 
 return M

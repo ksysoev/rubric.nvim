@@ -310,6 +310,11 @@ Supported so far:
   node;
 • `&` between nodes: `A & B --> C & D` links each node before the link to
   each after it, also in a chain (`a --> b & c --> d`);
+• subgraphs, nested or not: `subgraph id`, `subgraph id [Title]` (also
+  `id[Title]` and `id["Title"]`), `subgraph "Title"` and `subgraph Title in
+  words` (whose id is its title), each closed by `end`. A node is in the
+  first subgraph to end that names it, as in Mermaid. A link to or from the
+  id of a subgraph starts or ends at its frame (see below);
 • `style`, `classDef`, `class`, `linkStyle` and `click` statements, and the
   `:::class` after a node, are read and left out: their colors and actions
   are not applied, a diagram has rubric's own highlights;
@@ -351,6 +356,55 @@ This block: >markdown
     ┌───┐   ┌───┐   ┌───┐   ┌───┐
     │ A │◄─►│ B │○─○│ C │×━×│ D │
     └───┘   └───┘   └───┘   └───┘
+<
+A subgraph is drawn as a frame with its title on its top side, around the
+boxes of its nodes and the frames of the subgraphs nested in it, a blank
+cell from each, and around nothing else: no other box, and no label of a
+link between nodes outside it. Lines pass over the border of a frame. A link
+to or from a subgraph is laid out as a link to or from one of its nodes, and
+its line ends at the frame, with its head next to it or joining it without
+one, when it comes from a rank the subgraph does not span; else it goes on
+to that node. Where lines cross the top side of a frame, its title goes
+after them when it does not fit before them. This block: >markdown
+    ```mermaid
+    flowchart TD
+      A[Start] --> B
+      subgraph S [Build]
+        B[Compile] --> C[Test]
+      end
+      S --> D[Ship]
+    ```
+<shows as: >
+       ┌───────┐
+       │ Start │
+       └───┬───┘
+           │
+           │
+    ┌──────│─ Build ─┐
+    │      ▼         │
+    │ ┌─────────┐    │
+    │ │ Compile │    │
+    │ └────┬────┘    │
+    │      │         │
+    │      ▼         │
+    │   ┌──────┐     │
+    │   │ Test │     │
+    │   └──────┘     │
+    │                │
+    └──────┬─────────┘
+           │
+           ▼
+        ┌──────┐
+        │ Ship │
+        └──────┘
+<and from left to right, with `A --> S`, as: >
+                ┌─ Build ────────────────┐
+                │                        │
+    ┌───────┐   │ ┌─────────┐   ┌──────┐ │   ┌──────┐
+    │ Start ├──►│ │ Compile ├──►│ Test │ ├──►│ Ship │
+    └───────┘   │ └─────────┘   └──────┘ │   └──────┘
+                │                        │
+                └────────────────────────┘
 <
 The label of a link is written on its line, in a rank of its own halfway
 along the link, which is two ranks long at least for it: the line stops
@@ -398,15 +452,18 @@ always stays.
 
 Anything rubric cannot draw stays a code block (|rubric-code|), with a short
 reason in place of the label on its opening line, whatever `code.label`
-says, for example `mermaid: line 3: subgraphs are not supported yet`. That
-goes for other diagram types (`sequenceDiagram`, ...), a block that does not
-parse, and flowchart syntax that is not supported yet: subgraphs
-(`subgraph` ... `end`), `direction`, other node shapes
-(`A>Text]`, `A[/Text/]`, `A[\Text\]`, `A(((Text)))`, `A(-Text-)`,
-`A@{ shape: ... }`), invisible links (`~~~`), edge ids (`e1@-->`), markdown
-strings (quoted text in backticks), front matter, self-loops (`A --> A`),
-two links of different kinds between the same two nodes, and a `%%` comment
-after a statement. A diagram is drawn as a whole or not at all. The reason
+says, for example `mermaid: line 3: invisible links are not supported yet`.
+That goes for other diagram types (`sequenceDiagram`, ...), a block that
+does not parse, and flowchart syntax that is not supported yet: `direction`,
+at the top or in a subgraph, other node shapes (`A>Text]`, `A[/Text/]`,
+`A[\Text\]`, `A(((Text)))`, `A(-Text-)`, `A@{ shape: ... }`), invisible
+links (`~~~`), edge ids (`e1@-->`), markdown strings (quoted text in
+backticks), front matter, self-loops (`A --> A`), two links of different
+kinds between the same two nodes, a link between a subgraph and a node or a
+subgraph inside it, an empty subgraph, and a `%%` comment after a statement.
+A link to a subgraph whose every node is linked to the other end already,
+and that would go on to one of them, is not drawn either: its line would be
+another link's. A diagram is drawn as a whole or not at all. The reason
 is written to the log (|rubric-log|) once for each text. With
 `code.enabled = false` such a block is left as text.
 

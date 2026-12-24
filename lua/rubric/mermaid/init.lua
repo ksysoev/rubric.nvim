@@ -44,7 +44,11 @@ local function draw_flowchart(lines)
   if #graph.nodes > M.MAX_NODES or #graph.edges > M.MAX_EDGES then
     return nil, ("too large to draw (%d nodes, %d edges)"):format(#graph.nodes, #graph.edges)
   end
-  return (require("rubric.mermaid.layout").draw(graph))
+  local canvas, boxes = require("rubric.mermaid.layout").draw(graph)
+  if not canvas then
+    return nil, boxes --[[@as string]]
+  end
+  return canvas
 end
 
 ---The diagram types rubric draws.

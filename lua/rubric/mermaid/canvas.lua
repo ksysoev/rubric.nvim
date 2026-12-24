@@ -5,8 +5,10 @@
 --- can be told apart by a group: a line drawn across a line of another group does not join it but
 --- passes over it, so a `┼` always is a junction. A line is normal (`─`), dotted (`┄`) or thick
 --- (`━`). Boxes come in shapes: their straight sides are lines, so a line that leaves a box joins
---- its border, and their rounded or slanted parts fixed glyphs. Every cell has a kind ("node",
---- "text" or "edge"), which the editor side maps to a highlight group.
+--- its border, and their rounded or slanted parts fixed glyphs. A frame around a group of boxes
+--- is a rectangle of a group of its own, with a title on its top side, which lines pass over.
+--- Every cell has a kind ("node", "text" or "edge"), which the editor side maps to a highlight
+--- group.
 --- Coordinates are 0-based, x to the right and y down. No diagram type is known here: any text
 --- diagram can draw on a canvas.
 
@@ -214,6 +216,42 @@ function Canvas:line(x1, y1, x2, y2, kind, group, style)
       self:connect(x1, y + 1, M.UP, kind, group, style)
     end
   end
+end
+
+---Join the cell at `x1`, `y1` to its neighbour at `x2`, `y2`, whatever their groups: a line
+---that ends next to a line of another group, such as the border of a frame, and joins it there.
+---@param x1 integer
+---@param y1 integer
+---@param x2 integer
+---@param y2 integer a neighbour of the first cell
+function Canvas:join(x1, y1, x2, y2)
+  local side = x2 > x1 and M.RIGHT or x2 < x1 and M.LEFT or y2 > y1 and M.DOWN or M.UP
+  local back = ({ [M.RIGHT] = M.LEFT, [M.LEFT] = M.RIGHT, [M.DOWN] = M.UP, [M.UP] = M.DOWN })[side]
+  for _, item in ipairs({ { x1, y1, side }, { x2, y2, back } }) do
+    local cell = self:cell(item[1], item[2], "edge")
+    if cell.mask % (item[3] * 2) < item[3] then
+      cell.mask = cell.mask + item[3]
+    end
+  end
+end
+
+---Draw the frame of a group of boxes: a rectangle whose top left corner is at `x`, `y`, with
+---`title` on its top side (`┌─ Title ───┐`). Its sides are lines of `group`, so a line of another
+---group passes over them. The title is text, and so are the spaces around it.
+---@param x integer
+---@param y integer
+---@param width integer in cells, the border included; at least the title's width and 6
+---@param height integer in cells, the border included; at least 2
+---@param title string one line
+---@param group integer
+---@param at? integer the x of the space before the title; default `x + 2`
+function Canvas:frame(x, y, width, height, title, group, at)
+  local right, bottom = x + width - 1, y + height - 1
+  self:line(x, y, right, y, "node", group)
+  self:line(x, bottom, right, bottom, "node", group)
+  self:line(x, y, x, bottom, "node", group)
+  self:line(right, y, right, bottom, "node", group)
+  self:text(at or x + 2, y, " " .. title .. " ", "text")
 end
 
 ---Put the fixed glyph of a shape at `x`, `y`: a part of a box's border that no line changes.

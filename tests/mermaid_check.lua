@@ -2,6 +2,7 @@
 -- tests/test_mermaid_docs.lua): it reads the edges back from a drawing, and finds what is wrong
 -- with the drawing of a graph. Not a spec itself.
 
+local Graph = require("rubric.mermaid.graph")
 local layout = require("rubric.mermaid.layout")
 
 local M = {}
@@ -64,6 +65,27 @@ local function box_at(boxes, x, y)
   for _, box in ipairs(boxes) do
     if x >= box.x and x < box.x + box.width and y >= box.y and y < box.y + box.height then
       return box
+    end
+  end
+  return nil
+end
+
+-- Whether `x`, `y` is on the border of `frame`.
+local function on_border(frame, x, y)
+  local right, bottom = frame.x + frame.width - 1, frame.y + frame.height - 1
+  local inside = x >= frame.x and x <= right and y >= frame.y and y <= bottom
+  return inside and (x == frame.x or x == right or y == frame.y or y == bottom)
+end
+
+-- The box at `x`, `y`, or the frame whose border is there: what a line may end at.
+local function end_at(boxes, frames, x, y)
+  local box = box_at(boxes, x, y)
+  if box then
+    return box
+  end
+  for _, frame in ipairs(frames or {}) do
+    if on_border(frame, x, y) then
+      return frame
     end
   end
   return nil
@@ -143,14 +165,16 @@ end
 -- heads it ends in and the borders of the boxes it joins. The style is that of the glyphs passed:
 -- "corners" for a line that is only corners and junctions. The label is the one the way to an end
 -- passed through. An end that is neither a head nor a border is reported as an edge to "?", and
--- so is a way through two labels.
-function M.read_edges(canvas, boxes)
+-- so is a way through two labels. The frames of subgraphs (`frames`, optional) are ends too: a
+-- line that joins the border of a frame, or a head next to it that points at it, is an edge to
+-- or from the subgraph; a line that crosses a border passes over it.
+function M.read_edges(canvas, boxes, frames)
   local found = {}
   local function follow(x, y, side, out, walk, label)
     local glyph, kind = canvas:get(x, y)
     if kind == "node" then
-      -- The border of the box at the other end of a line without a head there.
-      local box = box_at(boxes, x, y)
+      -- The border of the box, or of the frame, at the other end of a line without a head there.
+      local box = end_at(boxes, frames, x, y)
       walk.ends[#walk.ends + 1] = { box and box.id or "?", nil, label }
       return
     end
@@ -167,7 +191,7 @@ function M.read_edges(canvas, boxes)
       return follow(x, y, side, out, walk, text)
     end
     if HEADS[glyph] then
-      local box = box_at(boxes, x + STEP[side][1], y + STEP[side][2])
+      local box = end_at(boxes, frames, x + STEP[side][1], y + STEP[side][2])
       if ARROWS[glyph] and ARROWS[glyph] ~= side then
         box = nil
       end
@@ -214,6 +238,29 @@ function M.read_edges(canvas, boxes)
         found[key] = true
       else
         found[M.edge_key(box.id, to, nil, head, line, label)] = true
+      end
+    end
+  end
+  for _, frame in ipairs(frames or {}) do
+    local right, bottom = frame.x + frame.width - 1, frame.y + frame.height - 1
+    for y = frame.y, bottom do
+      for x = frame.x, right do
+        -- The side of the border the cell is on, which faces out of the frame; not a corner.
+        local side = (y == frame.y and x > frame.x and x < right) and "up"
+          or (y == bottom and x > frame.x and x < right) and "down"
+          or (x == frame.x and y > frame.y and y < bottom) and "left"
+          or (x == right and y > frame.y and y < bottom) and "right"
+          or nil
+        local glyph, kind = canvas:get(x, y)
+        if side and kind == "node" then
+          local nx, ny = x + STEP[side][1], y + STEP[side][2]
+          local next_glyph = canvas:get(nx, ny)
+          if connects(glyph, side) then
+            walk_from(frame, nx, ny, side, nil)
+          elseif HEADS[next_glyph] and (not ARROWS[next_glyph] or ARROWS[next_glyph] == BACK[side]) then
+            walk_from(frame, nx + STEP[side][1], ny + STEP[side][2], side, HEADS[next_glyph])
+          end
+        end
       end
     end
   end
@@ -299,32 +346,201 @@ local function outline(box, shape)
   return cell, { box.x + 1 + extra_x, box.y + 1 + extra_y, right - 1 - extra_x, bottom - 1 }
 end
 
--- The labels of edges in a drawing: the text outside the boxes, each label as label_text() reads
--- it, sorted.
-local function edge_labels(canvas, boxes, width, height)
+-- The labels of edges in a drawing: the text outside the boxes and off the borders of the frames,
+-- each label as label_text() reads it, with a cell of it, `{ text, x, y }`, sorted by text.
+local function edge_labels(canvas, boxes, frames, width, height)
   local labels, seen = {}, {}
   for y = 0, height - 1 do
     for x = 0, width - 1 do
-      if not seen[x .. "," .. y] and select(2, canvas:get(x, y)) == "text" and not box_at(boxes, x, y) then
+      local text = select(2, canvas:get(x, y)) == "text"
+      if not seen[x .. "," .. y] and text and not box_at(boxes, x, y) and not end_at({}, frames, x, y) then
         local cells = label_cells(canvas, x, y)
         for key in pairs(cells) do
           seen[key] = true
         end
-        labels[#labels + 1] = label_text(canvas, cells)
+        labels[#labels + 1] = { label_text(canvas, cells), x, y }
       end
     end
   end
-  table.sort(labels)
+  table.sort(labels, function(a, b)
+    return a[1] < b[1]
+  end)
   return labels
+end
+
+-- What is wrong with the frames of the subgraphs of `graph`, or nil: a frame whose border is
+-- broken or has not its title on its top side, a box inside a frame it is not in or outside one it
+-- is in, or on a frame's border or next to it; a frame that is not inside the frame of the
+-- subgraph it is nested in, or that overlaps another one; the label of an edge inside a frame
+-- that does not hold both ends of the edge, or outside one that does.
+local function frame_problem(graph, canvas, boxes, frames, labels)
+  local by_id = {}
+  for _, frame in ipairs(frames) do
+    by_id[frame.id] = frame
+  end
+  -- Whether `a` holds `b` with a blank cell at least between their borders.
+  local function holds(a, b)
+    return b.x >= a.x + 2
+      and b.y >= a.y + 2
+      and b.x + b.width <= a.x + a.width - 2
+      and b.y + b.height <= a.y + a.height - 2
+  end
+  local function apart(a, b)
+    return a.x + a.width <= b.x or b.x + b.width <= a.x or a.y + a.height <= b.y or b.y + b.height <= a.y
+  end
+  for _, subgraph in ipairs(graph.subgraphs) do
+    local frame = by_id[subgraph.id]
+    if not frame then
+      return ("the subgraph %s has no frame"):format(subgraph.id)
+    end
+    local right, bottom = frame.x + frame.width - 1, frame.y + frame.height - 1
+    local corners = { [frame.x .. "," .. frame.y] = "┌", [right .. "," .. frame.y] = "┐" }
+    corners[frame.x .. "," .. bottom], corners[right .. "," .. bottom] = "└", "┘"
+    local top = {}
+    for y = frame.y, bottom do
+      for x = frame.x, right do
+        if on_border(frame, x, y) then
+          local glyph, kind = canvas:get(x, y)
+          local corner = corners[x .. "," .. y]
+          if corner and (glyph ~= corner or kind ~= "node") then
+            return ("the corner of the frame of %s is %s"):format(subgraph.id, glyph)
+          elseif y == frame.y then
+            top[#top + 1] = glyph or " "
+          end
+          if kind == nil or (kind == "text" and y ~= frame.y) then
+            return ("the border of the frame of %s is broken"):format(subgraph.id)
+          end
+        end
+      end
+    end
+    local title = table.concat(subgraph.title, " ")
+    if not table.concat(top):find("─ " .. vim.pesc(title) .. " ─") then
+      return ("the frame of %s has the top %s"):format(subgraph.id, table.concat(top))
+    end
+    for _, box in ipairs(boxes) do
+      local member = Graph.within(graph:subgraph_of(box.id), subgraph)
+      if member and not holds(frame, box) then
+        return ("%s is not inside the frame of %s"):format(box.id, subgraph.id)
+      elseif not member and not apart(frame, box) then
+        return ("%s is on the frame of %s"):format(box.id, subgraph.id)
+      end
+    end
+    for _, other in ipairs(graph.subgraphs) do
+      local other_frame = by_id[other.id]
+      if other ~= subgraph and Graph.within(other, subgraph) then
+        if not holds(frame, other_frame) then
+          return ("the frame of %s is not inside the frame of %s"):format(other.id, subgraph.id)
+        end
+      elseif other ~= subgraph and not Graph.within(subgraph, other) and not apart(frame, other_frame) then
+        return ("the frames of %s and %s overlap"):format(subgraph.id, other.id)
+      end
+    end
+    -- An end inside the frame: a node in the subgraph, or a subgraph nested in it.
+    local function within(id)
+      local nested = graph:subgraph(id)
+      if nested then
+        return nested ~= subgraph and Graph.within(nested, subgraph)
+      end
+      return Graph.within(graph:subgraph_of(id), subgraph)
+    end
+    local expected, drawn = {}, {}
+    for _, edge in ipairs(graph.edges) do
+      if edge.label and within(edge.from) and within(edge.to) then
+        expected[#expected + 1] = table.concat(edge.label, "<br>")
+      end
+    end
+    for _, label in ipairs(labels) do
+      if label[2] > frame.x and label[2] < right and label[3] > frame.y and label[3] < bottom then
+        drawn[#drawn + 1] = label[1]
+      end
+    end
+    table.sort(expected)
+    if not vim.deep_equal(drawn, expected) then
+      return ("the frame of %s holds the labels %s, not %s"):format(
+        subgraph.id,
+        vim.inspect(drawn),
+        vim.inspect(expected)
+      )
+    end
+  end
+  return nil
+end
+
+-- The keys an edge of `graph` to or from a subgraph may be read as, by the key it has: with the
+-- subgraph, or one of its nodes, at that end.
+local function subgraph_readings(graph)
+  local function ends(id)
+    local subgraph = graph:subgraph(id)
+    local ids = { id }
+    for _, node in ipairs(subgraph and graph.nodes or {}) do
+      if Graph.within(graph:subgraph_of(node.id), subgraph) then
+        ids[#ids + 1] = node.id
+      end
+    end
+    return ids
+  end
+  local readings = {}
+  for _, edge in ipairs(graph.edges) do
+    if graph:subgraph(edge.from) or graph:subgraph(edge.to) then
+      local key = M.edge_key(edge.from, edge.to, edge.tail, edge.head, edge.line, edge.label)
+      readings[key] = {}
+      for _, from in ipairs(ends(edge.from)) do
+        for _, to in ipairs(ends(edge.to)) do
+          table.insert(readings[key], M.edge_key(from, to, edge.tail, edge.head, edge.line, edge.label))
+        end
+      end
+    end
+  end
+  return readings
+end
+
+-- Take the edges to or from a subgraph that `known` (the keys read, a set) does not have as they
+-- are as read the way of one of their other readings (see subgraph_readings()) left over, not
+-- one of the graph's own keys (`seen`): each gets one, a matching found by augmenting paths.
+local function match_readings(graph, known, seen)
+  local others = subgraph_readings(graph)
+  local wanted = {}
+  for key in pairs(others) do
+    if not known[key] then
+      wanted[#wanted + 1] = key
+    end
+  end
+  table.sort(wanted)
+  local owner = {}
+  local function assign(key, visited)
+    for _, other in ipairs(others[key]) do
+      if known[other] and not seen[other] and not visited[other] then
+        visited[other] = true
+        if not owner[other] or assign(owner[other], visited) then
+          owner[other] = key
+          return true
+        end
+      end
+    end
+    return false
+  end
+  for _, key in ipairs(wanted) do
+    assign(key, {})
+  end
+  for other, key in pairs(owner) do
+    known[other], known[key] = nil, true
+  end
 end
 
 -- What is wrong with the drawing of `graph`, or nil: two boxes that overlap, a box whose border
 -- is broken, not of its shape, or that has a line through it, a label outside its box, a row
 -- wider than the width the canvas reports, text outside the boxes other than the labels of the
--- edges (a label on a box or on another label), or edges other than the graph's, with other
--- heads, lines or labels. All of it is read from the drawing as it is shown.
+-- edges (a label on a box or on another label), edges other than the graph's, with other heads,
+-- lines or labels, or a frame of a subgraph that is wrong (see frame_problem()). An edge to or
+-- from a subgraph may be read as one to or from a node in it, when its line goes on into the
+-- frame. All of it is read from the drawing as it is shown.
 function M.problem(graph)
-  local drawn, boxes = layout.draw(graph)
+  local drawn, boxes, frames = layout.draw(graph)
+  if not drawn then
+    return ("the graph is not drawn: %s"):format(boxes)
+  end
+  ---@cast boxes rubric.mermaid.layout.Box[]
+  frames = frames or {}
   local canvas = M.printed(drawn)
   for index, box in ipairs(boxes) do
     for other = index + 1, #boxes do
@@ -383,14 +599,22 @@ function M.problem(graph)
   end
   table.sort(edges)
   table.sort(labels)
-  local drawn_labels = edge_labels(canvas, boxes, drawn:width(), drawn:height())
-  if not vim.deep_equal(drawn_labels, labels) then
+  local drawn_labels = edge_labels(canvas, boxes, frames, drawn:width(), drawn:height())
+  local texts = {}
+  for index, label in ipairs(drawn_labels) do
+    texts[index] = label[1]
+  end
+  if not vim.deep_equal(texts, labels) then
     return ("the text outside the boxes is %s, the labels of the graph %s"):format(
-      vim.inspect(drawn_labels),
+      vim.inspect(texts),
       vim.inspect(labels)
     )
   end
-  local read = M.read_edges(canvas, boxes)
+  local frame_err = frame_problem(graph, canvas, boxes, frames, drawn_labels)
+  if frame_err then
+    return frame_err
+  end
+  local read = M.read_edges(canvas, boxes, frames)
   local known = {}
   for _, key in ipairs(read) do
     local base, rest = key:match("^(%S+) corners(.*)$")
@@ -399,6 +623,7 @@ function M.problem(graph)
     end
     known[key] = true
   end
+  match_readings(graph, known, seen)
   read = vim.tbl_keys(known)
   table.sort(read)
   if not vim.deep_equal(read, edges) then

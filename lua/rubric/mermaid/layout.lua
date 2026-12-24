@@ -19,8 +19,19 @@
 --- at least two ranks long for it: the edge's line passes through the label's text, and the rank
 --- keeps room around it as for a box, so a label is never on a box, another label or a line of
 --- another edge.
+---
+--- A subgraph is a cluster: its vertices are next to each other in every rank it spans, inside
+--- those of the cluster it is nested in, and the clusters nested in one parent keep one order
+--- across the ranks. A cluster has a border item at either end of its vertices in each of its
+--- ranks, which keeps room for the sides of its frame, and the border items of a side are put in
+--- line; the ranks where a cluster starts or ends have a band for the top or the bottom of its
+--- frame. So a frame holds its own boxes, and no box, label or point of an edge between other
+--- nodes. The frames are drawn first, and lines pass over their borders. An edge to or from a
+--- subgraph is laid out as one to or from a node in it, and ends at the frame when its other end
+--- is in a rank the subgraph does not span.
 
 local Canvas = require("rubric.mermaid.canvas")
+local Graph = require("rubric.mermaid.graph")
 
 local M = {}
 
@@ -41,6 +52,28 @@ local M = {}
 ---@field msize integer its size along the main axis
 ---@field c integer where it starts on the cross axis
 ---@field m integer where it starts on the main axis
+---@field cluster? rubric.mermaid.layout.Cluster the cluster a node is a member of, or a point is inside; nil at the top
+---@field border? rubric.mermaid.layout.Cluster the cluster a border item is a side of
+---@field side? "left"|"right" the side of its cluster's block a border item is on
+
+---A subgraph as it is laid out.
+---@class rubric.mermaid.layout.Cluster
+---@field subgraph rubric.mermaid.Subgraph
+---@field index integer its position in the graph's list of subgraphs
+---@field parent? rubric.mermaid.layout.Cluster
+---@field children rubric.mermaid.layout.Cluster[]
+---@field depth integer 1 for a cluster at the top, one more for each level of nesting
+---@field title string its title on one line
+---@field title_width integer
+---@field first integer the first rank it spans
+---@field last integer the last rank it spans
+---@field lefts rubric.mermaid.layout.Vertex[] its left border items, one per rank
+---@field rights rubric.mermaid.layout.Vertex[] its right border items
+---@field crossers rubric.mermaid.layout.Vertex[] its vertices in the rank whose band holds the top side of its frame on the canvas
+---@field top_side "up"|"down" the side of those vertices whose lines cross the top side of its frame on the canvas
+---@field top integer where its frame starts on the main axis
+---@field bottom integer where its frame ends on the main axis
+---@field crossed? integer right to left: where the rank after the last gap whose lines cross the top side of its frame starts on the main axis
 
 ---An edge as it is laid out: from the lower rank to the higher one.
 ---@class rubric.mermaid.layout.Edge
@@ -52,6 +85,9 @@ local M = {}
 ---@field lower_head? rubric.mermaid.Head the head at `to`
 ---@field length integer the least number of ranks between `from` and `to`
 ---@field label? string[] the lines of the edge's label
+---@field upper_clip? rubric.mermaid.layout.Cluster the cluster `from` stands for, when the edge's end there is a subgraph
+---@field lower_clip? rubric.mermaid.layout.Cluster the cluster `to` stands for
+---@field shared? boolean another edge joins the same two vertices: its line must end at a frame to be told apart
 
 ---The part of an edge between two neighbouring ranks.
 ---@class rubric.mermaid.layout.Segment
@@ -61,6 +97,8 @@ local M = {}
 ---@field line rubric.mermaid.Line
 ---@field upper_head? rubric.mermaid.Head the head of its edge at the upper end, drawn when that end is a node
 ---@field lower_head? rubric.mermaid.Head the head of its edge at the lower end, drawn when that end is a node
+---@field upper_clip? rubric.mermaid.layout.Cluster the cluster whose frame the line ends at instead of its upper vertex
+---@field lower_clip? rubric.mermaid.layout.Cluster the cluster whose frame the line ends at instead of its lower vertex
 
 ---The lines between two neighbouring ranks that join every vertex of `uppers` to every vertex of
 ---`lowers`.
@@ -80,6 +118,7 @@ local M = {}
 ---@field net rubric.mermaid.layout.Net
 ---@field key number the mean order of the vertices at the net's other end
 ---@field offset integer along the cross axis, from the start of the vertex
+---@field clip? rubric.mermaid.layout.Cluster the cluster whose frame its line ends at, short of the vertex
 
 ---A piece of a net that takes one track of its gap: stubs to the ports of the upper rank,
 ---stubs to the ports of the lower rank, and the line along the track that joins them. A net is
@@ -109,9 +148,22 @@ local M = {}
 ---@field width integer
 ---@field height integer
 
+---The frame of a subgraph as it was drawn.
+---@class rubric.mermaid.layout.Frame
+---@field id string the subgraph's id
+---@field x integer
+---@field y integer
+---@field width integer
+---@field height integer
+
 -- How many times the ranks are ordered and placed again, down and up.
 local ORDER_ROUNDS = 6
 local PLACE_ROUNDS = 8
+-- How many times the border items of the frames may be put in line before the layout gives up:
+-- far more than any diagram needs, so a layout that would not settle fails instead of hanging.
+local ALIGN_ROUNDS = 200
+-- The blank cells between the side of a frame and what it holds.
+local FRAME_PAD = 1
 
 ---What a shape adds to a box: cells across and down for its extra lines, and how far from the
 ---ends of a side a port must stay, on the top and bottom sides and on the left and right ones,
@@ -148,29 +200,151 @@ local function new_vertex(node, id)
   return { id = id, node = node, rank = 1, order = 0, up = {}, down = {}, csize = 1, msize = 0, c = 0, m = 0 }
 end
 
+---The clusters of the subgraphs of `graph`, in the graph's order, and the cluster of each subgraph.
+---@param graph rubric.mermaid.Graph
+---@return rubric.mermaid.layout.Cluster[]
+---@return table<rubric.mermaid.Subgraph, rubric.mermaid.layout.Cluster>
+local function make_clusters(graph)
+  ---@type rubric.mermaid.layout.Cluster[]
+  local clusters = {}
+  ---@type table<rubric.mermaid.Subgraph, rubric.mermaid.layout.Cluster>
+  local by_subgraph = {}
+  for index, subgraph in ipairs(graph.subgraphs) do
+    local title = table.concat(subgraph.title, " ")
+    ---@type rubric.mermaid.layout.Cluster
+    local cluster = {
+      subgraph = subgraph,
+      index = index,
+      children = {},
+      depth = 1,
+      title = title,
+      title_width = vim.api.nvim_strwidth(title),
+      first = math.huge,
+      last = -math.huge,
+      lefts = {},
+      rights = {},
+      crossers = {},
+      top_side = "up",
+      top = 0,
+      bottom = 0,
+    }
+    clusters[index] = cluster
+    by_subgraph[subgraph] = cluster
+  end
+  -- A subgraph comes after its parent: the parent's depth is known.
+  for _, cluster in ipairs(clusters) do
+    local parent = cluster.subgraph.parent and by_subgraph[cluster.subgraph.parent]
+    if parent then
+      cluster.parent = parent
+      cluster.depth = parent.depth + 1
+      parent.children[#parent.children + 1] = cluster
+    end
+  end
+  return clusters, by_subgraph
+end
+
+---Whether `inner` is `outer` or nested in it.
+---@param inner rubric.mermaid.layout.Cluster|nil
+---@param outer rubric.mermaid.layout.Cluster
+---@return boolean
+local function inside(inner, outer)
+  while inner do
+    if inner == outer then
+      return true
+    end
+    inner = inner.parent
+  end
+  return false
+end
+
+---The nodes an edge to or from the subgraph `subgraph` may be laid out to or from, by vertex id:
+---its members at any depth in the graph's order, first those that no other member points at
+---(for an edge to it, `way` "in") or that point at no other member (for one from it, "out").
+---@param graph rubric.mermaid.Graph
+---@param ids table<string, integer> the vertex id of each node
+---@param subgraph rubric.mermaid.Subgraph
+---@param way "in"|"out"
+---@return integer[]
+local function stand_ins(graph, ids, subgraph, way)
+  ---@type table<string, boolean>
+  local members = {}
+  for _, node in ipairs(graph.nodes) do
+    members[node.id] = Graph.within(graph:subgraph_of(node.id), subgraph)
+  end
+  ---@type table<string, boolean>
+  local linked = {}
+  for _, edge in ipairs(graph.edges) do
+    if members[edge.from] and members[edge.to] then
+      linked[way == "in" and edge.to or edge.from] = true
+    end
+  end
+  local first, rest = {}, {}
+  for _, node in ipairs(graph.nodes) do
+    if members[node.id] then
+      table.insert(linked[node.id] and rest or first, ids[node.id])
+    end
+  end
+  return vim.list_extend(first, rest)
+end
+
 ---The edges of `graph` between vertex ids, the ones that close a cycle turned around: found
 ---as the edges that lead back to a node still being visited, walking from the nodes in source
----order.
+---order. An end that is a subgraph is laid out as one of its nodes (see stand_ins()), one that no
+---other edge joins to the other end; the edge keeps the cluster to end its line at.
 ---@param graph rubric.mermaid.Graph
+---@param by_subgraph table<rubric.mermaid.Subgraph, rubric.mermaid.layout.Cluster>
 ---@return rubric.mermaid.layout.Vertex[] vertices one per node, in source order
 ---@return rubric.mermaid.layout.Edge[]
-local function orient(graph)
+local function orient(graph, by_subgraph)
   ---@type rubric.mermaid.layout.Vertex[]
   local vertices = {}
   ---@type table<string, integer>
   local ids = {}
   for index, node in ipairs(graph.nodes) do
     vertices[index] = new_vertex(node, index)
+    local subgraph = graph:subgraph_of(node.id)
+    vertices[index].cluster = subgraph and by_subgraph[subgraph]
     ids[node.id] = index
+  end
+  -- The pairs of vertices an edge joins already: an edge to a subgraph takes another pair when it
+  -- can. Its line is cut short at the frame when it leaves the subgraph's ranks, so it is still
+  -- told apart from the other edge's.
+  ---@type table<string, boolean>
+  local joined = {}
+  local function pair(a, b)
+    return math.min(a, b) .. "," .. math.max(a, b)
+  end
+  for _, edge in ipairs(graph.edges) do
+    if ids[edge.from] and ids[edge.to] then
+      joined[pair(ids[edge.from], ids[edge.to])] = true
+    end
   end
   ---@type rubric.mermaid.layout.Edge[]
   local edges = {}
   ---@type table<integer, rubric.mermaid.layout.Edge[]>
   local leaving = {}
   for index, edge in ipairs(graph.edges) do
+    local from, to = ids[edge.from], ids[edge.to]
+    local from_subgraph, to_subgraph = graph:subgraph(edge.from), graph:subgraph(edge.to)
+    local shared = nil
+    if from_subgraph or to_subgraph then
+      local froms = from_subgraph and stand_ins(graph, ids, from_subgraph, "out") or { from }
+      local tos = to_subgraph and stand_ins(graph, ids, to_subgraph, "in") or { to }
+      from, to = froms[1], tos[1]
+      local found = false
+      for _, a in ipairs(froms) do
+        for _, b in ipairs(tos) do
+          if not found and not joined[pair(a, b)] then
+            from, to, found = a, b, true
+          end
+        end
+      end
+      shared = not found
+      joined[pair(from, to)] = true
+    end
     edges[index] = {
-      from = ids[edge.from],
-      to = ids[edge.to],
+      from = from,
+      to = to,
       reversed = false,
       line = edge.line,
       upper_head = edge.tail,
@@ -178,9 +352,12 @@ local function orient(graph)
       -- A label needs a rank of its own between the two nodes.
       length = edge.label and math.max(edge.length, 2) or edge.length,
       label = edge.label,
+      upper_clip = from_subgraph and by_subgraph[from_subgraph],
+      lower_clip = to_subgraph and by_subgraph[to_subgraph],
+      shared = shared,
     }
-    leaving[ids[edge.from]] = leaving[ids[edge.from]] or {}
-    table.insert(leaving[ids[edge.from]], edges[index])
+    leaving[from] = leaving[from] or {}
+    table.insert(leaving[from], edges[index])
   end
   ---@type table<integer, "open"|"done">
   local state = {}
@@ -204,6 +381,7 @@ local function orient(graph)
     if edge.reversed then
       edge.from, edge.to = edge.to, edge.from
       edge.upper_head, edge.lower_head = edge.lower_head, edge.upper_head
+      edge.upper_clip, edge.lower_clip = edge.lower_clip, edge.upper_clip
     end
   end
   return vertices, edges
@@ -256,11 +434,38 @@ local function assign_ranks(vertices, edges)
   end
 end
 
+---Give every cluster the ranks it spans: those of its nodes and of the nodes nested in it.
+---@param vertices rubric.mermaid.layout.Vertex[] the vertices of the nodes, ranked
+local function span_clusters(vertices)
+  for _, vertex in ipairs(vertices) do
+    local cluster = vertex.cluster
+    while cluster do
+      cluster.first = math.min(cluster.first, vertex.rank)
+      cluster.last = math.max(cluster.last, vertex.rank)
+      cluster = cluster.parent
+    end
+  end
+end
+
+---The innermost cluster that holds both `a` and `b`, or nil for the top.
+---@param a rubric.mermaid.layout.Cluster|nil
+---@param b rubric.mermaid.layout.Cluster|nil
+---@return rubric.mermaid.layout.Cluster|nil
+local function common_cluster(a, b)
+  while a and not inside(b, a) do
+    a = a.parent
+  end
+  return a
+end
+
 ---Cut every edge into segments between neighbouring ranks, with a new vertex in each rank the
----edge passes. The label of an edge is on the vertex in its middle rank.
+---edge passes. The label of an edge is on the vertex in its middle rank. The points of an edge
+---are inside the innermost cluster that holds both its ends. An end that stands for a subgraph
+---is cut short at the subgraph's frame when the segment leaves the ranks the subgraph spans.
 ---@param vertices rubric.mermaid.layout.Vertex[] the new vertices are added to it
 ---@param edges rubric.mermaid.layout.Edge[]
----@return rubric.mermaid.layout.Segment[][] gaps the segments after each rank, by rank
+---@return rubric.mermaid.layout.Segment[][]|nil gaps the segments after each rank, by rank; nil for an edge that would be drawn on another one
+---@return string|nil err
 local function split_edges(vertices, edges)
   local last_rank = 1
   for _, vertex in ipairs(vertices) do
@@ -272,35 +477,66 @@ local function split_edges(vertices, edges)
     gaps[rank] = {}
   end
   for _, edge in ipairs(edges) do
-    local upper, last = vertices[edge.from], vertices[edge.to]
+    local first, last = vertices[edge.from], vertices[edge.to]
+    local upper = first
+    local cluster = common_cluster(first.cluster, last.cluster)
+    local clipped = false
     ---@param lower rubric.mermaid.layout.Vertex
     local function add(lower)
-      table.insert(gaps[lower.rank - 1], {
+      local upper_clip, lower_clip = edge.upper_clip, edge.lower_clip
+      ---@type rubric.mermaid.layout.Segment
+      local segment = {
         upper = upper,
         lower = lower,
         reversed = edge.reversed,
         line = edge.line,
         upper_head = edge.upper_head,
         lower_head = edge.lower_head,
-      })
+        upper_clip = upper == first and upper_clip and lower.rank > upper_clip.last and upper_clip or nil,
+        lower_clip = lower == last and lower_clip and upper.rank < lower_clip.first and lower_clip or nil,
+      }
+      clipped = clipped or segment.upper_clip ~= nil or segment.lower_clip ~= nil
+      table.insert(gaps[lower.rank - 1], segment)
     end
-    local middle = math.floor((upper.rank + last.rank) / 2)
-    for rank = upper.rank + 1, last.rank - 1 do
+    local middle = math.floor((first.rank + last.rank) / 2)
+    for rank = first.rank + 1, last.rank - 1 do
       local point = new_vertex(nil, #vertices + 1)
       point.rank = rank
       point.line = edge.line
+      point.cluster = cluster
       point.label = rank == middle and edge.label or nil
       vertices[#vertices + 1] = point
       add(point)
       upper = point
     end
     add(last)
+    if edge.shared and not clipped then
+      return nil, "a link to a subgraph would be drawn on another link"
+    end
   end
   return gaps
 end
 
+---Add the border items of every cluster: one on either side in each rank it spans.
+---@param vertices rubric.mermaid.layout.Vertex[] the new vertices are added to it
+---@param clusters rubric.mermaid.layout.Cluster[]
+local function add_borders(vertices, clusters)
+  for _, cluster in ipairs(clusters) do
+    for rank = cluster.first, cluster.last do
+      for _, side in ipairs({ "left", "right" }) do
+        local border = new_vertex(nil, #vertices + 1)
+        border.rank = rank
+        border.border = cluster
+        border.side = side
+        vertices[#vertices + 1] = border
+        table.insert(side == "left" and cluster.lefts or cluster.rights, border)
+      end
+    end
+  end
+end
+
 ---The vertices of each rank, in the order they were made: the nodes in source order, then the
----points of long edges.
+---points of long edges, then the border items.
 ---@param vertices rubric.mermaid.layout.Vertex[]
 ---@return rubric.mermaid.layout.Vertex[][]
 local function rank_lists(vertices)
@@ -333,13 +569,185 @@ local function count_crossings(gaps)
   return count
 end
 
+---The cluster whose block holds `vertex` in its rank: the one of a node or a point, or the one a
+---border item is a side of.
+---@param vertex rubric.mermaid.layout.Vertex
+---@return rubric.mermaid.layout.Cluster|nil
+local function home(vertex)
+  return vertex.border or vertex.cluster
+end
+
+---A thing to sort in the block of a cluster: a vertex, or the block of a cluster nested in it.
+---@class rubric.mermaid.layout.Item
+---@field key number
+---@field order integer the order of its first vertex, which breaks ties
+---@field vertex? rubric.mermaid.layout.Vertex
+---@field cluster? rubric.mermaid.layout.Cluster
+---@field members? rubric.mermaid.layout.Vertex[] the vertices of a nested block, in their order
+
+---Sort a rank by `keys`, keeping the vertices of each cluster next to each other, nested as the
+---clusters are, with its border items at either end: the vertices and the nested blocks of a
+---block are sorted by key, a nested block by the mean key of its vertices.
+---@param rank rubric.mermaid.layout.Vertex[]
+---@param keys table<integer, number> by vertex id
+---@param places? table<rubric.mermaid.layout.Cluster, integer> an order the nested blocks of each block must be in, which they take in the places the sorting gave the blocks
+local function arrange(rank, keys, places)
+  ---@param cluster rubric.mermaid.layout.Cluster|nil
+  ---@param members rubric.mermaid.layout.Vertex[]
+  ---@param out rubric.mermaid.layout.Vertex[]
+  local function block(cluster, members, out)
+    ---@type rubric.mermaid.layout.Item[]
+    local items = {}
+    ---@type table<rubric.mermaid.layout.Cluster, rubric.mermaid.layout.Item>
+    local nested = {}
+    local left, right
+    for _, vertex in ipairs(members) do
+      local own = home(vertex)
+      if cluster and vertex.border == cluster then
+        if vertex.side == "left" then
+          left = vertex
+        else
+          right = vertex
+        end
+      elseif own == cluster then
+        items[#items + 1] = { key = keys[vertex.id], order = vertex.order, vertex = vertex }
+      else
+        -- The cluster nested directly in this one on the way to the vertex's own.
+        local child = own --[[@as rubric.mermaid.layout.Cluster]]
+        while child.parent ~= cluster do
+          child = child.parent --[[@as rubric.mermaid.layout.Cluster]]
+        end
+        local item = nested[child]
+        if not item then
+          item = { key = 0, order = vertex.order, cluster = child, members = {} }
+          nested[child] = item
+          items[#items + 1] = item
+        end
+        table.insert(item.members, vertex)
+      end
+    end
+    for _, item in ipairs(items) do
+      if item.members then
+        -- By the vertices that have a place to go, unless the block has border items only.
+        local sum, count, all = 0, 0, 0
+        for _, vertex in ipairs(item.members) do
+          all = all + keys[vertex.id]
+          if not vertex.border then
+            sum, count = sum + keys[vertex.id], count + 1
+          end
+        end
+        item.key = count > 0 and sum / count or all / #item.members
+      end
+    end
+    table.sort(items, function(a, b)
+      if a.key ~= b.key then
+        return a.key < b.key
+      end
+      return a.order < b.order
+    end)
+    if places then
+      local slots, blocks = {}, {}
+      for index, item in ipairs(items) do
+        if item.cluster then
+          slots[#slots + 1], blocks[#blocks + 1] = index, item
+        end
+      end
+      table.sort(blocks, function(a, b)
+        return places[a.cluster] < places[b.cluster]
+      end)
+      for index, slot in ipairs(slots) do
+        items[slot] = blocks[index]
+      end
+    end
+    if left then
+      out[#out + 1] = left
+    end
+    for _, item in ipairs(items) do
+      if item.vertex then
+        out[#out + 1] = item.vertex
+      else
+        block(item.cluster, item.members --[[@as rubric.mermaid.layout.Vertex[] ]], out)
+      end
+    end
+    if right then
+      out[#out + 1] = right
+    end
+  end
+  ---@type rubric.mermaid.layout.Vertex[]
+  local out = {}
+  block(nil, rank, out)
+  for order, vertex in ipairs(out) do
+    rank[order] = vertex
+    vertex.order = order
+  end
+end
+
+---Put the nested blocks of each cluster, and the blocks at the top, in one order in every rank:
+---by where they are in the ranks they span, on average. Two clusters that changed places from one
+---rank to the next would have frames that cross.
+---@param ranks rubric.mermaid.layout.Vertex[][]
+---@param clusters rubric.mermaid.layout.Cluster[]
+local function settle_clusters(ranks, clusters)
+  ---@type table<rubric.mermaid.layout.Cluster, number>
+  local sums = {}
+  ---@type table<rubric.mermaid.layout.Cluster, integer>
+  local counts = {}
+  for _, rank in ipairs(ranks) do
+    ---@type table<rubric.mermaid.layout.Cluster, boolean>
+    local seen = {}
+    for index, vertex in ipairs(rank) do
+      local cluster = home(vertex)
+      -- Where its block starts: its first vertex, and the first of every cluster it is in.
+      while cluster and not seen[cluster] do
+        seen[cluster] = true
+        sums[cluster] = (sums[cluster] or 0) + index / #rank
+        counts[cluster] = (counts[cluster] or 0) + 1
+        cluster = cluster.parent
+      end
+    end
+  end
+  ---@type table<rubric.mermaid.layout.Cluster, integer>
+  local places = {}
+  ---@param siblings rubric.mermaid.layout.Cluster[]
+  local function order(siblings)
+    local sorted = { unpack(siblings) }
+    table.sort(sorted, function(a, b)
+      local mean_a, mean_b = sums[a] / counts[a], sums[b] / counts[b]
+      if mean_a ~= mean_b then
+        return mean_a < mean_b
+      end
+      return a.index < b.index
+    end)
+    for place, cluster in ipairs(sorted) do
+      places[cluster] = place
+    end
+  end
+  local tops = {}
+  for _, cluster in ipairs(clusters) do
+    if not cluster.parent then
+      tops[#tops + 1] = cluster
+    end
+    order(cluster.children)
+  end
+  order(tops)
+  for _, rank in ipairs(ranks) do
+    local keys = {}
+    for _, vertex in ipairs(rank) do
+      keys[vertex.id] = vertex.order
+    end
+    arrange(rank, keys, places)
+  end
+end
+
 ---Sort a rank by the mean order of each vertex's neighbours in the rank next to it. A vertex
----without neighbours there keeps its place; equal vertices keep their order.
+---without neighbours there keeps its place; equal vertices keep their order. With clusters, the
+---blocks of each stay whole (see arrange()).
 ---@param rank rubric.mermaid.layout.Vertex[]
 ---@param segments rubric.mermaid.layout.Segment[] the gap between the two ranks
 ---@param own "upper"|"lower" the end of a segment that is in `rank`
 ---@param other "upper"|"lower"
-local function sort_rank(rank, segments, own, other)
+---@param clustered boolean
+local function sort_rank(rank, segments, own, other, clustered)
   local sums, counts = {}, {}
   for _, segment in ipairs(segments) do
     local id = segment[own].id
@@ -349,6 +757,10 @@ local function sort_rank(rank, segments, own, other)
   local keys = {}
   for _, vertex in ipairs(rank) do
     keys[vertex.id] = counts[vertex.id] and sums[vertex.id] / counts[vertex.id] or vertex.order
+  end
+  if clustered then
+    arrange(rank, keys)
+    return
   end
   table.sort(rank, function(a, b)
     if keys[a.id] ~= keys[b.id] then
@@ -362,14 +774,20 @@ local function sort_rank(rank, segments, own, other)
 end
 
 ---Order the vertices of each rank so that few segments cross: sweeps down and up the ranks, each
----sorting a rank by its neighbours, keeping the best order found.
+---sorting a rank by its neighbours, keeping the best order found. With clusters, an order is kept
+---only once their blocks are in one order in every rank.
 ---@param ranks rubric.mermaid.layout.Vertex[][]
 ---@param gaps rubric.mermaid.layout.Segment[][]
-local function order_ranks(ranks, gaps)
+---@param clusters rubric.mermaid.layout.Cluster[]
+local function order_ranks(ranks, gaps, clusters)
+  local clustered = #clusters > 0
   ---@type rubric.mermaid.layout.Vertex[][]
   local best
   local fewest = math.huge
   local function keep()
+    if clustered then
+      settle_clusters(ranks, clusters)
+    end
     local crossings = count_crossings(gaps)
     if crossings < fewest then
       fewest = crossings
@@ -385,11 +803,11 @@ local function order_ranks(ranks, gaps)
       break
     end
     for index = 2, #ranks do
-      sort_rank(ranks[index], gaps[index - 1], "lower", "upper")
+      sort_rank(ranks[index], gaps[index - 1], "lower", "upper", clustered)
     end
     keep()
     for index = #ranks - 1, 1, -1 do
-      sort_rank(ranks[index], gaps[index], "upper", "lower")
+      sort_rank(ranks[index], gaps[index], "upper", "lower", clustered)
     end
     keep()
   end
@@ -408,11 +826,25 @@ local function look(segment)
   return ("%s,%s,%s"):format(segment.line, segment.upper_head or "", segment.lower_head or "")
 end
 
+---An end of a segment: its vertex, and the cluster whose frame its line ends at, if any.
+---@class rubric.mermaid.layout.End
+---@field vertex rubric.mermaid.layout.Vertex
+---@field clip? rubric.mermaid.layout.Cluster
+
+---What an end stands for, as a key: a line cut short at a frame is another end than one that
+---reaches the vertex.
+---@param item rubric.mermaid.layout.End
+---@return string
+local function end_key(item)
+  return item.clip and ("%d/%d"):format(item.vertex.id, item.clip.index) or tostring(item.vertex.id)
+end
+
 ---A start of the flows of a gap: a vertex and the look of the segments that leave it.
 ---@class rubric.mermaid.layout.Start
 ---@field vertex rubric.mermaid.layout.Vertex
+---@field clip? rubric.mermaid.layout.Cluster
 ---@field segment rubric.mermaid.layout.Segment the first of its segments, for its look
----@field ends rubric.mermaid.layout.Vertex[]
+---@field ends rubric.mermaid.layout.End[]
 
 ---Group the segments of a gap that point one way into nets. The segments are grouped by the
 ---vertex their flow starts at and by their look, and groups of one look that end at the same
@@ -423,28 +855,30 @@ end
 ---@param nets rubric.mermaid.layout.Net[] the nets are added to it
 local function group_segments(segments, reversed, nets)
   local from, to = reversed and "lower" or "upper", reversed and "upper" or "lower"
+  local from_clip, to_clip = from .. "_clip", to .. "_clip"
   ---@type rubric.mermaid.layout.Start[]
   local starts = {}
   ---@type table<string, rubric.mermaid.layout.Start>
   local by_start = {}
   for _, segment in ipairs(segments) do
     if segment.reversed == reversed then
-      local key = segment[from].id .. ";" .. look(segment)
+      local clip = segment[from_clip]
+      local key = end_key({ vertex = segment[from], clip = clip }) .. ";" .. look(segment)
       local start = by_start[key]
       if not start then
-        start = { vertex = segment[from], segment = segment, ends = {} }
+        start = { vertex = segment[from], clip = clip, segment = segment, ends = {} }
         by_start[key] = start
         starts[#starts + 1] = start
       end
-      table.insert(start.ends, segment[to])
+      table.insert(start.ends, { vertex = segment[to], clip = segment[to_clip] })
     end
   end
   ---@type table<string, rubric.mermaid.layout.Net>
   local by_ends = {}
   for _, start in ipairs(starts) do
     local ids = {}
-    for index, vertex in ipairs(start.ends) do
-      ids[index] = vertex.id
+    for index, item in ipairs(start.ends) do
+      ids[index] = end_key(item)
     end
     table.sort(ids)
     local key = table.concat(ids, ",") .. ";" .. look(start.segment)
@@ -463,11 +897,17 @@ local function group_segments(segments, reversed, nets)
       }
       by_ends[key] = net
       nets[#nets + 1] = net
-      for _, vertex in ipairs(start.ends) do
-        table.insert(reversed and net.uppers or net.lowers, { vertex = vertex, net = net, key = 0, offset = 0 })
+      for _, item in ipairs(start.ends) do
+        table.insert(
+          reversed and net.uppers or net.lowers,
+          { vertex = item.vertex, net = net, key = 0, offset = 0, clip = item.clip }
+        )
       end
     end
-    table.insert(reversed and net.lowers or net.uppers, { vertex = start.vertex, net = net, key = 0, offset = 0 })
+    table.insert(
+      reversed and net.lowers or net.uppers,
+      { vertex = start.vertex, net = net, key = 0, offset = 0, clip = start.clip }
+    )
   end
 end
 
@@ -590,12 +1030,21 @@ local function size_vertices(vertices, metrics)
   end
 end
 
----The room between two neighbours of a rank.
+---The room between two neighbours of a rank. The side of a frame keeps a blank cell to what the
+---frame holds, and the room of a box to what is outside it.
 ---@param a rubric.mermaid.layout.Vertex
 ---@param b rubric.mermaid.layout.Vertex
 ---@param metrics rubric.mermaid.layout.Metrics
 ---@return integer
 local function room(a, b, metrics)
+  if a.border or b.border then
+    local opens = a.side == "left" and inside(home(b), a.border)
+    local closes = b.side == "right" and inside(home(a), b.border)
+    if opens or closes then
+      return FRAME_PAD
+    end
+    return (a.node or a.border) and (b.node or b.border) and metrics.node_gap or metrics.line_gap
+  end
   return a.node and b.node and metrics.node_gap or metrics.line_gap
 end
 
@@ -874,6 +1323,121 @@ local function place_cross(ranks, metrics)
   end
 end
 
+---Where the title of a frame on its top side starts (the space before it) and the least cross
+---position of the frame's right side, in a top-down or bottom-up diagram, where the lines into
+---the frame's first rank (top-down; its last bottom-up) cross that side: before them when it fits
+---there, else after them.
+---@param cluster rubric.mermaid.layout.Cluster
+---@param left integer the cross position of the frame's left side
+---@return integer at
+---@return integer right
+local function title_place(cluster, left)
+  local first, last = math.huge, -math.huge
+  for _, vertex in ipairs(cluster.crossers) do
+    for _, port in ipairs(vertex[cluster.top_side]) do
+      first, last = math.min(first, vertex.c + port.offset), math.max(last, vertex.c + port.offset)
+    end
+  end
+  local at = left + 2
+  -- A line of the border between a line that crosses it and the title.
+  if first <= at + cluster.title_width + 2 then
+    at = last + 2
+  end
+  return at, at + cluster.title_width + 3
+end
+
+---Put the sides of each frame as close to what it holds as the ranks allow: the left border items
+---at the place of the one that can be furthest to the right, unless an item before one of them is
+---in the way; the right ones at the place of the one that must be furthest to the right. Inner
+---frames first, as an outer one goes around them. The placing of the ranks left the border items,
+---which nothing pulls, where they were packed.
+---@param ranks rubric.mermaid.layout.Vertex[][]
+---@param clusters rubric.mermaid.layout.Cluster[]
+---@param metrics rubric.mermaid.layout.Metrics
+local function fit_frames(ranks, clusters, metrics)
+  local inner_first = { unpack(clusters) }
+  table.sort(inner_first, function(a, b)
+    if a.depth ~= b.depth then
+      return a.depth > b.depth
+    end
+    return a.index < b.index
+  end)
+  for _, cluster in ipairs(inner_first) do
+    -- A rank where the frame holds nothing does not count: its two border items are where they
+    -- were packed.
+    local tight, least, packed = math.huge, -math.huge, -math.huge
+    for _, border in ipairs(cluster.lefts) do
+      local rank = ranks[border.rank]
+      local after, before = rank[border.order + 1], rank[border.order - 1]
+      if after.border ~= cluster then
+        tight = math.min(tight, after.c - room(border, after, metrics) - border.csize)
+      end
+      if before then
+        least = math.max(least, before.c + before.csize + room(before, border, metrics))
+      end
+      packed = math.max(packed, border.c)
+    end
+    local left = math.max(tight < math.huge and tight or packed, least)
+    local right = left + 1 + FRAME_PAD
+    for index, border in ipairs(cluster.lefts) do
+      border.c = left
+      local before = ranks[border.rank][cluster.rights[index].order - 1]
+      if before ~= border then
+        right = math.max(right, before.c + before.csize + room(before, cluster.rights[index], metrics))
+      end
+    end
+    for _, border in ipairs(cluster.rights) do
+      border.c = right
+    end
+  end
+end
+
+---Put the border items of each frame in line, the left ones and the right ones, and move what
+---follows them in a rank out of their way, until nothing moves. A frame is at least as wide as its
+---title needs, in a top-down or bottom-up diagram. Everything only moves along the cross axis
+---towards its end, so the order and the room in each rank stay.
+---@param ranks rubric.mermaid.layout.Vertex[][]
+---@param clusters rubric.mermaid.layout.Cluster[]
+---@param metrics rubric.mermaid.layout.Metrics
+---@return boolean|nil ok nil when it does not settle
+---@return string|nil err
+local function align_frames(ranks, clusters, metrics)
+  for _ = 1, ALIGN_ROUNDS do
+    local moved = false
+    ---@param vertex rubric.mermaid.layout.Vertex
+    ---@param c integer
+    local function push(vertex, c)
+      if vertex.c < c then
+        vertex.c = c
+        moved = true
+      end
+    end
+    for _, cluster in ipairs(clusters) do
+      local left, right = -math.huge, -math.huge
+      for index, border in ipairs(cluster.lefts) do
+        left, right = math.max(left, border.c), math.max(right, cluster.rights[index].c)
+      end
+      if not metrics.horizontal then
+        right = math.max(right, select(2, title_place(cluster, left)))
+      end
+      for index, border in ipairs(cluster.lefts) do
+        push(border, left)
+        push(cluster.rights[index], right)
+      end
+    end
+    for _, rank in ipairs(ranks) do
+      for index = 2, #rank do
+        local before = rank[index - 1]
+        push(rank[index], before.c + before.csize + room(before, rank[index], metrics))
+      end
+    end
+    if not moved then
+      return true
+    end
+  end
+  return nil, "cannot draw the frames of the subgraphs"
+end
+
 ---The first and the last cross position a part reaches.
 ---@param part rubric.mermaid.layout.Part
 ---@return integer first
@@ -898,9 +1462,17 @@ end
 ---@param ranks rubric.mermaid.layout.Vertex[][]
 ---@param nets rubric.mermaid.layout.Net[][]
 ---@param metrics rubric.mermaid.layout.Metrics
-local function close_gaps(ranks, nets, metrics)
+---@param clusters rubric.mermaid.layout.Cluster[] the title of a frame on the cross axis keeps its room
+local function close_gaps(ranks, nets, metrics, clusters)
   ---@type { [1]: integer, [2]: integer }[]
   local taken = {}
+  if not metrics.horizontal then
+    for _, cluster in ipairs(clusters) do
+      local at = title_place(cluster, cluster.lefts[1].c)
+      -- The title, the spaces around it and a line of the border on either side.
+      taken[#taken + 1] = { at - 1, at + cluster.title_width + 2 }
+    end
+  end
   for _, rank in ipairs(ranks) do
     for _, vertex in ipairs(rank) do
       taken[#taken + 1] = { vertex.c, vertex.c + vertex.csize - 1 }
@@ -1067,14 +1639,18 @@ end
 ---The parts of a gap that need a track, in the order of their tracks. A circle of parts that
 ---each must come before the next is broken by cutting one of them in two.
 ---@param nets rubric.mermaid.layout.Net[]
+---@param blocked integer[] cross positions no link may use: the sides of the frames the gap passes
 ---@return rubric.mermaid.layout.Part[] sorted the parts with a track, each after those it must follow
 ---@return table<rubric.mermaid.layout.Part, rubric.mermaid.layout.Part[]> earlier
 ---@return rubric.mermaid.layout.Part[] straight the parts that are one straight line
-local function gap_parts(nets)
+local function gap_parts(nets, blocked)
   ---@type rubric.mermaid.layout.Part[]
   local parts, straight = {}, {}
   ---@type table<integer, boolean>
   local taken = {}
+  for _, c in ipairs(blocked) do
+    taken[c] = true
+  end
   for _, net in ipairs(nets) do
     ---@type rubric.mermaid.layout.Part
     local part = { net = net, ups = net.uppers, downs = net.lowers }
@@ -1106,10 +1682,11 @@ end
 ---Give the parts of a gap their tracks: each on the first track after the ones it must follow
 ---where the line along the track meets no other part's.
 ---@param nets rubric.mermaid.layout.Net[]
+---@param blocked integer[] see gap_parts()
 ---@return rubric.mermaid.layout.Part[] parts all the parts of the gap
 ---@return integer tracks the number of tracks used
-local function assign_tracks(nets)
-  local sorted, earlier, straight = gap_parts(nets)
+local function assign_tracks(nets, blocked)
+  local sorted, earlier, straight = gap_parts(nets, blocked)
   ---@type { [1]: integer, [2]: integer }[][]
   local tracks = {}
   for _, part in ipairs(sorted) do
@@ -1146,37 +1723,176 @@ end
 ---@field parts rubric.mermaid.layout.Part[]
 ---@field first_track integer main position of its first track
 
+---How many frames start in `rank` one inside the other, `cluster` the outermost of them.
+---@param cluster rubric.mermaid.layout.Cluster
+---@param rank integer
+---@return integer
+local function opening_depth(cluster, rank)
+  local depth = 0
+  for _, child in ipairs(cluster.children) do
+    if child.first == rank then
+      depth = math.max(depth, opening_depth(child, rank))
+    end
+  end
+  return depth + 1
+end
+
+---The cross positions of the sides of the frames the gap after `rank` passes.
+---@param clusters rubric.mermaid.layout.Cluster[]
+---@param rank integer
+---@return integer[]
+local function blocked_columns(clusters, rank)
+  ---@type integer[]
+  local blocked = {}
+  for _, cluster in ipairs(clusters) do
+    if cluster.first <= rank and cluster.last > rank then
+      blocked[#blocked + 1] = cluster.lefts[1].c
+      blocked[#blocked + 1] = cluster.rights[1].c
+    end
+  end
+  return blocked
+end
+
+---The frames whose left side on the cross axis (their top on the canvas, left to right and right
+---to left) a line along a track of the gap after `rank` crosses.
+---@param parts rubric.mermaid.layout.Part[] the parts of the gap
+---@param clusters rubric.mermaid.layout.Cluster[]
+---@param rank integer
+---@return rubric.mermaid.layout.Cluster[]
+local function crossed_frames(parts, clusters, rank)
+  ---@type rubric.mermaid.layout.Cluster[]
+  local crossed = {}
+  for _, cluster in ipairs(clusters) do
+    local left = cluster.lefts[1].c
+    for _, part in ipairs(cluster.first <= rank and cluster.last > rank and parts or {}) do
+      local first, last = span(part)
+      if part.track and first < left and last > left then
+        crossed[#crossed + 1] = cluster
+        break
+      end
+    end
+  end
+  return crossed
+end
+
+---Give the frames that start in `rank` their tops, in the band before its boxes, and return where
+---the boxes start.
+---@param opening rubric.mermaid.layout.Cluster[] the clusters whose first rank it is
+---@param rank integer
+---@param start integer where the rank starts on the main axis
+---@return integer
+local function open_frames(opening, rank, start)
+  local band = 0
+  local depths = {}
+  for _, cluster in ipairs(opening) do
+    depths[cluster] = opening_depth(cluster, rank)
+    band = math.max(band, 2 * depths[cluster])
+  end
+  for _, cluster in ipairs(opening) do
+    cluster.top = start + band - 2 * depths[cluster]
+  end
+  return start + band
+end
+
+---Give a frame that ends in `rank` its bottom, after those nested in it that end there, and long
+---enough for its title left to right and right to left (see place_main()).
+---@param cluster rubric.mermaid.layout.Cluster
+---@param rank integer
+---@param after integer where the boxes of the rank end on the main axis
+---@param direction rubric.mermaid.Direction
+---@return integer bottom
+local function close_frame(cluster, rank, after, direction)
+  local bottom = after + 1
+  for _, child in ipairs(cluster.children) do
+    if child.last == rank then
+      bottom = math.max(bottom, child.bottom + 2)
+    end
+  end
+  if direction == "LR" or direction == "RL" then
+    bottom = math.max(bottom, cluster.top + cluster.title_width + 5)
+  end
+  if direction == "RL" and cluster.crossed then
+    bottom = math.max(bottom, cluster.crossed + cluster.title_width + 4)
+  end
+  cluster.bottom = bottom
+  return bottom
+end
+
 ---Place the ranks and the gaps between them along the main axis. A rank is as long as its
 ---longest box or label, and a shorter one sits in its middle; a gap has a row for each of its
----tracks, and one after them for the arrowheads.
+---tracks, and one after them for the arrowheads. A rank where frames start has a band before its
+---boxes for their tops, two rows for each frame nested in the next (its border and a blank row);
+---one where frames end has a band after them for their bottoms. Left to right and right to left,
+---the title of a frame runs along the main axis, from the start of its frame on the canvas: the
+---frame is as long as its title needs, and the gaps whose lines cross the top side of the frame
+---(on the canvas) are kept clear of the title.
 ---@param ranks rubric.mermaid.layout.Vertex[][]
 ---@param nets rubric.mermaid.layout.Net[][]
 ---@param metrics rubric.mermaid.layout.Metrics
+---@param clusters rubric.mermaid.layout.Cluster[]
+---@param direction rubric.mermaid.Direction
 ---@return rubric.mermaid.layout.Gap[] gaps
 ---@return integer extent the length of the diagram along the main axis
-local function place_main(ranks, nets, metrics)
+local function place_main(ranks, nets, metrics, clusters, direction)
+  ---@type table<integer, rubric.mermaid.layout.Cluster[]>
+  local opening, closing = {}, {}
+  for _, cluster in ipairs(clusters) do
+    opening[cluster.first] = opening[cluster.first] or {}
+    table.insert(opening[cluster.first], cluster)
+    closing[cluster.last] = closing[cluster.last] or {}
+    table.insert(closing[cluster.last], cluster)
+  end
+  for _, list in pairs(closing) do
+    -- The inner frames first: an outer one ends after them.
+    table.sort(list, function(a, b)
+      if a.depth ~= b.depth then
+        return a.depth > b.depth
+      end
+      return a.index < b.index
+    end)
+  end
   ---@type rubric.mermaid.layout.Gap[]
   local gaps = {}
   local start = 0
   for index, rank in ipairs(ranks) do
+    ---@type rubric.mermaid.layout.Part[], integer
+    local parts, tracks = {}, 0
+    ---@type rubric.mermaid.layout.Cluster[]
+    local crossed = {}
+    if nets[index] then
+      parts, tracks = assign_tracks(nets[index], blocked_columns(clusters, index))
+      crossed = metrics.horizontal and crossed_frames(parts, clusters, index) or {}
+    end
     local size = 0
     for _, vertex in ipairs(rank) do
       size = math.max(size, vertex.msize)
     end
     -- A rank that only long edges pass, which a longer link makes: a cell of each of their lines.
     size = math.max(size, 1)
+    local boxes = open_frames(opening[index] or {}, index, start)
+    local finish = boxes + size
+    for _, cluster in ipairs(direction == "LR" and crossed or {}) do
+      -- The title ends before the gap; its frame started in this rank or before.
+      finish = math.max(finish, cluster.top + cluster.title_width + 5)
+    end
+    for _, cluster in ipairs(closing[index] or {}) do
+      finish = math.max(finish, close_frame(cluster, index, boxes + size, direction) + 1)
+    end
     for _, vertex in ipairs(rank) do
       if vertex.label then
-        vertex.label_m = start + math.floor((size - vertex.msize) / 2)
+        vertex.label_m = boxes + math.floor((size - vertex.msize) / 2)
         vertex.label_msize = vertex.msize
       end
       -- The point of a long edge is a line through the whole rank, under its label if it has one.
-      vertex.msize = vertex.node and vertex.msize or size
-      vertex.m = start + math.floor((size - vertex.msize) / 2)
+      if vertex.node then
+        vertex.m = boxes + math.floor((size - vertex.msize) / 2)
+      else
+        vertex.msize = finish - start
+        vertex.m = start
+      end
     end
-    start = start + size
+    start = finish
     if nets[index] then
-      local parts, tracks = assign_tracks(nets[index])
       local lead = metrics.lead
       -- A line with a head at both ends needs a cell between them, on a track or not.
       local least = tracks
@@ -1187,6 +1903,9 @@ local function place_main(ranks, nets, metrics)
       end
       gaps[index] = { parts = parts, first_track = start + lead }
       start = start + math.max(metrics.min_gap, lead + least + 1)
+    end
+    for _, cluster in ipairs(direction == "RL" and crossed or {}) do
+      cluster.crossed = start
     end
   end
   return gaps, start
@@ -1295,10 +2014,14 @@ function Pen:label(vertex)
 end
 
 ---Where the stub of an upper port starts on the main axis: on the border of its box, which the
----line joins, or next to the box when the stub ends in a head.
+---line joins, or next to the box when the stub ends in a head. A line cut short at a frame starts
+---next to the frame, which it joins when it has no head.
 ---@param port rubric.mermaid.layout.Port
 ---@return integer
 local function upper_end(port)
+  if port.clip then
+    return port.clip.bottom + 1
+  end
   local vertex = port.vertex
   local head = port.net.upper_head ~= nil and vertex.node ~= nil
   return vertex.m + vertex.msize - (head and 0 or 1)
@@ -1308,6 +2031,9 @@ end
 ---@param port rubric.mermaid.layout.Port
 ---@return integer
 local function lower_end(port)
+  if port.clip then
+    return port.clip.top - 1
+  end
   local vertex = port.vertex
   local head = port.net.lower_head ~= nil and vertex.node ~= nil
   return vertex.m - (head and 1 or 0)
@@ -1346,6 +2072,45 @@ function Pen:stubs(part, gap)
   end
 end
 
+---Join the lines of a net that end at a frame without a head to the frame's border.
+---@param net rubric.mermaid.layout.Net
+function Pen:joins(net)
+  for _, port in ipairs(net.upper_head and {} or net.uppers) do
+    if port.clip then
+      local x1, y1 = self:cell(upper_end(port), column(port))
+      local x2, y2 = self:cell(port.clip.bottom, column(port))
+      self.canvas:join(x1, y1, x2, y2)
+    end
+  end
+  for _, port in ipairs(net.lower_head and {} or net.lowers) do
+    if port.clip then
+      local x1, y1 = self:cell(lower_end(port), column(port))
+      local x2, y2 = self:cell(port.clip.top, column(port))
+      self.canvas:join(x1, y1, x2, y2)
+    end
+  end
+end
+
+---Draw the frame of a cluster, with its own canvas group, and its title on the top side of the
+---frame on the canvas: from the start of that side, or, top-down and bottom-up, after the lines
+---that cross it when they leave no room before them (see title_place()).
+---@param cluster rubric.mermaid.layout.Cluster
+---@return rubric.mermaid.layout.Frame
+function Pen:frame(cluster)
+  local left, right = cluster.lefts[1].c, cluster.rights[1].c
+  local x1, y1 = self:cell(cluster.top, left)
+  local x2, y2 = self:cell(cluster.bottom, right)
+  local x, y = math.min(x1, x2), math.min(y1, y2)
+  local width, height = math.abs(x2 - x1) + 1, math.abs(y2 - y1) + 1
+  local at = nil
+  if self.direction == "TB" or self.direction == "BT" then
+    -- The cross axis is x.
+    at = title_place(cluster, left)
+  end
+  self.canvas:frame(x, y, width, height, cluster.title, -cluster.index, at)
+  return { id = cluster.subgraph.id, x = x, y = y, width = width, height = height }
+end
+
 ---Draw the heads of a net: next to the boxes at its ends that have one.
 ---@param net rubric.mermaid.layout.Net
 function Pen:arrows(net)
@@ -1361,31 +2126,76 @@ function Pen:arrows(net)
   end
 end
 
+---The vertices of each cluster in the rank whose band holds the top side of its frame on the
+---canvas, whose lines cross that side: the first rank top-down, the last bottom-up.
+---@param ranks rubric.mermaid.layout.Vertex[][]
+---@param clusters rubric.mermaid.layout.Cluster[]
+---@param direction rubric.mermaid.Direction
+local function find_crossers(ranks, clusters, direction)
+  for _, cluster in ipairs(clusters) do
+    cluster.top_side = direction == "BT" and "down" or "up"
+    local rank = ranks[direction == "BT" and cluster.last or cluster.first]
+    for _, vertex in ipairs(rank) do
+      if not vertex.border and inside(vertex.cluster, cluster) then
+        cluster.crossers[#cluster.crossers + 1] = vertex
+      end
+    end
+  end
+end
+
 ---Draw `graph` as a text diagram.
 ---@param graph rubric.mermaid.Graph with at least one node
----@return rubric.mermaid.Canvas canvas
----@return rubric.mermaid.layout.Box[] boxes the boxes drawn, in the order of the graph's nodes
+---@return rubric.mermaid.Canvas|nil canvas nil when the graph cannot be laid out
+---@return rubric.mermaid.layout.Box[]|string boxes the boxes drawn, in the order of the graph's nodes; the reason when there is no canvas
+---@return rubric.mermaid.layout.Frame[]|nil frames the frames of the subgraphs, in the order of the graph's subgraphs
 function M.draw(graph)
   local metrics = (graph.direction == "LR" or graph.direction == "RL") and HORIZONTAL or VERTICAL
-  local vertices, edges = orient(graph)
+  local clusters, by_subgraph = make_clusters(graph)
+  local vertices, edges = orient(graph, by_subgraph)
   assign_ranks(vertices, edges)
-  local segments = split_edges(vertices, edges)
+  span_clusters(vertices)
+  local segments, err = split_edges(vertices, edges)
+  if not segments then
+    return nil, err or "cannot draw the diagram"
+  end
+  add_borders(vertices, clusters)
   local ranks = rank_lists(vertices)
-  order_ranks(ranks, segments)
+  order_ranks(ranks, segments, clusters)
   local nets = build_nets(ranks, segments)
   size_vertices(vertices, metrics)
   place_cross(ranks, metrics)
-  close_gaps(ranks, nets, metrics)
-  local gaps, extent = place_main(ranks, nets, metrics)
+  if #clusters > 0 then
+    find_crossers(ranks, clusters, graph.direction)
+    fit_frames(ranks, clusters, metrics)
+    local ok, align_err = align_frames(ranks, clusters, metrics)
+    if not ok then
+      return nil, align_err or "cannot draw the diagram"
+    end
+  end
+  close_gaps(ranks, nets, metrics, clusters)
+  local gaps, extent = place_main(ranks, nets, metrics, clusters, graph.direction)
 
   ---@type rubric.mermaid.layout.Pen
   local pen = setmetatable({ canvas = Canvas.new(), direction = graph.direction, extent = extent }, Pen)
+  -- The frames first, the outer ones before the ones nested in them: the lines pass over them.
+  ---@type rubric.mermaid.layout.Frame[]
+  local frames = {}
+  local outer_first = { unpack(clusters) }
+  table.sort(outer_first, function(a, b)
+    if a.depth ~= b.depth then
+      return a.depth < b.depth
+    end
+    return a.index < b.index
+  end)
+  for _, cluster in ipairs(outer_first) do
+    frames[cluster.index] = pen:frame(cluster)
+  end
   ---@type rubric.mermaid.layout.Box[]
   local boxes = {}
   for _, vertex in ipairs(vertices) do
     if vertex.node then
       boxes[#boxes + 1] = pen:box(vertex)
-    else
+    elseif not vertex.border then
       -- Through the port of the point, which is in the middle of a label.
       local c = column(vertex.up[1])
       pen:line(vertex.m, c, vertex.m + vertex.msize - 1, c, nil, vertex.line)
@@ -1402,6 +2212,7 @@ function M.draw(graph)
     end
     for _, net in ipairs(nets[index]) do
       pen:arrows(net)
+      pen:joins(net)
     end
   end
   -- The labels last: the lines that end at a label or pass through it are under its text.
@@ -1410,7 +2221,7 @@ function M.draw(graph)
       pen:label(vertex)
     end
   end
-  return pen.canvas, boxes
+  return pen.canvas, boxes, frames
 end
 
 return M

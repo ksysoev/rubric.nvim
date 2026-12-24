@@ -119,6 +119,19 @@ and a label goes on the line of its link, `A{Ready?} -->|Yes| B[Ship]` and `A --
                      └──────┘
 ```
 
+and a subgraph is a frame around its boxes, which a link to or from the subgraph ends at: `subgraph S [Build]` holding
+`B[Compile] --> C[Test]`, with `A[Start] --> S` and `S --> D[Ship]`, from left to right:
+
+```text
+            ┌─ Build ────────────────┐
+            │                        │
+┌───────┐   │ ┌─────────┐   ┌──────┐ │   ┌──────┐
+│ Start ├──►│ │ Compile ├──►│ Test │ ├──►│ Ship │
+└───────┘   │ └─────────┘   └──────┘ │   └──────┘
+            │                        │
+            └────────────────────────┘
+```
+
 - Supported so far: `flowchart` and `graph` diagrams in the directions `TD`, `TB`, `BT`, `LR` and `RL`; nodes as
   rectangles (`A`, `A[Text]`), rounded boxes `A(Text)`, stadiums `A([Text])`, subroutines `A[[Text]]`, cylinders
   `A[(Text)]`, circles `A((Text))`, rhombi `A{Text}` and hexagons `A{{Text}}`, with quoted text (`A["a (b) | c"]`),
@@ -126,16 +139,18 @@ and a label goes on the line of its link, `A{Ready?} -->|Yes| B[Ship]` and `A --
   cycles included, of each kind: `-->`, dotted `-.->` (`┆`), thick `==>` (`┃`), without a head (`---`, `-.-`, `===`),
   with a circle or a cross (`--o`, `--x`), with heads at both ends (`<-->`, `o--o`, `x--x`), and longer (`--->`,
   `-..->`), which span more ranks; labels on links (`-->|text|`, `-- text -->`, `-. text .->`, `== text ==>`), drawn
-  on the line in a rank of their own, clear of the boxes and the other lines; `&` between nodes (`A & B --> C & D`); `;` between statements and `%%` comment
-  lines. `style`, `classDef`, `class`, `linkStyle`, `click` and `:::class` are read and left out: colors are not
+  on the line in a rank of their own, clear of the boxes and the other lines; `&` between nodes (`A & B --> C & D`);
+  subgraphs (`subgraph id [Title]`, `subgraph "Title"`, … `end`), nested or not, drawn as titled frames around
+  exactly their nodes, with links to and from them; `;` between statements and `%%` comment lines. `style`, `classDef`, `class`, `linkStyle`, `click` and `:::class` are read and left out: colors are not
   applied.
 - With the cursor anywhere in the block, the whole block shows its source, as a code block. The diagram is virtual
   text on the lines of the block (and below its last line, when the diagram is taller than the block): the buffer is
   not changed, and the diagram is not searched or yanked.
 - Anything else stays a code block, with a short reason in place of the language label, such as
-  `mermaid: line 3: subgraphs are not supported yet`: other diagram types, subgraphs, `direction`,
+  `mermaid: line 3: invisible links are not supported yet`: other diagram types, `direction` (also in a subgraph),
   other node shapes (`A>Text]`, `A[/Text/]`, `A@{ … }`, …), invisible links (`~~~`), edge ids, markdown strings, front
-  matter, self-loops, two links of different kinds between the same nodes, and a block that does not parse. The
+  matter, self-loops, two links of different kinds between the same nodes, links between a subgraph and its own
+  nodes, empty subgraphs, and a block that does not parse. The
   reason is written to the log too. Nothing is ever drawn from a part of a diagram.
 - A diagram wider than the window stays a code block while the window wraps its lines; with `nowrap` it is drawn,
   and scrolls sideways with the text. Neovim wraps a line by its hidden text too, so with `wrap` each row of the

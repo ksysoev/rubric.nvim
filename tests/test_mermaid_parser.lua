@@ -37,7 +37,8 @@ end
 -- Parse `source` (its lines joined by "\n") and return the graph as plain data: a node as
 -- "id=label" with its lines joined by "|" and its shape after it when it is not a rectangle
 -- ("id=label (round)"), an edge as "from>to" and how it looks (see look()) after it when it is no
--- `-->` link.
+-- `-->` link, and, when there are subgraphs, a subgraph as "id=title: members", with "<parent"
+-- after the id of a nested one ("inner<outer=Inner: b c").
 local function parse(source)
   local graph, err = flowchart.parse(vim.split(source, "\n", { plain = true }))
   if not graph then
@@ -54,7 +55,19 @@ local function parse(source)
     local kind = look(edge)
     edges[index] = edge.from .. ">" .. edge.to .. (kind ~= "" and " " .. kind or "")
   end
-  return { direction = graph.direction, nodes = nodes, edges = edges }
+  if #graph.subgraphs == 0 then
+    return { direction = graph.direction, nodes = nodes, edges = edges }
+  end
+  local subgraphs = {}
+  for index, subgraph in ipairs(graph.subgraphs) do
+    subgraphs[index] = ("%s%s=%s: %s"):format(
+      subgraph.id,
+      subgraph.parent and "<" .. subgraph.parent.id or "",
+      table.concat(subgraph.title, "|"),
+      table.concat(subgraph.nodes, " ")
+    )
+  end
+  return { direction = graph.direction, nodes = nodes, edges = edges, subgraphs = subgraphs }
 end
 
 local function err_of(source)
@@ -365,6 +378,170 @@ T["styles"]["are read and left out, with the rest of their line"] = function()
   })
 end
 
+T["subgraphs"] = MiniTest.new_set()
+
+T["subgraphs"]["are named by an id, an id and a title, a quoted title or words"] = function()
+  local source = table.concat({
+    "graph TD",
+    "subgraph one",
+    "  a",
+    "end",
+    "subgraph two [Second one]",
+    "  b",
+    "end",
+    "subgraph three[Third]",
+    "  c",
+    "end",
+    'subgraph four["A (quoted) [title]"]',
+    "  d",
+    "end",
+    'subgraph "Quoted only"',
+    "  e",
+    "end",
+    "subgraph Title with  spaces",
+    "  f",
+    "end",
+    "subgraph six [one<br>two #amp; more]",
+    "  g",
+    "end",
+  }, "\n")
+  eq(parse(source).subgraphs, {
+    "one=one: a",
+    "two=Second one: b",
+    "three=Third: c",
+    "four=A (quoted) [title]: d",
+    "Quoted only=Quoted only: e",
+    "Title with spaces=Title with spaces: f",
+    "six=one|two & more: g",
+  })
+end
+
+T["subgraphs"]["nest, and a node is a member of the first one to end that names it"] = function()
+  local source = table.concat({
+    "graph TD",
+    "x --> b",
+    "subgraph outer [Outer]",
+    "  a --> b",
+    "  subgraph inner [Inner]",
+    "    b --> c",
+    "  end",
+    "  c --> d",
+    "end",
+    "subgraph other",
+    "  d & x",
+    "end",
+  }, "\n")
+  eq(parse(source), {
+    direction = "TB",
+    nodes = { "x=x", "b=b", "a=a", "c=c", "d=d" },
+    edges = { "x>b", "a>b", "b>c", "c>d" },
+    subgraphs = { "outer=Outer: a d", "inner<outer=Inner: b c", "other=other: x" },
+  })
+end
+
+T["subgraphs"]["take the nodes named on either end of a link and in a group"] = function()
+  local source = "graph LR\nsubgraph s\n  a & b --> c:::k\n  d[Text] ; e\nend\nf --> a"
+  eq(parse(source).subgraphs, { "s=s: a b c d e" })
+end
+
+T["subgraphs"]["are ends of links, also written before them"] = function()
+  local source = table.concat({
+    "flowchart TB",
+    "  c1-->a2",
+    "  one --> two",
+    "  subgraph one",
+    "  a1-->a2",
+    "  end",
+    "  subgraph two",
+    "  b1-->b2",
+    "  end",
+    "  two -.-> c1",
+    "  one & c1 --- z",
+  }, "\n")
+  eq(parse(source), {
+    direction = "TB",
+    nodes = { "c1=c1", "a2=a2", "a1=a1", "b1=b1", "b2=b2", "z=z" },
+    edges = {
+      "c1>a2",
+      "one>two",
+      "a1>a2",
+      "b1>b2",
+      "two>c1 line=dotted",
+      "one>z head=none",
+      "c1>z head=none",
+    },
+    subgraphs = { "one=one: a1 a2", "two=two: b1 b2" },
+  })
+  -- Not a parallel edge: the error is the one of two different links between the same ends.
+  eq(err_of(source .. "\n  two --> c1"), "line 12: parallel edges are not supported yet")
+end
+
+T["subgraphs"]["may be named like a node that a link names as a word"] = function()
+  eq(parse("graph TD\nsubgraph x\nend --> b\nend").nodes, { "end=end", "b=b" })
+  eq(parse("graph TD\nsubgraph --> b").nodes, { "subgraph=subgraph", "b=b" })
+end
+
+-- { what, source after the header, error }
+local SUBGRAPH_ERRORS = {
+  { "a subgraph without end", "subgraph one\na", "line 2: a subgraph is not closed" },
+  { "an inner subgraph without end", "subgraph one\nsubgraph two\na\nend", "line 2: a subgraph is not closed" },
+  { "an end without subgraph", "a\nend", "line 3: `end` without a subgraph" },
+  { "an empty subgraph", "a\nsubgraph one\nend", "line 3: a subgraph is empty" },
+  { "an empty subgraph in an empty one", "subgraph one\nsubgraph two\nend\nend", "line 2: a subgraph is empty" },
+  { "a subgraph without a name", "subgraph\na\nend", "line 2: a subgraph has no name" },
+  { "a subgraph with an empty title", "subgraph one[ ]\na\nend", "line 2: a subgraph has an empty title" },
+  { "text after the title", "subgraph one[T] x\na\nend", 'line 2: cannot parse "x"' },
+  { "brackets in a title of words", "subgraph one two(x)\na\nend", 'line 2: cannot parse "(x)"' },
+  { "a markdown title", 'subgraph one["`**b**`"]\na\nend', "line 2: markdown strings are not supported yet" },
+  {
+    "two subgraphs of one name",
+    "subgraph one\na\nend\nsubgraph one\nb\nend",
+    'line 5: two subgraphs are named "one"',
+  },
+  {
+    "a node with text named like a subgraph",
+    "one[Text]\nsubgraph one\na\nend",
+    'line 3: "one" names a node and a subgraph',
+  },
+  {
+    "a subgraph named like a node with text",
+    "subgraph one\na\nend\none(Text)",
+    'line 5: "one" names a node and a subgraph',
+  },
+  {
+    "a direction in a subgraph",
+    "subgraph one\ndirection LR\na\nend",
+    "line 3: direction statements are not supported yet",
+  },
+  {
+    "a link to its own node",
+    "subgraph one\na\nend\na --> one",
+    "line 5: links between a subgraph and its own nodes are not supported yet",
+  },
+  {
+    "a link from its own node",
+    "subgraph one\na --> one\nend",
+    "line 3: links between a subgraph and its own nodes are not supported yet",
+  },
+  {
+    "a link to a nested subgraph",
+    "subgraph one\nsubgraph two\na\nend\nend\none --> two",
+    "line 7: links between a subgraph and its own nodes are not supported yet",
+  },
+  {
+    "a link to a node of a nested subgraph",
+    "subgraph one\nsubgraph two\na\nend\nend\na -.- one",
+    "line 7: links between a subgraph and its own nodes are not supported yet",
+  },
+  { "a self-loop of a subgraph", "subgraph one\na\nend\none --> one", "line 5: self-loops are not supported yet" },
+}
+
+for _, case in ipairs(SUBGRAPH_ERRORS) do
+  T["subgraphs"]["reject " .. case[1]] = function()
+    eq(err_of("graph TD\n" .. case[2]), case[3])
+  end
+end
+
 T["comments"] = MiniTest.new_set()
 
 T["comments"]["are whole lines that start with %%"] = function()
@@ -391,8 +568,6 @@ local UNSUPPORTED = {
   { "a label in bars without the closing bar", "A -->|yes B", 'line 2: cannot parse "-->|yes B"' },
   { "an invisible link", "A ~~~ B", "line 2: invisible links are not supported yet" },
   { "an edge id", "A e1@--> B", "line 2: edge ids are not supported yet" },
-  { "a subgraph", "subgraph one", "line 2: subgraphs are not supported yet" },
-  { "the end of a subgraph", "end", "line 2: subgraphs are not supported yet" },
   { "a direction statement", "direction LR", "line 2: direction statements are not supported yet" },
   { "a self-loop", "A --> A", "line 2: self-loops are not supported yet" },
   { "a self-loop of another kind", "A o--o A", "line 2: self-loops are not supported yet" },
@@ -480,6 +655,41 @@ end
 
 T["graph"]["is top-down by default"] = function()
   eq(Graph.new().direction, "TB")
+end
+
+T["graph"]["nests subgraphs and keeps a node in one of them"] = function()
+  local graph = Graph.new()
+  local outer = assert(graph:add_subgraph("outer", { "Outer" }))
+  local inner = assert(graph:add_subgraph("inner", nil, outer))
+  eq({ graph:add_subgraph("outer") }, { nil, 'two subgraphs are named "outer"' })
+  graph:add_node("a")
+  graph:add_node("b")
+  eq({ graph:add_subgraph("a") }, { nil, '"a" names a node and a subgraph' })
+  eq(graph:add_member(inner, "a"), true)
+  eq(graph:add_member(outer, "a"), false)
+  eq(graph:add_member(outer, "missing"), false)
+  eq(graph:add_member(outer, "b"), true)
+  eq(graph:subgraph_of("a"), inner)
+  eq(graph:subgraph_of("c"), nil)
+  eq(graph:subgraph("inner"), inner)
+  eq({ inner.id, inner.title, inner.parent, inner.nodes }, { "inner", { "inner" }, outer, { "a" } })
+  eq({ outer.title, outer.children[1] == inner, outer.nodes }, { { "Outer" }, true, { "b" } })
+  eq({ Graph.within(inner, outer), Graph.within(outer, inner), Graph.within(nil, outer) }, { true, false, false })
+  eq(#graph.subgraphs, 2)
+end
+
+T["graph"]["takes an id of a subgraph in an edge as the subgraph, and removes a node"] = function()
+  local graph = Graph.new()
+  local one = assert(graph:add_subgraph("one"))
+  graph:add_node("a")
+  graph:add_member(one, "a")
+  eq(graph:add_edge("x", "one"), true)
+  eq(#graph.nodes, 2)
+  eq(graph:node("one"), nil)
+  graph:remove_node("a")
+  eq({ #graph.nodes, one.nodes, graph:subgraph_of("a") }, { 1, {}, nil })
+  -- Its edges stay.
+  eq(#graph.edges, 1)
 end
 
 return T

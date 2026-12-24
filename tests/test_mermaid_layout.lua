@@ -16,11 +16,14 @@ local eq = MiniTest.expect.equality
 
 local T = MiniTest.new_set()
 
--- Parse and draw `source`, a string or a list of lines.
+-- Parse and draw `source`, a string or a list of lines: the canvas, the boxes and the frames.
 local function draw(source)
   local lines = type(source) == "table" and source or vim.split(source, "\n", { plain = true })
   local graph = assert(flowchart.parse(lines))
-  return layout.draw(graph)
+  local canvas, boxes, frames = layout.draw(graph)
+  assert(canvas, boxes)
+  ---@cast boxes rubric.mermaid.layout.Box[]
+  return canvas, boxes, frames
 end
 
 local function expect_drawing(source, expected)
@@ -1218,6 +1221,531 @@ T["labels"]["are text, and their lines edges"] = function()
   })
 end
 
+T["subgraphs"] = MiniTest.new_set()
+
+T["subgraphs"]["frames the boxes of a subgraph, its title after the line that crosses its top"] = function()
+  expect_drawing({
+    "graph TD",
+    "  A --> B",
+    "  subgraph S [Sub]",
+    "    B --> C",
+    "  end",
+    "  C --> D",
+  }, {
+    "  ┌───┐",
+    "  │ A │",
+    "  └─┬─┘",
+    "    │",
+    "    │",
+    "┌───│─ Sub ─┐",
+    "│   ▼       │",
+    "│ ┌───┐     │",
+    "│ │ B │     │",
+    "│ └─┬─┘     │",
+    "│   │       │",
+    "│   ▼       │",
+    "│ ┌───┐     │",
+    "│ │ C │     │",
+    "│ └─┬─┘     │",
+    "│   │       │",
+    "└───│───────┘",
+    "    │",
+    "    ▼",
+    "  ┌───┐",
+    "  │ D │",
+    "  └───┘",
+  })
+end
+
+T["subgraphs"]["frames them left to right"] = function()
+  expect_drawing({
+    "graph LR",
+    "  A --> B",
+    "  subgraph S [Sub]",
+    "    B --> C",
+    "  end",
+    "  C --> D",
+  }, {
+    "        ┌─ Sub ─────────┐",
+    "        │               │",
+    "┌───┐   │ ┌───┐   ┌───┐ │   ┌───┐",
+    "│ A ├────►│ B ├──►│ C ├────►│ D │",
+    "└───┘   │ └───┘   └───┘ │   └───┘",
+    "        │               │",
+    "        └───────────────┘",
+  })
+end
+
+T["subgraphs"]["nests a frame inside the frame of its parent"] = function()
+  expect_drawing({
+    "graph TD",
+    "  subgraph outer [Outer]",
+    "    a --> b",
+    "    subgraph inner [Inner]",
+    "      b --> c",
+    "    end",
+    "  end",
+    "  x --> a",
+    "  c --> y",
+  }, {
+    "    ┌───┐",
+    "    │ x │",
+    "    └─┬─┘",
+    "      │",
+    "      │",
+    "┌─────│─ Outer ───┐",
+    "│     ▼           │",
+    "│   ┌───┐         │",
+    "│   │ a │         │",
+    "│   └─┬─┘         │",
+    "│     │           │",
+    "│     │           │",
+    "│ ┌───│─ Inner ─┐ │",
+    "│ │   ▼         │ │",
+    "│ │ ┌───┐       │ │",
+    "│ │ │ b │       │ │",
+    "│ │ └─┬─┘       │ │",
+    "│ │   │         │ │",
+    "│ │   ▼         │ │",
+    "│ │ ┌───┐       │ │",
+    "│ │ │ c │       │ │",
+    "│ │ └─┬─┘       │ │",
+    "│ │   │         │ │",
+    "│ └───│─────────┘ │",
+    "│     │           │",
+    "└─────│───────────┘",
+    "      │",
+    "      ▼",
+    "    ┌───┐",
+    "    │ y │",
+    "    └───┘",
+  })
+end
+
+T["subgraphs"]["nests a frame left to right"] = function()
+  expect_drawing({
+    "graph LR",
+    "  subgraph outer [Outer]",
+    "    a --> b",
+    "    subgraph inner [Inner]",
+    "      b --> c",
+    "    end",
+    "  end",
+    "  x --> a",
+    "  c --> y",
+  }, {
+    "        ┌─ Outer ───────────────────┐",
+    "        │                           │",
+    "        │         ┌─ Inner ───────┐ │",
+    "        │         │               │ │",
+    "┌───┐   │ ┌───┐   │ ┌───┐   ┌───┐ │ │   ┌───┐",
+    "│ x ├────►│ a ├────►│ b ├──►│ c ├──────►│ y │",
+    "└───┘   │ └───┘   │ └───┘   └───┘ │ │   └───┘",
+    "        │         │               │ │",
+    "        │         └───────────────┘ │",
+    "        │                           │",
+    "        └───────────────────────────┘",
+  })
+end
+
+T["subgraphs"]["puts the frames of two subgraphs side by side, lines passing over their borders"] = function()
+  expect_drawing({
+    "graph TD",
+    "  subgraph one",
+    "    a1 --> a2",
+    "  end",
+    "  subgraph two",
+    "    b1 --> b2",
+    "  end",
+    "  a1 --> b1",
+  }, {
+    "┌─ one ────────┐",
+    "│              │",
+    "│       ┌────┐ │",
+    "│       │ a1 │ │",
+    "│       └─┬──┘ │",
+    "│   ┌─────┴────────────┐",
+    "│   │          │       │",
+    "│   │          │   ┌───│─ two ─┐",
+    "│   ▼          │   │   ▼       │",
+    "│ ┌────┐       │   │ ┌────┐    │",
+    "│ │ a2 │       │   │ │ b1 │    │",
+    "│ └────┘       │   │ └─┬──┘    │",
+    "│              │   │   │       │",
+    "└──────────────┘   │   │       │",
+    "                   │   │       │",
+    "                   │   ▼       │",
+    "                   │ ┌────┐    │",
+    "                   │ │ b2 │    │",
+    "                   │ └────┘    │",
+    "                   │           │",
+    "                   └───────────┘",
+  })
+end
+
+T["subgraphs"]["ends a link to or from a subgraph at its frame, also between two subgraphs"] = function()
+  expect_drawing({
+    "graph TD",
+    "  x --> one",
+    "  subgraph one",
+    "    a1 --> a2",
+    "  end",
+    "  subgraph two",
+    "    b1 --> b2",
+    "  end",
+    "  one --> two",
+    "  two -.- y",
+  }, {
+    "  ┌───┐",
+    "  │ x │",
+    "  └─┬─┘",
+    "    │",
+    "    ▼",
+    "┌───── one ─┐",
+    "│           │",
+    "│ ┌────┐    │",
+    "│ │ a1 │    │",
+    "│ └─┬──┘    │",
+    "│   │       │",
+    "│   ▼       │",
+    "│ ┌────┐    │",
+    "│ │ a2 │    │",
+    "│ └────┘    │",
+    "│           │",
+    "└───┬───────┘",
+    "    │",
+    "    ▼",
+    "┌───── two ─┐",
+    "│           │",
+    "│ ┌────┐    │",
+    "│ │ b1 │    │",
+    "│ └─┬──┘    │",
+    "│   │       │",
+    "│   ▼       │",
+    "│ ┌────┐    │",
+    "│ │ b2 │    │",
+    "│ └────┘    │",
+    "│           │",
+    "└───┬───────┘",
+    "    ┆",
+    "    ┆",
+    "  ┌─┴─┐",
+    "  │ y │",
+    "  └───┘",
+  })
+end
+
+T["subgraphs"]["ends links to and from subgraphs left to right"] = function()
+  expect_drawing({
+    "graph LR",
+    "  x --> one",
+    "  subgraph one",
+    "    a1 --> a2",
+    "  end",
+    "  subgraph two",
+    "    b1 --> b2",
+    "  end",
+    "  one --> two",
+    "  two -.- y",
+  }, {
+    "        ┌─ one ───────────┐   ┌─ two ───────────┐",
+    "        │                 │   │                 │",
+    "┌───┐   │ ┌────┐   ┌────┐ │   │ ┌────┐   ┌────┐ │   ┌───┐",
+    "│ x ├──►│ │ a1 ├──►│ a2 │ ├──►│ │ b1 ├──►│ b2 │ ├┄┄┄┤ y │",
+    "└───┘   │ └────┘   └────┘ │   │ └────┘   └────┘ │   └───┘",
+    "        │                 │   │                 │",
+    "        └─────────────────┘   └─────────────────┘",
+  })
+end
+
+T["subgraphs"]["keeps the labels of a subgraph's edges inside its frame, and the others outside"] = function()
+  expect_drawing({
+    "graph TD",
+    "  subgraph S [Checks]",
+    "    A{Ok?} -->|yes| B[Go]",
+    "    A -- no --> C[Stop]",
+    "  end",
+    "  D[Start] -->|run| A",
+  }, {
+    "     ┌───────┐",
+    "     │ Start │",
+    "     └───┬───┘",
+    "         │",
+    "         │",
+    "        run",
+    "         │",
+    "         │",
+    "┌────────│─ Checks ─┐",
+    "│        ▼          │",
+    "│     ╱─────╲       │",
+    "│     < Ok? >       │",
+    "│     ╲──┬──╱       │",
+    "│   ┌────┴────┐     │",
+    "│   │         │     │",
+    "│  yes        no    │",
+    "│   │         │     │",
+    "│   ▼         ▼     │",
+    "│ ┌────┐   ┌──────┐ │",
+    "│ │ Go │   │ Stop │ │",
+    "│ └────┘   └──────┘ │",
+    "│                   │",
+    "└───────────────────┘",
+  })
+end
+
+T["subgraphs"]["frames the boxes bottom-up"] = function()
+  expect_drawing({
+    "graph BT",
+    "  A --> B",
+    "  subgraph S [Sub]",
+    "    B --> C",
+    "  end",
+    "  C --> D",
+  }, {
+    "  ┌───┐",
+    "  │ D │",
+    "  └───┘",
+    "    ▲",
+    "    │",
+    "┌───│─ Sub ─┐",
+    "│   │       │",
+    "│ ┌─┴─┐     │",
+    "│ │ C │     │",
+    "│ └───┘     │",
+    "│   ▲       │",
+    "│   │       │",
+    "│ ┌─┴─┐     │",
+    "│ │ B │     │",
+    "│ └───┘     │",
+    "│   ▲       │",
+    "└───│───────┘",
+    "    │",
+    "    │",
+    "  ┌─┴─┐",
+    "  │ A │",
+    "  └───┘",
+  })
+end
+
+T["subgraphs"]["frames the boxes right to left"] = function()
+  expect_drawing({
+    "graph RL",
+    "  A --> B",
+    "  subgraph S [Sub]",
+    "    B --> C",
+    "  end",
+    "  C --> D",
+  }, {
+    "        ┌─ Sub ─────────┐",
+    "        │               │",
+    "┌───┐   │ ┌───┐   ┌───┐ │   ┌───┐",
+    "│ D │◄────┤ C │◄──┤ B │◄────┤ A │",
+    "└───┘   │ └───┘   └───┘ │   └───┘",
+    "        │               │",
+    "        └───────────────┘",
+  })
+end
+
+T["subgraphs"]["makes a frame as wide as its title"] = function()
+  expect_drawing({
+    "graph TD",
+    "  subgraph S [A rather long title]",
+    "    A",
+    "  end",
+  }, {
+    "┌─ A rather long title ─┐",
+    "│                       │",
+    "│ ┌───┐                 │",
+    "│ │ A │                 │",
+    "│ └───┘                 │",
+    "│                       │",
+    "└───────────────────────┘",
+  })
+end
+
+T["subgraphs"]["makes a frame as long as its title left to right"] = function()
+  expect_drawing({
+    "graph LR",
+    "  subgraph S [A rather long title]",
+    "    A --> B",
+    "  end",
+  }, {
+    "┌─ A rather long title ─┐",
+    "│                       │",
+    "│ ┌───┐   ┌───┐         │",
+    "│ │ A ├──►│ B │         │",
+    "│ └───┘   └───┘         │",
+    "│                       │",
+    "└───────────────────────┘",
+  })
+end
+
+T["subgraphs"]["puts the title after a head that points at the top of a frame"] = function()
+  expect_drawing({
+    "graph TD",
+    "  subgraph S [Go]",
+    "    A --> B",
+    "  end",
+    "  X --> S",
+  }, {
+    "  ┌───┐",
+    "  │ X │",
+    "  └─┬─┘",
+    "    │",
+    "    ▼",
+    "┌───── Go ─┐",
+    "│          │",
+    "│ ┌───┐    │",
+    "│ │ A │    │",
+    "│ └─┬─┘    │",
+    "│   │      │",
+    "│   ▼      │",
+    "│ ┌───┐    │",
+    "│ │ B │    │",
+    "│ └───┘    │",
+    "│          │",
+    "└──────────┘",
+  })
+end
+
+T["subgraphs"]["lets a link to a subgraph share a line with the other links of a node"] = function()
+  expect_drawing({
+    "graph TD",
+    "  A --> S",
+    "  subgraph S [Sub]",
+    "    B",
+    "  end",
+    "  S --> C",
+    "  A --> C",
+  }, {
+    "  ┌───┐",
+    "  │ A │",
+    "  └─┬─┘",
+    "    ├──────────┐",
+    "    ▼          │",
+    "┌───── Sub ─┐  │",
+    "│           │  │",
+    "│ ┌───┐     │  │",
+    "│ │ B │     │  │",
+    "│ └───┘     │  │",
+    "│           │  │",
+    "└───┬───────┘  │",
+    "    ├──────────┘",
+    "    ▼",
+    "  ┌───┐",
+    "  │ C │",
+    "  └───┘",
+  })
+end
+
+T["subgraphs"]["joins a line without a head to the frame bottom-up"] = function()
+  expect_drawing({
+    "graph BT",
+    "  A --> S",
+    "  subgraph S [Sub]",
+    "    B",
+    "  end",
+    "  S --- C",
+  }, {
+    "  ┌───┐",
+    "  │ C │",
+    "  └─┬─┘",
+    "    │",
+    "    │",
+    "┌───┴─ Sub ─┐",
+    "│           │",
+    "│ ┌───┐     │",
+    "│ │ B │     │",
+    "│ └───┘     │",
+    "│           │",
+    "└───────────┘",
+    "    ▲",
+    "    │",
+    "  ┌─┴─┐",
+    "  │ A │",
+    "  └───┘",
+  })
+end
+
+T["subgraphs"]["forks a line to two frames left to right"] = function()
+  expect_drawing({
+    "graph LR",
+    "  subgraph one",
+    "    a1 --> a2",
+    "  end",
+    "  subgraph two",
+    "    b1 --> b2",
+    "  end",
+    "  subgraph three",
+    "    c1",
+    "  end",
+    "  one --> two",
+    "  one --> three",
+  }, {
+    "                      ┌─ two ──────────────┐",
+    "                      │                    │",
+    "                      │ ┌────┐      ┌────┐ │",
+    "                    ┌►│ │ b1 ├─────►│ b2 │ │",
+    "┌─ one ───────────┐ │ │ └────┘      └────┘ │",
+    "│                 │ │ │                    │",
+    "│ ┌────┐   ┌────┐ │ │ └────────────────────┘",
+    "│ │ a1 ├──►│ a2 │ ├─┤",
+    "│ └────┘   └────┘ │ │ ┌─ three ─┐",
+    "│                 │ │ │         │",
+    "└─────────────────┘ │ │ ┌────┐  │",
+    "                    └►│ │ c1 │  │",
+    "                      │ └────┘  │",
+    "                      │         │",
+    "                      └─────────┘",
+  })
+end
+
+T["subgraphs"]["leads a line out of one frame into another"] = function()
+  expect_drawing({
+    "graph TD",
+    "  subgraph one",
+    "    a1 --> a2",
+    "  end",
+    "  subgraph two",
+    "    b1 --> b2",
+    "  end",
+    "  a1 --> b2",
+  }, {
+    "┌─ one ──────┐   ┌─ two ──┐",
+    "│            │   │        │",
+    "│     ┌────┐ │   │ ┌────┐ │",
+    "│     │ a1 │ │   │ │ b1 │ │",
+    "│     └─┬──┘ │   │ └─┬──┘ │",
+    "│       │    │   │   └─┐  │",
+    "│   ┌───┴────────────┐ │  │",
+    "│   ▼        │   │   ▼ ▼  │",
+    "│ ┌────┐     │   │ ┌────┐ │",
+    "│ │ a2 │     │   │ │ b2 │ │",
+    "│ └────┘     │   │ └────┘ │",
+    "│            │   │        │",
+    "└────────────┘   └────────┘",
+  })
+end
+T["subgraphs"]["are reported as the frames drawn, in the order of the subgraphs"] = function()
+  local graph =
+    assert(flowchart.parse({ "graph LR", "subgraph one", "  a", "end", "subgraph two [Two]", "  b", "end" }))
+  local _, boxes, frames = layout.draw(graph)
+  eq(frames, {
+    { id = "one", x = 0, y = 0, width = 9, height = 7 },
+    { id = "two", x = 0, y = 8, width = 9, height = 7 },
+  })
+  eq(boxes[1], { id = "a", x = 2, y = 2, width = 5, height = 3 })
+end
+
+T["subgraphs"]["are not drawn when a link to one would be drawn on another link"] = function()
+  -- Both nodes of `one` are joined to `x` already, and `x` is in a rank of `one`: the line of the
+  -- link to `one` goes on into the frame, on the line of another link.
+  local source = "graph TD\nsubgraph one\n  a\n  b\nend\na --> x --> b\nx --> one"
+  local graph = assert(flowchart.parse(vim.split(source, "\n", { plain = true })))
+  eq({ layout.draw(graph) }, { nil, "a link to a subgraph would be drawn on another link" })
+  eq({ mermaid.render(source) }, { nil, "a link to a subgraph would be drawn on another link" })
+end
+
 T["canvas"] = MiniTest.new_set()
 
 T["canvas"]["reads its rows as runs of one kind, and as text from them"] = function()
@@ -1398,6 +1926,25 @@ T["canvas"]["joins a line to the straight sides of a shape and keeps its fixed g
   eq(canvas:lines(), { "╱───╲", "<   >──", "╲─┬─╱", "  │" })
 end
 
+T["canvas"]["draws a frame with its title, which lines of other groups pass over"] = function()
+  local canvas = Canvas.new()
+  canvas:frame(0, 0, 12, 4, "Title", -1)
+  canvas:frame(14, 0, 12, 4, "Title", -2, 17)
+  -- A line that crosses a side, and one that ends next to the bottom and joins it.
+  canvas:line(10, 2, 15, 2, "edge", 1)
+  canvas:line(3, 5, 3, 4, "edge", 2)
+  canvas:join(3, 4, 3, 3)
+  eq(canvas:lines(), {
+    "┌─ Title ──┐  ┌── Title ─┐",
+    "│          │  │          │",
+    "│         ──────         │",
+    "└──┬───────┘  └──────────┘",
+    "   │",
+    "   │",
+  })
+  eq(canvas:chunks()[1][2], { " Title ", "text" })
+end
+
 T["canvas"]["is empty until something is drawn"] = function()
   local canvas = Canvas.new()
   eq(canvas:lines(), {})
@@ -1440,6 +1987,16 @@ T["kinds"]["count the fixed glyphs of a shape as the box's"] = function()
     { " " },
     { "│", "node" },
   })
+end
+
+T["kinds"]["count the border of a frame as a box's, its title as text and a line over it as an edge"] = function()
+  local canvas = draw("graph TD\nX --> A\nsubgraph S [T]\nA\nend")
+  local rows = canvas:chunks()
+  eq(
+    rows[6],
+    { { "┌───", "node" }, { "│", "edge" }, { "─", "node" }, { " T ", "text" }, { "─┐", "node" } }
+  )
+  eq(rows[8][1], { "│", "node" })
 end
 
 T["invariants"] = MiniTest.new_set()
@@ -1622,6 +2179,99 @@ for _, direction in ipairs({ "TB", "BT", "LR", "RL" }) do
   end
 end
 
+local TITLES = { { "one" }, { "A longer title" }, { "t" }, { "日本" } }
+
+-- A graph like styled_graph()'s with labels, and up to three subgraphs, some nested in another,
+-- that take a random part of the nodes; some edges are to or from a subgraph.
+local function clustered_graph(random, direction)
+  local graph = Graph.new(direction)
+  local subgraphs = {}
+  for index = 1, random(1, 3) do
+    local parent = #subgraphs > 0 and random(1, 2) == 1 and subgraphs[random(1, #subgraphs)] or nil
+    subgraphs[index] = assert(graph:add_subgraph("S" .. index, TITLES[random(1, #TITLES)], parent))
+  end
+  local count = random(2, 10)
+  local labels = { { "A longer label" }, { "日本語", "two" }, { "x", "y", "z" } }
+  for index = 1, count do
+    graph:add_node("N" .. index, labels[random(1, 8)], SHAPES[random(1, #SHAPES)])
+    local member = random(0, #subgraphs)
+    if member > 0 then
+      graph:add_member(subgraphs[member], "N" .. index)
+    end
+  end
+  -- A subgraph with no node in it gets one.
+  for index = #subgraphs, 1, -1 do
+    local subgraph = subgraphs[index]
+    local empty = #subgraph.nodes == 0
+    for _, child in ipairs(subgraph.children) do
+      empty = empty and #child.nodes == 0 and #child.children == 0
+    end
+    if empty then
+      graph:add_node("M" .. index)
+      graph:add_member(subgraph, "M" .. index)
+    end
+  end
+  local ids = {}
+  for _, node in ipairs(graph.nodes) do
+    ids[#ids + 1] = node.id
+  end
+  for _, subgraph in ipairs(subgraphs) do
+    ids[#ids + 1] = subgraph.id
+  end
+  for _ = 1, random(1, 2 * count) do
+    local from, to = ids[random(1, #ids)], ids[random(1, #ids)]
+    local from_subgraph, to_subgraph = graph:subgraph(from), graph:subgraph(to)
+    -- Not between a subgraph and what is inside it.
+    local inner = (from_subgraph and Graph.within(graph:subgraph(to) or graph:subgraph_of(to), from_subgraph))
+      or (to_subgraph and Graph.within(graph:subgraph(from) or graph:subgraph_of(from), to_subgraph))
+    if from ~= to and not inner then
+      local look = LOOKS[random(1, #LOOKS)]
+      local length = random(1, 4) == 1 and 2 or 1
+      local label = random(1, 3) == 1 and EDGE_LABELS[random(1, #EDGE_LABELS)] or nil
+      graph:add_edge(from, to, { line = look.line, head = look.head, tail = look.tail, length = length, label = label })
+    end
+  end
+  return graph
+end
+
+local function describe_clustered(graph)
+  local subgraphs = {}
+  for index, subgraph in ipairs(graph.subgraphs) do
+    subgraphs[index] = ("%s%s: %s"):format(
+      subgraph.id,
+      subgraph.parent and " in " .. subgraph.parent.id or "",
+      table.concat(subgraph.nodes, " ")
+    )
+  end
+  return describe_styled(graph) .. "; subgraphs " .. table.concat(subgraphs, ", ")
+end
+
+for _, direction in ipairs({ "TB", "BT", "LR", "RL" }) do
+  T["invariants"]["hold for generated graphs with subgraphs drawn " .. direction] = function()
+    local seed = 20261227
+    local function random(low, high)
+      seed = (seed * 1103515245 + 12345) % 2147483648
+      return low + math.floor(seed / 65536) % (high - low + 1)
+    end
+    local drawn = 0
+    for _ = 1, 150 do
+      local graph = clustered_graph(random, direction)
+      local found = problem(graph)
+      -- The one graph a layout gives up on (see "subgraphs"): a link to a subgraph whose nodes
+      -- are all joined to its other end already.
+      if found ~= "the graph is not drawn: a link to a subgraph would be drawn on another link" then
+        drawn = drawn + 1
+        if found then
+          local canvas = layout.draw(graph)
+          local lines = canvas and table.concat(canvas:lines(), "\n") or ""
+          error(("%s (%s)\n%s"):format(found, describe_clustered(graph), lines), 0)
+        end
+      end
+    end
+    eq(drawn > 140, true)
+  end
+end
+
 T["invariants"]["hold for a line that is led around the others"] = function()
   local source = "flowchart LR\nN1 --> N5\nN1 --> N4\nN4 --> N5\nN3 --> N1\nN5 --> N3\nN2 --> N4"
   for _, direction in ipairs({ "LR", "RL", "TB", "BT" }) do
@@ -1655,6 +2305,10 @@ T["invariants"]["hold for the diagrams of the other cases"] = function()
     "graph LR\nA -->|yes| B\nA -->|no| C\nB -- back --> A",
     "graph BT\nA -- No ----> E\nA --> B --> C --> E",
     "graph RL\nA -. two<br>lines .-> B\nB == x ==> C\nC <-->|both| A",
+    "graph TD\nsubgraph S\nA --> B\nend\nX --> S\nS -.- Y\nX -->|go| B",
+    "graph LR\nsubgraph S\nA --> B\nsubgraph T [Inner]\nC\nend\nend\nS <--> D\nT --o D\nA --> C",
+    "graph BT\nsubgraph one\na1 --> a2\nend\nsubgraph two\nb1 --> b2\nend\none ==> two\na1 -- x --> b1",
+    "graph RL\nsubgraph one [A long title]\na1 --> a2\nend\nb --> one\na2 --> b",
   }
   for _, source in ipairs(sources) do
     local graph = assert(flowchart.parse(vim.split(source, "\n", { plain = true })))
@@ -1698,6 +2352,12 @@ T["invariants"]["read the edges from the drawing itself"] = function()
   canvas:arrow(2, 7, "down")
   local two = { { id = "A", x = 0, y = 0, width = 5, height = 3 }, { id = "B", x = 0, y = 8, width = 5, height = 3 } }
   eq(read_edges(canvas, two), { "A>?", "B>?" })
+  -- Over the borders of frames, and to and from frames: their heads and the lines that join them.
+  local frames
+  canvas, boxes, frames = draw("graph TD\nsubgraph S\nA\nend\nX --> S\nS --- Y\nX --> A\nZ ==> A")
+  eq(read_edges(canvas, boxes, frames), { "S-Y", "X>A", "X>S", "Z>A thick" })
+  -- Without the frames, the lines to them lead nowhere.
+  eq(read_edges(canvas, boxes), { "X>?", "X>A", "Y>?", "Z>A thick" })
 end
 
 T["layout"] = MiniTest.new_set()
@@ -1731,7 +2391,7 @@ T["layout"]["draws a graph of 50 nodes at once"] = function()
   eq(#graph.nodes, 50)
   layout.draw(graph)
   local start = vim.uv.hrtime()
-  local canvas = layout.draw(graph)
+  local canvas = assert(layout.draw(graph))
   local elapsed = (vim.uv.hrtime() - start) / 1e6
   eq(canvas:height() > 0, true)
   -- A few milliseconds on a developer's machine; the bound leaves room for a slow CI runner.
@@ -1872,6 +2532,41 @@ T["render()"]["draws the largest graphs it accepts without a long pause"] = func
     eq(#diagram.lines, diagram.height)
     if elapsed > 1000 then
       error(("drawing %d nodes and %d edges took %.0f ms"):format(case[2], mermaid.MAX_EDGES, elapsed), 0)
+    end
+  end
+end
+
+T["render()"]["draws the largest graphs with subgraphs it accepts without a long pause"] = function()
+  -- Chains of nodes in subgraphs of five, two of them in a subgraph each, with long edges across
+  -- them: about 250 ms each on a developer's machine, and 450 ms with labels.
+  local function source(direction, nodes, labeled)
+    local lines = vim.split(long_edges(direction, nodes, mermaid.MAX_EDGES, false, labeled), "\n", { plain = true })
+    local header = table.remove(lines, 1)
+    local groups = { header }
+    for group = 0, math.ceil(nodes / 5) - 1 do
+      if group % 2 == 0 then
+        groups[#groups + 1] = ("subgraph G%d [Group %d]"):format(group, group)
+      end
+      groups[#groups + 1] = ("subgraph S%d [Part %d]"):format(group, group)
+      for index = group * 5 + 1, math.min(nodes, group * 5 + 5) do
+        groups[#groups + 1] = "N" .. index
+      end
+      groups[#groups + 1] = "end"
+      if group % 2 == 1 or (group + 1) * 5 >= nodes then
+        groups[#groups + 1] = "end"
+      end
+    end
+    return table.concat(vim.list_extend(groups, lines), "\n")
+  end
+  local cases =
+    { { "TD", mermaid.MAX_NODES }, { "LR", 60 }, { "TD", 40, true }, { "LR", 30, true }, { "BT", 50, true } }
+  for _, case in ipairs(cases) do
+    local start = vim.uv.hrtime()
+    local diagram, err = mermaid.render(source(case[1], case[2], case[3]))
+    local elapsed = (vim.uv.hrtime() - start) / 1e6
+    assert(diagram, err)
+    if elapsed > 1000 then
+      error(("drawing %d nodes in subgraphs took %.0f ms"):format(case[2], elapsed), 0)
     end
   end
 end

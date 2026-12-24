@@ -2,8 +2,7 @@
 -- MIT) that use only syntax rubric draws: each must be drawn, not left as its source, and its
 -- drawing must hold the invariants of tests/mermaid_check.lua. They are copied as they are on the
 -- page, numbered in the page's order, without the indentation of the page's code block. The
--- examples with subgraphs are not here yet. The modules touch no buffer: the cases run in the
--- runner, without a child Neovim.
+-- modules touch no buffer: the cases run in the runner, without a child Neovim.
 
 local MiniTest = require("mini.test")
 
@@ -271,6 +270,51 @@ local EXAMPLES = {
     },
   },
   {
+    96,
+    {
+      "flowchart TB",
+      "    c1-->a2",
+      "    subgraph one",
+      "    a1-->a2",
+      "    end",
+      "    subgraph two",
+      "    b1-->b2",
+      "    end",
+      "    subgraph three",
+      "    c1-->c2",
+      "    end",
+    },
+  },
+  {
+    97,
+    {
+      "flowchart TB",
+      "    c1-->a2",
+      "    subgraph ide1 [one]",
+      "    a1-->a2",
+      "    end",
+    },
+  },
+  {
+    98,
+    {
+      "flowchart TB",
+      "    c1-->a2",
+      "    subgraph one",
+      "    a1-->a2",
+      "    end",
+      "    subgraph two",
+      "    b1-->b2",
+      "    end",
+      "    subgraph three",
+      "    c1-->c2",
+      "    end",
+      "    one --> two",
+      "    three --> two",
+      "    two --> c2",
+    },
+  },
+  {
     106,
     {
       "flowchart LR",
@@ -379,7 +423,7 @@ local FALLBACKS = {
   {
     "99, 100",
     { "flowchart LR", "    subgraph TOP", "        direction TB", "        top1[top] --> top2[bottom]", "    end" },
-    "line 2: subgraphs are not supported yet",
+    "line 3: direction statements are not supported yet",
   },
   { "101", { "flowchart LR", "    one@{ view: collapsed }" }, "line 2: node shapes are not supported yet" },
   { "123", { "flowchart LR", "    A --> B %% a comment" }, 'line 2: cannot parse "%% a comment"' },

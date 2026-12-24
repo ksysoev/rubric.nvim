@@ -17,6 +17,7 @@ local LR = "tests/fixtures/mermaid_lr.md"
 local FALLBACK = "tests/fixtures/mermaid_fallback.md"
 local WIDE = "tests/fixtures/mermaid_wide.md"
 local NESTED = "tests/fixtures/mermaid_nested.md"
+local FULL = "tests/fixtures/mermaid_full.md"
 
 -- The priority of the marks of the regex syntax fallback (SYNTAX_PRIORITY in code.lua).
 local SYNTAX_PRIORITY = 101
@@ -240,6 +241,50 @@ T["diagram"]["is drawn left to right when the source says so"] = function()
     "          │            ┌─┤       │",
     "          └────────────┘ └───────┘",
   })
+  helpers.expect_screenshot(child)
+end
+
+T["diagram"]["draws shapes, labels, kinds of links and a subgraph in its frame"] = function()
+  -- Tall enough for the whole diagram and the lines around its block.
+  open(FULL, 1, 32)
+  eq(diagram_at(2), {
+    "   ╭──────╮",
+    "   ( Push )",
+    "   ╰──┬───╯",
+    "      │",
+    "      ▼",
+    "  ╱────────╲",
+    "  < Tests? >",
+    "  ╲───┬─┬──╱",
+    "      │ └┄┄┄┄┄┄┄┄┄┄┐",
+    "      │            ┆",
+    "     pass         fail",
+    "      │            └┄┄┄┄┐",
+    "      ▼                 ┆",
+    "┌─────── Deploy ─┐      ┆",
+    "│                │      ▼",
+    "│ ╭───────╮      │   ┌─────┐",
+    "│ ├───────┤      │   │ Fix │",
+    "│ │ Build │      │   └─────┘",
+    "│ ╰───┬───╯      │",
+    "│     ┃          │",
+    "│     ▼          │",
+    "│   ╭────╮       │",
+    "│  ( Ship )      │",
+    "│   ╰────╯       │",
+    "│                │",
+    "└────────────────┘",
+  })
+  -- The border of the frame is drawn like a box, its title like text: on a virtual line below the
+  -- block, whose 9 lines hold the first 9 rows.
+  eq(parts(10).below[5], {
+    { "┌───────", "RubricMermaidNode" },
+    { " Deploy ", "RubricMermaidText" },
+    { "─┐", "RubricMermaidNode" },
+    { "      " },
+    { "┆", "RubricMermaidEdge" },
+  })
+  expect_no_errors()
   helpers.expect_screenshot(child)
 end
 
