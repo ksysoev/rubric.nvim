@@ -251,6 +251,104 @@ T["reveal"]["stays in the current window"]["when another window's buffer is"]["c
   expect_revealed_in_current(ids)
 end
 
+-- The scheduled look at the revealed lines runs during the wait, in the other window.
+T["reveal"]["stays in the current window"]["when a call waits after the other buffer is"] = MiniTest.new_set({
+  parametrize = {
+    { "loaded again", "vim.cmd('edit!') vim.wait(50)" },
+    { "enabled", "vim.cmd('Rubric disable') vim.cmd('Rubric enable') vim.wait(50)" },
+    -- Longer than the debounce: the draw is made during the wait.
+    { "changed", "vim.api.nvim_buf_set_lines(0, 3, 4, false, { 'text' }) vim.wait(250)" },
+  },
+})
+
+T["reveal"]["stays in the current window"]["when a call waits after the other buffer is"]["in"] = MiniTest.new_set({
+  parametrize = {
+    { "nvim_win_call()", "n" },
+    { "nvim_win_call()", "i" },
+    { "nvim_buf_call()", "n" },
+    { "nvim_buf_call()", "i" },
+  },
+})
+
+T["reveal"]["stays in the current window"]["when a call waits after the other buffer is"]["in"]["mode"] = function(
+  _,
+  code,
+  call,
+  mode
+)
+  local ids = open_two_files()
+  if mode == "i" then
+    child.type_keys("i")
+  end
+  local target = call == "nvim_win_call()" and "vim.api.nvim_win_call(ids.other"
+    or "vim.api.nvim_buf_call(ids.other_buf"
+  -- The rows with marks at the end of the call: the draw was made in the other window.
+  local during = child.lua(
+    ([[
+      local ids = ...
+      local rows = {}
+      %s, function()
+        %s
+        local ns = vim.api.nvim_get_namespaces().rubric
+        rows = vim.tbl_map(function(mark) return mark[2] end, vim.api.nvim_buf_get_extmarks(0, ns, 0, -1, {}))
+      end)
+      return rows
+    ]]):format(target, code),
+    { ids }
+  )
+  eq(vim.tbl_contains(during, 2), true)
+  eq(vim.tbl_contains(during, 4), false)
+  -- Neovim must become idle: a vim.wait() in the child would not let it.
+  vim.uv.sleep(50)
+  eq(child.fn.mode(), mode)
+  expect_revealed_in_current(ids)
+end
+
+-- Neovim has a SafeState event while the prompt waits for a key, in the other window.
+T["reveal"]["stays in the current window"]["when a call asks for input after a draw"] = function()
+  -- The windows show the whole files, so that they do not scroll (WinScrolled draws again).
+  child.o.lines = 40
+  local ids = open_two_files()
+  child.lua_notify(
+    "vim.api.nvim_win_call(..., function() vim.cmd('edit!') _G.answer = vim.fn.input('Name: ') end)",
+    { ids.other }
+  )
+  vim.uv.sleep(100)
+  eq(child.api.nvim_get_mode().mode, "c")
+  eq(child.api.nvim_get_current_win(), ids.other)
+  -- One key at a time, each with a SafeState of its own.
+  for _, key in ipairs({ "x", "y", "<CR>" }) do
+    child.api.nvim_input(key)
+    vim.uv.sleep(50)
+  end
+  eq(child.lua_get("_G.answer"), "xy")
+  expect_revealed_in_current(ids)
+end
+
+-- Neovim has no SafeState event in Terminal mode.
+T["reveal"]["is in no window after a call that waits in Terminal mode"] = MiniTest.new_set({
+  parametrize = {
+    { "vim.cmd('edit!') vim.wait(50)" },
+    { "vim.api.nvim_buf_set_lines(0, 3, 4, false, { 'text' }) vim.wait(250)" },
+  },
+})
+
+T["reveal"]["is in no window after a call that waits in Terminal mode"]["with"] = function(code)
+  -- The windows show the whole files, so that they do not scroll (WinScrolled draws again).
+  child.o.lines = 40
+  local ids = open_two_files()
+  child.cmd("new")
+  child.cmd("terminal cat")
+  child.cmd("startinsert")
+  vim.uv.sleep(100)
+  eq(child.api.nvim_get_mode().mode, "t")
+  child.lua(("vim.api.nvim_win_call(..., function() %s end)"):format(code), { ids.other })
+  vim.uv.sleep(200)
+  eq(child.api.nvim_get_mode().mode, "t")
+  eq(helpers.mark_rows(child, ids.buf), { 0, 2, 4 })
+  eq(helpers.mark_rows(child, ids.other_buf), { 0, 2, 4 })
+end
+
 T["reveal"]["stays in the current window"]["when setup() runs in another window"] = function()
   local ids = open_two_files()
   child.lua("vim.api.nvim_win_call(..., function() require('rubric').setup({}) end)", { ids.other })
@@ -263,6 +361,8 @@ T["reveal"]["is not drawn again when it did not change"] = function()
   -- Entering a window draws both buffers once: the look at the revealed lines adds no draw.
   child.api.nvim_set_current_win(ids.other)
   child.lua("vim.wait(50)")
+  -- Neither does the one when Neovim is idle.
+  vim.uv.sleep(50)
   eq(child.lua_get("_G.draws"), { [tostring(ids.buf)] = 1, [tostring(ids.other_buf)] = 1 })
   eq(helpers.mark_rows(child, ids.buf), { 0, 2, 4 })
   eq(helpers.mark_rows(child, ids.other_buf), { 0, 2 })

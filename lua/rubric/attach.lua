@@ -55,6 +55,10 @@ local parsed_generation = {}
 
 local warned = false
 
+---The augroup of the autocommands for every window, created on the first enable().
+---@type integer|nil
+local global_group
+
 ---Whether Neovim's own Markdown conceals are turned off in `buf`. Not in a special buffer
 ---('buftype' set) rendered because of its filetype: the floating windows of LSP hover and of
 ---diagnostics are Markdown scratch buffers whose content is written for those conceals. A buffer
@@ -99,6 +103,9 @@ local function strip_syntax_later(buf)
   end)
 end
 
+---@type fun()
+local check_reveals_when_idle
+
 local function render(buf)
   local state = attached[buf]
   if not state then
@@ -115,6 +122,7 @@ local function render(buf)
     state.reveal = reveal or false
     -- The text is measured now: the parse may have taken a while.
     state.width_env = util.width_env(buf)
+    check_reveals_when_idle()
   end, not owns_conceals(buf, state))
 end
 
@@ -188,13 +196,23 @@ local function on_cursor_moved(buf)
   end
 end
 
+---Draw the rendered buffers that a window shows and whose revealed line is another one now.
+local function check_reveals()
+  for buf in pairs(attached) do
+    if #vim.fn.win_findbuf(buf) > 0 then
+      on_cursor_moved(buf)
+    end
+  end
+end
+
 local reveals_pending = false
 
 ---Look at the revealed line of every rendered buffer that a window shows once the command is over,
 ---and draw those where it is another one by then. For a draw that may be made while another window
 ---is the current one for a moment only (`nvim_win_set_buf()`, `nvim_buf_call()`, `win_execute()`):
 ---it takes the cursor of that window for the one that reveals a line, and no event tells when the
----real current window is back.
+---real current window is back. When the code run there waits (`vim.wait()`), this look is made during
+---the wait, too early: check_reveals_when_idle() makes the one after it.
 local function check_reveals_later()
   if reveals_pending then
     return
@@ -202,12 +220,61 @@ local function check_reveals_later()
   reveals_pending = true
   vim.schedule(function()
     reveals_pending = false
-    for buf in pairs(attached) do
-      if #vim.fn.win_findbuf(buf) > 0 then
-        on_cursor_moved(buf)
-      end
-    end
+    check_reveals()
   end)
+end
+
+---How often a call that waits in another window is looked at in Terminal mode.
+local TERMINAL_POLL_MS = 50
+
+local idle_check_pending = false
+local terminal_check_pending = false
+
+---Look at the revealed lines once the code that made a draw in Terminal mode is over. Neovim has no
+---SafeState in that mode, but the current window shows a terminal in it, unless code runs in another
+---window: ask again until it does. A prompt of that code (`input()`) has the mode of the command line.
+local function check_reveals_in_terminal_mode()
+  local mode = vim.api.nvim_get_mode().mode
+  if mode:sub(1, 1) == "c" or (mode == "t" and vim.bo.buftype ~= "terminal") then
+    vim.defer_fn(check_reveals_in_terminal_mode, TERMINAL_POLL_MS)
+    return
+  end
+  terminal_check_pending = false
+  check_reveals()
+end
+
+---Look at the revealed lines once more when Neovim is about to wait for a key, after every draw: any
+---of them may be made while code run in another window (`nvim_win_call()`, `nvim_buf_call()`) waits.
+---SafeState does not come during a `vim.wait()`, so the real current window is back by then. It does
+---come while that code asks for input on the command line (`input()`): that one is passed over. The
+---look is made in the event, not scheduled: other code that waits could run first, and the look would
+---draw during that wait. Called when a draw is done, not when it is asked for: a look during a long
+---parse would start another draw in place of the one that waits for it, each time.
+function check_reveals_when_idle()
+  if vim.api.nvim_get_mode().mode == "t" then
+    -- With the terminal as the current window, the draw took no line for the revealed one.
+    if vim.bo.buftype ~= "terminal" and not terminal_check_pending then
+      terminal_check_pending = true
+      vim.defer_fn(check_reveals_in_terminal_mode, TERMINAL_POLL_MS)
+    end
+    return
+  end
+  if idle_check_pending then
+    return
+  end
+  idle_check_pending = true
+  vim.api.nvim_create_autocmd("SafeState", {
+    group = global_group,
+    desc = "rubric.nvim: look at the revealed lines after a draw",
+    callback = function()
+      if vim.api.nvim_get_mode().mode:sub(1, 1) == "c" then
+        return false
+      end
+      idle_check_pending = false
+      check_reveals()
+      return true -- Removes the autocommand.
+    end,
+  })
 end
 
 ---Whether `buf` is rendered.
@@ -466,8 +533,6 @@ local function on_ctrl_o_normal()
     ctrl_o_normal = false
   end)
 end
-
-local global_group
 
 -- Autocommands for every window, created on the first enable().
 local function create_global_autocmds()
