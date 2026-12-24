@@ -31,8 +31,8 @@ local STATEMENTS = {
   direction = "direction statements are",
 }
 
----Statements that only style the diagram or make it clickable: the rest of their line is skipped,
----as it may hold `;` and `:` of its own.
+---Statements that only style the diagram or make it clickable: skipped to the `;` or the end of
+---the line that ends them, as they may hold `:`, `,` and quoted text of their own.
 ---@type table<string, boolean>
 local IGNORED = { style = true, classDef = true, class = true, linkStyle = true, click = true }
 
@@ -446,7 +446,8 @@ local function read_link(scanner)
       return cannot_parse(scanner)
     end
     opener, stop = "dotted", after
-  elseif not head and count == 2 then
+  elseif line ~= "dotted" and not head and count == 2 then
+    -- `--` or `==` alone: text follows. A dotted line has its opener above; `-..-` is a link.
     opener = line
   end
   ---@type rubric.mermaid.flowchart.Link|nil
@@ -505,6 +506,25 @@ local function is_keyword(text, after)
   return text:match("^%s", after) ~= nil and not following:match("[%-=~<&]")
 end
 
+---The position of the `;` that ends the statement in which `pos` is, or after the end of `text`:
+---a `;` in a quoted string is part of the statement.
+---@param text string
+---@param pos integer
+---@return integer
+local function statement_end(text, pos)
+  while true do
+    local found = text:find('[;"]', pos)
+    if not found or text:sub(found, found) == ";" then
+      return found or #text + 1
+    end
+    local close = text:find('"', found + 1, true)
+    if not close then
+      return #text + 1
+    end
+    pos = close + 1
+  end
+end
+
 ---Read the rest of a `subgraph` statement, from the scanner's position after the keyword: an id
 ---(`one`), an id and a title in brackets (`one [Title]`, `one["Title"]`), a quoted title
 ---(`"Title"`), or a title of words (`Title with spaces`), which is then the id too.
@@ -542,17 +562,18 @@ local function read_subgraph_header(scanner)
       return cannot_parse(scanner)
     end
   else
-    -- Words up to the end of the line: the title, and the id.
+    -- Words up to the end of the statement: the title, and the id.
     local words_end = text:match('^[^%[%]%(%){}"|;]*()', scanner.pos)
-    if words_end <= #text then
+    if words_end <= #text and text:sub(words_end, words_end) ~= ";" then
       scanner.pos = words_end
       return cannot_parse(scanner)
     end
-    raw = text:sub(scanner.pos)
-    scanner.pos = #text + 1
+    raw = text:sub(scanner.pos, words_end - 1)
+    scanner.pos = words_end
   end
   skip_spaces(scanner)
-  if scanner.pos <= #text then
+  -- The statement ends with the line or a `;`, and the next one may follow on the line.
+  if scanner.pos <= #text and text:sub(scanner.pos, scanner.pos) ~= ";" then
     return cannot_parse(scanner)
   end
   local title = label_lines(raw)
@@ -605,7 +626,7 @@ local function read_statement(scanner, state)
   -- A keyword starts a statement, unless a link follows it: then it is the id of a node.
   if word and (STATEMENTS[word] or IGNORED[word]) and is_keyword(scanner.text, after) then
     if IGNORED[word] then
-      scanner.pos = #scanner.text + 1
+      scanner.pos = statement_end(scanner.text, after)
       return true
     end
     return unsupported(scanner, STATEMENTS[word])

@@ -258,6 +258,7 @@ T["edges"]["have a line, heads and a length by the way they are written"] = func
     { "---->", "A>B length=3" },
     { "----", "A>B head=none length=2" },
     { "-..->", "A>B line=dotted length=2" },
+    { "-..-", "A>B line=dotted head=none length=2" },
     { "-...-", "A>B line=dotted head=none length=3" },
     { "===>", "A>B line=thick length=2" },
     { "====", "A>B line=thick head=none length=2" },
@@ -270,6 +271,10 @@ T["edges"]["have a line, heads and a length by the way they are written"] = func
       eq({ case[1], parse("graph TD\nA" .. case[1] .. "B").edges }, { case[1], { case[2] } })
     end
   end
+end
+
+T["edges"]["have no text after a dotted line of two dots"] = function()
+  eq(parse("graph TD\nA -..- B -.-> C").edges, { "A>B line=dotted head=none length=2", "B>C line=dotted" })
 end
 
 T["edges"]["take o and x before a line as a node when a space follows"] = function()
@@ -355,7 +360,7 @@ end
 
 T["styles"] = MiniTest.new_set()
 
-T["styles"]["are read and left out, with the rest of their line"] = function()
+T["styles"]["are read and left out, up to the end of their statement"] = function()
   local source = table.concat({
     "graph LR",
     "id1(Start)-->id2(Stop)",
@@ -369,12 +374,13 @@ T["styles"]["are read and left out, with the rest of their line"] = function()
     'click id1 callback "Tooltip for a callback"',
     'click id2 href "https://www.github.com" "Open this in a new tab" _blank',
     "A --> B; style A fill:#f00; B --> C",
+    'click C href "https://example.com/?a=1;b=2" "A; tooltip"; C --> D',
     "classDef",
   }, "\n")
   eq(parse(source), {
     direction = "LR",
-    nodes = { "id1=Start (round)", "id2=Stop (round)", "A=A", "B=B" },
-    edges = { "id1>id2", "A>B" },
+    nodes = { "id1=Start (round)", "id2=Stop (round)", "A=A", "B=B", "C=C", "D=D" },
+    edges = { "id1>id2", "A>B", "B>C", "C>D" },
   })
 end
 
@@ -414,6 +420,13 @@ T["subgraphs"]["are named by an id, an id and a title, a quoted title or words"]
     "Title with spaces=Title with spaces: f",
     "six=one|two & more: g",
   })
+end
+
+T["subgraphs"]["end their header at a semicolon, and statements may follow it"] = function()
+  eq(parse("graph TB; subgraph one; a1-->a2; end").subgraphs, { "one=one: a1 a2" })
+  eq(parse("graph TB\nsubgraph one [Title] ; a1\nend").subgraphs, { "one=Title: a1" })
+  eq(parse('graph TB\nsubgraph "Quoted";a1;end').subgraphs, { "Quoted=Quoted: a1" })
+  eq(parse("graph TB\nsubgraph Title with spaces ;a1\nend").subgraphs, { "Title with spaces=Title with spaces: a1" })
 end
 
 T["subgraphs"]["nest, and a node is a member of the first one to end that names it"] = function()

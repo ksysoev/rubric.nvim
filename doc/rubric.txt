@@ -506,7 +506,11 @@ which is logged once.
 
 A diagram of more than 100 nodes or more than 100 edges is not drawn: it
 stays a code block with the reason `mermaid: too large to draw (120 nodes,
-90 edges)`. A diagram is laid out while the editor waits, and one much
+90 edges)`. Nor is one whose long links together cross more than 100 ranks:
+a link crosses one rank for each dash, dot or equals sign more than the
+shortest link has (`---->` crosses two), and a link with text at least one;
+the reason is then `mermaid: too large to draw (links 120 ranks longer than
+the shortest)`. A diagram is laid out while the editor waits, and one much
 larger than that would take seconds.
 
 Drawing is immediate, and a drawn diagram is kept until the text of its

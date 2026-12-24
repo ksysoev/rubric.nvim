@@ -2511,6 +2511,29 @@ T["render()"]["does not draw a graph with too many nodes or edges"] = function()
   eq(#log_lines(), before + 1)
 end
 
+T["render()"]["does not draw a graph whose links cross too many ranks"] = function()
+  -- A link of n dashes and a head is n - 1 ranks long and crosses n - 2 ranks; one with text
+  -- crosses at least one, for its text.
+  local function source(dashes)
+    return ("graph TD\nA -->|text| B\nB %s> C"):format(("-"):rep(dashes))
+  end
+  local diagram, err = mermaid.render(source(mermaid.MAX_NODES + 1))
+  assert(diagram, err)
+  eq({ mermaid.render(source(mermaid.MAX_NODES + 2)) }, {
+    nil,
+    "too large to draw (links 101 ranks longer than the shortest)",
+  })
+  -- A few links of a thousand dashes would each take seconds to lay out.
+  local lines = { "graph LR" }
+  for index = 1, 20 do
+    lines[#lines + 1] = ("N%d %s> N%d"):format(index, ("-"):rep(1000), index + 1)
+  end
+  eq({ mermaid.render(table.concat(lines, "\n")) }, {
+    nil,
+    "too large to draw (links 19960 ranks longer than the shortest)",
+  })
+end
+
 T["render()"]["draws the largest graphs it accepts without a long pause"] = function()
   -- The slowest graphs found for the limits: about 170 ms each on a developer's machine, and
   -- about 320 ms with labels. The bound leaves room for a slow CI runner, and still fails for a

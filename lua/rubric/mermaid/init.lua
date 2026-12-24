@@ -33,6 +33,20 @@ local M = {}
 M.MAX_NODES = 100
 M.MAX_EDGES = 100
 
+---The ranks that the long links of `graph` add to the layout: a link of length n crosses n - 1
+---ranks between its ends, each a point to place like a node. A link with text is at least two
+---ranks long, as the layout puts its text on a rank of its own.
+---@param graph rubric.mermaid.Graph
+---@return integer
+local function long_link_ranks(graph)
+  local ranks = 0
+  for _, edge in ipairs(graph.edges) do
+    local length = edge.label and math.max(edge.length, 2) or edge.length
+    ranks = ranks + length - 1
+  end
+  return ranks
+end
+
 ---@param lines string[]
 ---@return rubric.mermaid.Canvas|nil
 ---@return string|nil err
@@ -43,6 +57,12 @@ local function draw_flowchart(lines)
   end
   if #graph.nodes > M.MAX_NODES or #graph.edges > M.MAX_EDGES then
     return nil, ("too large to draw (%d nodes, %d edges)"):format(#graph.nodes, #graph.edges)
+  end
+  -- Each rank a long link crosses is laid out like a node: a few links of a thousand dashes
+  -- would take seconds under the limits above.
+  local ranks = long_link_ranks(graph)
+  if ranks > M.MAX_NODES then
+    return nil, ("too large to draw (links %d ranks longer than the shortest)"):format(ranks)
   end
   local canvas, boxes = require("rubric.mermaid.layout").draw(graph)
   if not canvas then
