@@ -299,6 +299,9 @@ T["width"] = MiniTest.new_set()
 
 T["width"]["full reaches the right edge of every window"] = function()
   open(CODE, 2)
+  -- No ruler: Neovim 0.13 puts it a cell further to the right. Off before the status lines are,
+  -- as Neovim 0.11 leaves one that is on the last line there.
+  child.o.ruler = false
   -- No status lines: Neovim versions shorten a long file name differently.
   child.o.laststatus = 0
   child.cmd("vsplit")

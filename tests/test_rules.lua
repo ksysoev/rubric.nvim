@@ -83,11 +83,19 @@ T["leaves no marks on the screen lines a long rule wraps to"] = function()
     "#vim.api.nvim_buf_get_extmarks(0, vim.api.nvim_get_namespaces().rubric, {2, 0}, {2, -1}, {}) == 2"
   )
   local rows = vim.split(helpers.screen_text(child), "\n")
-  -- One line across the window; the rest of the rule's text takes a screen line, left blank.
-  eq(rows[3], ("─"):rep(helpers.COLUMNS))
-  eq(rows[4], (" "):rep(helpers.COLUMNS))
-  eq(rows[5], ("─"):rep(helpers.COLUMNS))
-  helpers.expect_screenshot(child)
+  local line = ("─"):rep(helpers.COLUMNS)
+  if child.fn.has("nvim-0.13") == 1 then
+    -- Neovim wraps a line at the width it has once its marks are hidden: the rule takes one
+    -- screen line, and the two rules after it follow.
+    eq({ rows[3], rows[4], rows[5] }, { line, line, line })
+    eq(vim.trim(rows[6]), "")
+  else
+    -- One line across the window; the rest of the rule's text takes a screen line, left blank.
+    eq(rows[3], line)
+    eq(rows[4], (" "):rep(helpers.COLUMNS))
+    eq(rows[5], line)
+    helpers.expect_screenshot(child)
+  end
   child.wo.wrap = false
   rows = vim.split(helpers.screen_text(child), "\n")
   for row = 3, 5 do
