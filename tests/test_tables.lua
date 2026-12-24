@@ -1264,6 +1264,42 @@ T["unread rows"]["far below the window do not keep the table from being drawn"] 
   expect_no_errors()
 end
 
+T["unread rows"]["are read in nested blocks, and around rows with one pipe or none"] = function()
+  for _, lines in ipairs({
+    { "- - | a | b |", "    |---|---|", "    | 1 | 2 |", "    | - | - |", "    | 3 ||" },
+    { "- > | a | b |", "  > |---|---|", "  > | 1 | 2 |", "  > | - | - |", "  > |   |   |" },
+    { "a |", "|---|", "| 1 |", "| - |", "| 2 |" },
+    { "| a | b |", "|---|---|", "| 1 | 2 |", "foo", "| - | - |", "| 3 ||" },
+  }) do
+    open_lines(lines)
+    local rows = {}
+    for row = 0, #lines - 1 do
+      rows[#rows + 1] = row
+    end
+    eq({ lines[1], helpers.mark_rows(child), border_lines() }, { lines[1], rows, 2 })
+  end
+  expect_no_errors()
+end
+
+T["unread rows"]["far above the window do not change what is drawn there"] = function()
+  local rows = { "| a | b |", "|---|---|", "| 1 | 2 |", "| | |", "| c | d |", "" }
+  vim.list_extend(rows, { "```", "| x | y |", "|---|---|", "| 1 | 2 |", "```" })
+  for index = 1, 200 do
+    vim.list_extend(rows, { "", "# Title " .. index })
+  end
+  open_lines(vim.list_extend(rows, { "", "see [foo][bar]", "", "[bar]: http://a.b" }))
+  child.cmd("normal! gg")
+  child.cmd("redraw")
+  draw_and_wait()
+  child.cmd("normal! G")
+  child.cmd("redraw")
+  draw_and_wait()
+  local screen = helpers.screen_text(child)
+  eq({ screen:find("◉ Title 200", 1, true) ~= nil, screen:find("[bar]\n", 1, true) }, { true, nil })
+  eq(#helpers.marks_on(child, #rows - 3) > 0, true)
+  expect_no_errors()
+end
+
 T["unread rows"]["are measured once, and follow an edit made while they are parsed"] = function()
   local rows = { "| a | b |", "|---|---|" }
   for index = 1, 400 do

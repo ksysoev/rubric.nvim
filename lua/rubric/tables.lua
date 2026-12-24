@@ -66,9 +66,6 @@ local function get_around_query()
   return around_query
 end
 
----@type vim.treesitter.Query|nil
-local error_query
-
 ---The row of the last row node of a `pipe_table` node, or nil when it has none. Not the node's
 ---end: the node ends where the next block starts.
 ---@param node TSNode a pipe_table
@@ -161,7 +158,7 @@ end
 local function count_cells(text)
   local pipes = separators(text)
   local leading = text:find("^%s*|") and 1 or 0
-  local trailing = #pipes > 1 and not text:find("%S", pipes[#pipes] + 2) and 1 or 0
+  local trailing = #pipes > leading and not text:find("%S", pipes[#pipes] + 2) and 1 or 0
   return #pipes + 1 - leading - trailing
 end
 
@@ -216,6 +213,40 @@ local function is_dashes(line)
   return line ~= nil and line:find("^[%s>]*[|:%s]*%-[|:%-%s]*$") ~= nil
 end
 
+---What stands before the text of a line: its indentation, the marks of quotes and list markers.
+---@param line string
+---@return string before
+---@return integer quotes the number of quote marks
+---@return integer marked bytes up to the end of the last list marker; 0 without one
+local function read_prefix(line)
+  local col, quotes, marked = #line:match("^%s*"), 0, 0
+  while true do
+    local quote = line:match("^>%s*", col + 1)
+    local marker = line:match("^[-*+]%s+", col + 1) or line:match("^%d+[.)]%s+", col + 1)
+    if quote then
+      col, quotes = col + #quote, quotes + 1
+    elseif marker then
+      col = col + #marker
+      marked = col
+    else
+      return line:sub(1, col), quotes, marked
+    end
+  end
+end
+
+---Whether `text`, a line without a pipe right below a row of a table, is a row of it too: it is not
+---blank and starts no other block.
+---@param text string the line without its prefix
+---@return boolean
+local function is_plain_row(text)
+  return text:find("%S") ~= nil
+    and not text:find("^#+%s")
+    and not text:find("^```")
+    and not text:find("^~~~")
+    and not text:find("^<")
+    and not text:find("^[-*_%s]+$")
+end
+
 ---The lines of a buffer with other text in the table rows tree-sitter cannot read: a row of empty
 ---cells after the first body row is a parse error, a row of dashes (`| - | - |`) is read as the
 ---delimiter row of another table, and an empty cell needs a space (`| a ||`). A tree of the lines
@@ -231,22 +262,22 @@ function M.fill_rows(lines)
   -- `cells` is the number of cells of the line right above.
   local above, delimiter, depth, indent, cells = 0, false, 0, 0, 0
   for index, line in ipairs(lines) do
-    local prefix, text = line:match("^([%s>]*)(.*)$")
-    local _, quotes = prefix:gsub(">", "")
-    if not text:find("|", 1, true) or text:find("^#+%s") then
-      -- A line with no pipe, or a heading: what follows is no row of a table above it.
+    local before, quotes, marked = read_prefix(line)
+    local row = line:sub(#before + 1)
+    local inside = marked == 0 and quotes == depth and #before >= indent
+    if not row:find("|", 1, true) and delimiter and inside and is_plain_row(row) then
+      cells = 1
+    elseif not row:find("|", 1, true) or row:find("^#+%s") then
+      -- What follows is no row of a table above it.
       above, delimiter, indent = 0, false, 0
     else
-      local marker = text:match("^[-*+]%s+") or text:match("^%d+[.)]%s+")
-      if marker or quotes ~= depth or #prefix < indent then
+      if not inside then
         above, delimiter = 0, false
-        indent = marker and #prefix + #marker or 0
-      elseif above == 0 and quotes == 0 and #prefix > 1 then
+        indent = marked
+      elseif above == 0 and quotes == 0 and #before > 1 then
         -- The table may be in a list item that starts above it: its text is indented by 2 at least.
         indent = 2
       end
-      local before = prefix .. (marker or "")
-      local row = line:sub(#before + 1)
       local new = row
       if row:find("^|[|%s]*$") then
         local _, pipes = row:gsub("|", "")
@@ -303,39 +334,19 @@ local function is_split(buf, node, next)
   return line:find("[^%s>]") ~= nil
 end
 
----Whether a parse error touches the rows `first` to `last` (exclusive).
----@param root TSNode root of the `markdown` tree of `buf`
----@param buf integer
----@param first integer 0-based
----@param last integer 0-based, exclusive
----@return boolean
-local function has_error_in(root, buf, first, last)
-  error_query = error_query or vim.treesitter.query.parse("markdown", "(ERROR) @error")
-  return error_query:iter_captures(root, buf, first, last)() ~= nil
-end
-
 ---Whether the tables of `buf` between the rows `first` and `last` (exclusive) may have rows that
----can only be read from the text of fill_rows().
+---can only be read from the text of fill_rows(). A parse error counts wherever it is: what follows it
+---may be misread with no error of its own (a code fence that closes is taken for one that opens).
 ---@param root TSNode root of the `markdown` tree of `buf`
 ---@param buf integer
 ---@param first integer 0-based
 ---@param last integer 0-based, exclusive
 ---@return boolean
 function M.needs_filling(root, buf, first, last)
-  local nodes = M.nodes(root, buf, first, last)
   if root:has_error() then
-    if has_error_in(root, buf, first, last) then
-      return true
-    end
-    for _, node in ipairs(nodes) do
-      -- The error may be far below the rows asked for: the table ends where it starts.
-      local _, _, end_row = node:range()
-      if node:has_error() or has_error_in(root, buf, end_row, end_row + 1) then
-        return true
-      end
-    end
+    return true
   end
-  for _, node in ipairs(nodes) do
+  for _, node in ipairs(M.nodes(root, buf, first, last)) do
     if is_split(buf, node:prev_named_sibling(), node) or is_split(buf, node, node:next_named_sibling()) then
       return true
     end

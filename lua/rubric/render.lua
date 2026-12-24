@@ -375,9 +375,10 @@ local parsing = {}
 local waiting = {}
 
 ---The parsers with a parse that threw since the last render() started: some trees may be missing, or
----be those of the text before an edit.
+---be those of the text before an edit. Weak keys: a parser of get_filled_parser() is dropped at the
+---next edit.
 ---@type table<vim.treesitter.LanguageTree, true>
-local threw = {}
+local threw = setmetatable({}, { __mode = "k" })
 
 ---A parser of the text of a buffer with other text in the table rows tree-sitter cannot read
 ---(tables.fill_rows()).
