@@ -55,6 +55,10 @@ local parsed_generation = {}
 
 local warned = false
 
+---The augroup of the autocommands for every window, created on the first enable().
+---@type integer|nil
+local global_group
+
 ---Whether Neovim's own Markdown conceals are turned off in `buf`. Not in a special buffer
 ---('buftype' set) rendered because of its filetype: the floating windows of LSP hover and of
 ---diagnostics are Markdown scratch buffers whose content is written for those conceals. A buffer
@@ -99,6 +103,9 @@ local function strip_syntax_later(buf)
   end)
 end
 
+---@type fun()
+local check_reveals_when_idle
+
 local function render(buf)
   local state = attached[buf]
   if not state then
@@ -115,6 +122,7 @@ local function render(buf)
     state.reveal = reveal or false
     -- The text is measured now: the parse may have taken a while.
     state.width_env = util.width_env(buf)
+    check_reveals_when_idle()
   end, not owns_conceals(buf, state))
 end
 
@@ -194,7 +202,8 @@ local reveals_pending = false
 ---and draw those where it is another one by then. For a draw that may be made while another window
 ---is the current one for a moment only (`nvim_win_set_buf()`, `nvim_buf_call()`, `win_execute()`):
 ---it takes the cursor of that window for the one that reveals a line, and no event tells when the
----real current window is back.
+---real current window is back. When the code run there waits (`vim.wait()`), this look is made during
+---the wait, too early: check_reveals_when_idle() makes the one after it.
 local function check_reveals_later()
   if reveals_pending then
     return
@@ -208,6 +217,30 @@ local function check_reveals_later()
       end
     end
   end)
+end
+
+local idle_check_pending = false
+
+---Look at the revealed lines once more when Neovim is about to wait for a key, after every draw: any
+---of them may be made while code run in another window (`nvim_win_call()`, `nvim_buf_call()`) waits.
+---SafeState does not come during that wait, so the real current window is back by then. The look
+---itself is scheduled: Neovim may not redraw the screen for marks placed in SafeState. Called when
+---a draw is done, not when it is asked for: a look during a long parse would start another draw in
+---place of the one that waits for it, each time.
+function check_reveals_when_idle()
+  if idle_check_pending then
+    return
+  end
+  idle_check_pending = true
+  vim.api.nvim_create_autocmd("SafeState", {
+    group = global_group,
+    once = true,
+    desc = "rubric.nvim: look at the revealed lines after a draw",
+    callback = function()
+      idle_check_pending = false
+      check_reveals_later()
+    end,
+  })
 end
 
 ---Whether `buf` is rendered.
@@ -466,8 +499,6 @@ local function on_ctrl_o_normal()
     ctrl_o_normal = false
   end)
 end
-
-local global_group
 
 -- Autocommands for every window, created on the first enable().
 local function create_global_autocmds()
