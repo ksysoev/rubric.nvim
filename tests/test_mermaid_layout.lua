@@ -1,7 +1,7 @@
 -- The layout of flowcharts as text and the canvas it draws on (lua/rubric/mermaid/layout.lua,
 -- lua/rubric/mermaid/canvas.lua), and the cache of drawn diagrams (lua/rubric/mermaid/init.lua):
 -- the source of a diagram in, lines of text out. The modules touch no buffer: the cases run in
--- the runner, without a child Neovim.
+-- the runner, without a child Neovim, but for one that watches LuaJIT.
 
 local MiniTest = require("mini.test")
 
@@ -11,6 +11,7 @@ local flowchart = require("rubric.mermaid.flowchart")
 local layout = require("rubric.mermaid.layout")
 local mermaid = require("rubric.mermaid")
 local check = require("tests.mermaid_check")
+local helpers = require("tests.helpers")
 
 local eq = MiniTest.expect.equality
 
@@ -2489,6 +2490,34 @@ T["layout"]["draws the same lines for the same graph"] = function()
   for _ = 1, 5 do
     eq(draw(source):lines(), first)
   end
+end
+
+T["layout"]["is not compiled by LuaJIT on macOS arm64"] = function()
+  -- Compiled, the layout garbled a diagram now and then on Neovim 0.11.7 (issue #72). In a child:
+  -- what LuaJIT compiles depends on what ran before.
+  local child = helpers.new_child()
+  child.setup()
+  local compiled = child.lua([[
+    if not (jit and jit.os == "OSX" and jit.arch == "arm64") then
+      return {}
+    end
+    local compiled = {}
+    jit.attach(function(what, _, func)
+      local source = what == "stop" and debug.getinfo(func, "S").source
+      if source and source:find("rubric/mermaid/", 1, true) and not source:find("init.lua", 1, true) then
+        compiled[vim.fs.basename(source)] = true
+      end
+    end, "trace")
+    local mermaid = require("rubric.mermaid")
+    for _ = 1, 100 do
+      mermaid.reset()
+      assert(mermaid.render("graph TD\nsubgraph S\nA --> B\nend\nA -->|yes| C\nB --> D\nC --> D\nD --> A"))
+    end
+    return vim.tbl_keys(compiled)
+  ]])
+  child.stop()
+  table.sort(compiled)
+  eq(compiled, {})
 end
 
 T["layout"]["reports the boxes it drew, in the order of the nodes"] = function()

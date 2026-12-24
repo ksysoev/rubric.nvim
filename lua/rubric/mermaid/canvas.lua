@@ -12,6 +12,11 @@
 --- Coordinates are 0-based, x to the right and y down. No diagram type is known here: any text
 --- diagram can draw on a canvas.
 
+-- Interpreted on macOS arm64, not compiled by LuaJIT: see lua/rubric/mermaid/layout.lua.
+if jit and jit.os == "OSX" and jit.arch == "arm64" then
+  jit.off(true, true)
+end
+
 local M = {}
 
 ---What a cell belongs to: the border of a box, the text in one, or a line between boxes.

@@ -107,6 +107,8 @@ end
 
 T["reveal"]["shows the cursor line raw in visual mode"] = function()
   open_headings()
+  -- With a block cursor, Neovim before 0.13 leaves the cell under it without the Visual highlight.
+  child.o.guicursor = "v:ver25"
   child.cmd("normal! 1G")
   child.type_keys("V", "j")
   eq(child.fn.mode(), "V")

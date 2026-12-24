@@ -4,6 +4,18 @@
 base: nvim
 name: vim
 globals:
+  # LuaJIT's, which is not in the lua51 base; the Mermaid modules turn its compiler off for
+  # themselves. A Neovim built with PUC Lua may not have it, so it is tested for first.
+  jit.arch:
+    property: read-only
+  jit.os:
+    property: read-only
+  jit.off:
+    args:
+      - type: any
+        required: false
+      - type: bool
+        required: false
   # Private, so the generator skips it; lua/rubric/render.lua calls it in a pcall for a buffer
   # parser outside get_parser()'s cache (0.11 and 0.12).
   vim.treesitter._create_parser:
