@@ -55,6 +55,18 @@ local function shown_on(recorder)
   return shown
 end
 
+---The screen columns `text` takes, whatever the current window: strdisplaywidth() adds 'showbreak'
+---to a text wider than the window. Text with control characters is still left to it (a tab, and
+---its width with 'list'): see `lasting` of a Size.
+---@param text string
+---@return integer
+local function text_width(text)
+  if text:find("%c") then
+    return require("rubric.util").display_width(text)
+  end
+  return vim.api.nvim_strwidth(text)
+end
+
 ---The screen columns `cell` takes as it is shown: its text without what is hidden, with the
 ---glyphs added to it.
 ---@param line string the text of the cell's row
@@ -63,7 +75,7 @@ end
 ---@return integer
 local function displayed_width(line, cell, shown)
   if not shown or cell.col == cell.end_col then
-    return require("rubric.util").display_width(cell.text)
+    return text_width(cell.text)
   end
   local width = 0
   ---@type table<integer, boolean> by byte column
@@ -87,7 +99,7 @@ local function displayed_width(line, cell, shown)
       from = col + 1
     end
   end
-  width = width + require("rubric.util").display_width(table.concat(visible))
+  width = width + text_width(table.concat(visible))
   for _, glyph in ipairs(shown.glyphs) do
     if glyph.col >= cell.col and glyph.col < cell.end_col then
       width = width + glyph.width
@@ -123,6 +135,7 @@ end
 ---@field after integer[] of each cell: the spaces after its content that can be its padding
 ---@field tabbed boolean a cell has a tab in its text
 ---@field linked boolean the row may have a reference link
+---@field lasting boolean the size holds for the next text too: not with a control character in the row, whose width goes by the current window
 
 ---The spaces of `line` between two columns that can be the padding of a cell. Whitespace other
 ---than spaces (a tab) is as wide as its place makes it: none of it can.
@@ -145,12 +158,13 @@ local function size_of(row, line, shown)
   local size = {
     row = row,
     indent = displayed_width(line, before_row, shown),
-    flow = require("rubric.util").display_width(line) + (shown and shown.added or 0),
+    flow = text_width(line) + (shown and shown.added or 0),
     widths = {},
     before = {},
     after = {},
     tabbed = false,
     linked = line:find("[", 1, true) ~= nil,
+    lasting = not line:find("%c"),
   }
   for column, cell in ipairs(row.cells) do
     size.widths[column] = displayed_width(line, cell, shown)
@@ -337,8 +351,9 @@ end
 ---@field flow integer the most screen columns Neovim wraps a row of the table by: its text and what is added to it
 
 ---A table at one `changedtick`: as read, with the sizes of the rows that are known. All cells of the
----other rows are parsed before the table is drawn, unless that takes longer than 'redrawtime'
----(render.lua): the cells left are measured as written then, and again once there are more trees.
+---other rows are parsed before the table is drawn, unless that takes longer than 'redrawtime' or
+---Neovim lost a tree (render.lua). A cell without a tree is measured as written, and again once
+---there are more trees: the size of its row is not known until then.
 ---@class rubric.elements.tables.Reading
 ---@field tbl rubric.tables.Table
 ---@field group string what the sizes of its rows are kept under, see group_of()
@@ -346,7 +361,8 @@ end
 ---@field from integer|nil the first row without a known size; nil when there is none
 ---@field to integer|nil the last one
 ---@field measured rubric.elements.tables.Measured|nil
----@field trees integer|nil the number of inline trees `measured` was made with, when not all were there
+---@field trees integer|nil the number of inline trees `measured` was made with
+---@field complete boolean|nil the `complete` of the context `measured` was made for
 
 ---The sizes of rows, by group and kind (see sizes_key()) and by text.
 ---@alias rubric.elements.tables.Sizes table<string, table<string, rubric.elements.tables.Size>>
@@ -512,8 +528,32 @@ local function reading_of(source, of_buf, node)
   return reading
 end
 
+---Whether every cell of `row` with content has an inline tree. Neovim may have lost the tree of one
+---(render.lua). The delimiter row has none.
+---@param row rubric.tables.Row
+---@param columns integer[]|nil the columns the trees on the row start at, in order
+---@return boolean
+local function is_parsed(row, columns)
+  if row.kind == "delimiter" then
+    return true
+  end
+  local index = 1
+  for _, cell in ipairs(row.cells) do
+    if cell.col < cell.end_col then
+      while columns and columns[index] and columns[index] < cell.from do
+        index = index + 1
+      end
+      -- The tree of a cell may start in the whitespace before its content.
+      if not columns or not columns[index] or columns[index] > cell.col then
+        return false
+      end
+    end
+  end
+  return true
+end
+
 ---The size of each row of a table, by buffer row: the known ones, and the others measured now.
----These are known from then on if all their cells are parsed.
+---Those with all their cells parsed are known from then on.
 ---@param ctx rubric.render.Context
 ---@param of_buf rubric.elements.tables.Kept
 ---@param reading rubric.elements.tables.Reading not one of a broken table
@@ -524,26 +564,34 @@ local function sizes_of(ctx, of_buf, reading, recorder)
   if not recorder or not from or not to then
     return reading.sizes
   end
-  local sizes = ctx.complete and reading.sizes or vim.tbl_extend("force", {}, reading.sizes)
   local lines = vim.api.nvim_buf_get_lines(ctx.buf, from, to + 1, false)
   local shown = shown_on(recorder)
+  ---@type table<integer, rubric.elements.tables.Size>
+  local passing = {}
+  reading.from, reading.to = nil, nil
   for _, row in ipairs(reading.tbl.rows) do
-    if not sizes[row.row] then
+    if not reading.sizes[row.row] then
       local line = lines[row.row - from + 1] or ""
       local size = size_of(row, line, shown[row.row])
-      sizes[row.row] = size
-      if ctx.complete then
+      if ctx.complete and is_parsed(row, recorder.inline_columns[row.row]) then
+        reading.sizes[row.row] = size
         if size.linked and not of_buf.labels then
           of_buf.labels = require("rubric.elements.inline").defined_labels(ctx)
         end
-        keep_size(of_buf, sizes_key(reading.group, row.kind), line, size)
+        if size.lasting then
+          keep_size(of_buf, sizes_key(reading.group, row.kind), line, size)
+        end
+      else
+        passing[row.row] = size
+        reading.from = reading.from or row.row
+        reading.to = row.row
       end
     end
   end
-  if ctx.complete then
-    reading.from, reading.to = nil, nil
+  if not reading.from then
+    return reading.sizes
   end
-  return sizes
+  return vim.tbl_extend("error", passing, reading.sizes)
 end
 
 ---Measure a table from the sizes of its rows: whether it can be drawn at all, how wide its columns
@@ -611,9 +659,13 @@ local function measured_of(ctx, of_buf, reading)
   end
   local recorder = reading.from and reading.to and ctx:recorder(reading.from, reading.to + 1) or nil
   local trees = recorder and #recorder.inline
-  if not measured or ctx.complete or reading.trees ~= trees then
+  if not measured or reading.complete ~= ctx.complete or reading.trees ~= trees then
     measured = measure(ctx, reading.tbl, sizes_of(ctx, of_buf, reading, recorder))
-    reading.measured, reading.trees = measured, trees
+    if reading.from and reading.to and trees then
+      -- The next draw counts the trees of the rows that are left.
+      trees = #ctx:recorder(reading.from, reading.to + 1).inline
+    end
+    reading.measured, reading.trees, reading.complete = measured, trees, ctx.complete
   end
   return measured
 end

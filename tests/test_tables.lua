@@ -688,6 +688,18 @@ T["special buffers"]["get no tables when rendered for their filetype, and get th
   expect_no_errors()
 end
 
+-- How many marks of the current buffer are a table's: its border lines, and what has one of its
+-- highlight groups.
+local function table_marks()
+  local count = 0
+  for _, mark in ipairs(all_marks()) do
+    if mark:find("virt_lines", 1, true) or mark:find("RubricTable", 1, true) then
+      count = count + 1
+    end
+  end
+  return count
+end
+
 T["cache"] = MiniTest.new_set()
 
 -- Draw the current buffer now, as after an edit (which is drawn after a delay).
@@ -964,6 +976,66 @@ T["cache"]["measures the rows with links again when the link definitions change"
   expect_no_errors()
 end
 
+-- Two asynchronous parses at a time (the highlighter's and rubric's) can leave the tree of another
+-- cell in the place of a cell's own.
+T["cache"]["does not keep the size of a row whose cell has the tree of another one"] = function()
+  child.o.wrap = false
+  open_lines({ "| A | B |", "|---|---|", "| [n](http://a.b/c) | x |", "| *y* | z |", "", "text" })
+  local drawn = texts(3)
+  -- Put the tree of `*y*` where that of the link is, or swap the two.
+  local function misplace(swap, lose_region)
+    child.lua(
+      [[
+        local swap, lose_region = ...
+        local inline = vim.treesitter.get_parser(0, "markdown"):children().markdown_inline
+        local trees, link, other = inline:trees(), nil, nil
+        for index, region in pairs(inline:included_regions()) do
+          if region[1][2] == 2 then
+            link = region[1][1] == 2 and index or link
+            other = region[1][1] == 3 and index or other
+          end
+        end
+        trees[link], trees[other] = trees[other], swap and trees[link] or trees[other]
+        if lose_region then
+          inline:included_regions()[link] = inline:included_regions()[other]
+        end
+        require("rubric.elements.tables").forget(vim.api.nvim_get_current_buf())
+      ]],
+      { swap, lose_region or false }
+    )
+    draw_and_wait()
+  end
+  misplace(true)
+  eq(texts(3), drawn)
+  -- The link has no tree: it is measured as written, until it has one again.
+  misplace(false)
+  eq(vim.deep_equal(texts(3), drawn), false)
+  child.lua([[require("rubric.render").invalidate(vim.api.nvim_get_current_buf())]])
+  draw_and_wait()
+  eq(texts(3), drawn)
+  -- The region of the link is lost with its tree.
+  misplace(false, true)
+  eq(vim.deep_equal(texts(3), drawn), false)
+  child.lua([[require("rubric.render").invalidate(vim.api.nvim_get_current_buf())]])
+  draw_and_wait()
+  eq(texts(3), drawn)
+  child.api.nvim_buf_set_lines(0, 5, 6, false, { "other" })
+  draw_and_wait()
+  eq(texts(3), drawn)
+  expect_no_errors()
+end
+
+T["wrap"]["does not count 'showbreak' in a row wider than the window it was measured in"] = function()
+  child.o.columns = 60
+  child.o.showbreak = ">>>>>>>>"
+  open_lines({ "| a | b |", "|---|---|", "| [link](http://" .. ("x"):rep(80) .. ") | c |", "", "text" })
+  eq(table_marks(), 0)
+  child.o.columns = 107
+  draw_and_wait()
+  eq(table_marks() > 0, true)
+  expect_no_errors()
+end
+
 T["cache"]["draws after any edit what it draws from the start"] = function()
   child.o.wrap = false
   child.o.columns = 80
@@ -1061,18 +1133,6 @@ T["options"]["parse only the rows near the window with tables off"] = function()
   setup({ tables = { enabled = true } })
   helpers.wait(child, "_G.last >= 300")
   expect_no_errors()
-end
-
--- How many marks of the current buffer are a table's: its border lines, and what has one of its
--- highlight groups.
-local function table_marks()
-  local count = 0
-  for _, mark in ipairs(all_marks()) do
-    if mark:find("virt_lines", 1, true) or mark:find("RubricTable", 1, true) then
-      count = count + 1
-    end
-  end
-  return count
 end
 
 T["malformed"]["leaves a table whose later rows are a parse error as text"] = function()
