@@ -1,8 +1,8 @@
 ---@brief The drawing core: parse the visible part of a buffer and draw its elements as extmarks.
 --- Only the lines each window shows, plus MARGIN lines around them, are drawn. The inline elements
 --- of these lines are parsed, and of the rows not measured yet of a table that reaches into them.
---- Parsing is
---- asynchronous (LanguageTree:parse() with a callback), so a large file does not block the UI.
+--- Parsing is asynchronous (LanguageTree:parse() with a callback), so a large file does not block
+--- the UI.
 --- The cursor line of the current window gets no marks at all: it shows its original text.
 --- Elements live in lua/rubric/elements/ and draw through a rubric.render.Context.
 
@@ -59,7 +59,7 @@ end
 ---@field root TSNode root of the `markdown` tree
 ---@field inline TSNode[] roots of the `markdown_inline` trees that touch the rows to draw, in buffer order
 ---@field inline_parser vim.treesitter.LanguageTree|nil the `markdown_inline` parser, with the trees parsed so far
----@field complete boolean every row the elements asked for is parsed: false when that took longer than 'redrawtime'
+---@field complete boolean every row the elements asked for is parsed: false when that took longer than 'redrawtime' or threw
 ---@field first integer first row to draw, 0-based
 ---@field last integer row after the last one to draw, 0-based exclusive
 ---@field reveal integer|nil row that shows its original text
@@ -374,6 +374,11 @@ local parsing = {}
 ---@type table<vim.treesitter.LanguageTree, fun()>
 local waiting = {}
 
+---The parsers with a parse that threw since the last render() started: some trees may be missing, or
+---be those of the text before an edit.
+---@type table<vim.treesitter.LanguageTree, true>
+local threw = {}
+
 ---Drop rubric's own parser of `buf`: it follows the text no more. A parse that runs on it may never
 ---end.
 ---@param buf integer
@@ -383,6 +388,7 @@ local function drop_parser(buf)
     own_parsers[buf] = nil
     parsing[parser] = nil
     waiting[parser] = nil
+    threw[parser] = nil
   end
 end
 
@@ -403,6 +409,7 @@ local function catch_errors(buf, parser)
     if ok then
       return trees, finished
     end
+    threw[parser] = true
     if not reported then
       reported = true
       require("rubric.log").warn("render: parsing buffer %d failed: %s", buf, tostring(trees))
@@ -599,9 +606,10 @@ local function span_with_tables(buf, root, ranges, keeps_conceals)
 end
 
 ---Parse the visible part of `buf`, and the rows not measured yet of the tables in it, and draw the
----visible part. The blocks are parsed first: they tell how far the tables reach. `on_done`, if given, is called
----with the revealed row once the marks are drawn: at once when the tree is up to date, later
----otherwise. An error while drawing is caught and reported once, and `on_done` is still called.
+---visible part. The blocks are parsed first: they tell how far the tables reach. `on_done`, if
+---given, is called with the revealed row once the marks are drawn: at once when the tree is up to
+---date, later otherwise. An error while drawing is caught and reported once, and `on_done` is still
+---called.
 ---A call made while an earlier one of the same buffer still parses takes its place: the earlier one
 ---neither draws nor calls its `on_done`, and the call starts when the parse that runs has ended.
 ---@param buf integer
@@ -639,7 +647,8 @@ function M.render(buf, is_current, on_done, keeps_conceals)
     -- Ranges and the cursor are read now: they may have moved while the parse ran.
     local tree = parser:trees()[1]
     if tree then
-      local ok, err = pcall(draw, buf, parser, tree, M.ranges(buf), M.reveal_row(buf), keeps_conceals, complete)
+      local ok, err =
+        pcall(draw, buf, parser, tree, M.ranges(buf), M.reveal_row(buf), keeps_conceals, complete and not threw[parser])
       if not ok then
         warn_draw_error("the buffer", err)
       end
@@ -707,6 +716,7 @@ function M.render(buf, is_current, on_done, keeps_conceals)
       waiting[parser] = start
       return
     end
+    threw[parser] = nil
     parse_rows(nil, function(err)
       if err then
         -- E.g. "TIMEOUT" past 'redrawtime'. Keep the marks drawn before, and report the attempt

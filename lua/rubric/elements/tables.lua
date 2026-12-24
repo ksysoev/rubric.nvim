@@ -528,8 +528,7 @@ local function reading_of(source, of_buf, node)
   return reading
 end
 
----Whether every cell of `row` with content has an inline tree. A parse that throws ends without
----the trees it did not get to (render.lua). The delimiter row has none.
+---Whether every cell of `row` with content has an inline tree. The delimiter row has none.
 ---@param row rubric.tables.Row
 ---@param columns integer[]|nil the columns the trees on the row start at, in order
 ---@return boolean

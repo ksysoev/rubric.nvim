@@ -1007,6 +1007,40 @@ T["cache"]["does not keep the size of a row with a cell that has no tree"] = fun
   expect_no_errors()
 end
 
+T["cache"]["does not keep the size of a row measured after a parse that threw"] = function()
+  child.o.wrap = false
+  child.lua([[
+    local tables = require("rubric.elements.tables")
+    local render = tables.render
+    tables.render = function(ctx)
+      _G.inline_parser = ctx.inline_parser
+      return render(ctx)
+    end
+  ]])
+  open_lines({ "| A | B |", "|---|---|", "| x*y*zzzzzzzzzz | c |", "| w | z |", "", "text" })
+  -- The cell keeps the tree of its old text while the parse of the new one throws.
+  child.lua([[
+    local parser = _G.inline_parser
+    local parse_regions = parser._parse_regions
+    parser._parse_regions = function()
+      _G.thrown = (_G.thrown or 0) + 1
+      error("no parse")
+    end
+    _G.repair = function()
+      parser._parse_regions = parse_regions
+    end
+  ]])
+  child.api.nvim_buf_set_lines(0, 2, 3, false, { "| [n](http://abc.de) | c |" })
+  draw_and_wait()
+  eq(child.lua_get("_G.thrown > 0"), true)
+  child.lua("_G.repair()")
+  child.api.nvim_buf_set_lines(0, 5, 6, false, { "other" })
+  draw_and_wait()
+  -- The column is as wide as `↗ n`.
+  eq(screen_rows(2, 4), { "├─────┼───┤", "│ ↗ n │ c │", "│ w   │ z │" })
+  expect_no_errors()
+end
+
 T["wrap"]["does not count 'showbreak' in a row wider than the window it was measured in"] = function()
   child.o.columns = 60
   child.o.showbreak = ">>>>>>>>"
