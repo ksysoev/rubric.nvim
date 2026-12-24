@@ -346,8 +346,8 @@ end
 ---A window opened, or given another buffer, without autocommands (`nvim_open_win()` with
 ---`noautocmd`, as preview windows are, or `:noautocmd buffer`) has no event that sets its options.
 ---It is noticed when Neovim draws it; an option cannot be set while Neovim draws, so that is
----scheduled. In a special buffer rendered because of its filetype, the options the plugin that
----owns the window set before that are kept, as on_filetype() does.
+---scheduled. In a special buffer rendered because of its filetype, a window whose 'conceallevel'
+---the plugin that owns it set before that is left alone, as on_filetype() does.
 ---@param win integer
 ---@param buf integer
 ---@param state rubric.attach.State
@@ -365,7 +365,7 @@ local function watch_windows(win, buf, state)
     for _, other in ipairs(vim.fn.win_findbuf(buf)) do
       if not winopts.is_announced(other) then
         inherit_winopts(other)
-        winopts.apply(other, not owns_conceals(buf, state))
+        winopts.apply_unannounced(other, not owns_conceals(buf, state))
         winopts.shown(other, buf)
       end
     end

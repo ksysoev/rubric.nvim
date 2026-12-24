@@ -820,6 +820,29 @@ unannounced["are rubric's in a window that gets the buffer that way"] = function
   eq(winopts(), { 1, "n" })
 end
 
+unannounced["are the user's after disable in a window that showed another rendered buffer"] = function()
+  child.lua([[require("rubric").setup({ enabled = false })]])
+  child.cmd("edit tests/fixtures/basic.md")
+  child.cmd("setlocal conceallevel=1 concealcursor=n")
+  local first = child.api.nvim_get_current_buf()
+  child.cmd("edit " .. HEADINGS)
+  child.cmd("setlocal conceallevel=3 concealcursor=nc")
+  child.cmd("Rubric enable")
+  local second = child.api.nvim_get_current_buf()
+  child.lua("require('rubric.attach').enable(...)", { first })
+  child.cmd("noautocmd buffer " .. first)
+  draw()
+  eq(winopts(), { 2, "v" })
+  child.cmd("noautocmd buffer " .. second)
+  draw()
+  child.cmd("Rubric disable")
+  eq(winopts(), { 3, "nc" })
+  child.cmd("noautocmd buffer " .. first)
+  draw()
+  child.cmd("Rubric disable")
+  eq(winopts(), { 1, "n" })
+end
+
 unannounced["are left alone on a buffer that is not rendered"] = function()
   open_headings()
   local win = open_unentered(child.api.nvim_create_buf(false, true), without_autocommands(FLOAT))
@@ -835,15 +858,16 @@ unannounced["are set only once"] = function()
   eq(winopts_of(win), { 3, "v" })
 end
 
-unannounced["are kept on a special buffer where the plugin set them"] = MiniTest.new_set({
-  -- The options the plugin sets, and those the window has then.
+unannounced["are kept on a special buffer where the plugin set 'conceallevel'"] = MiniTest.new_set({
+  -- The options the plugin sets, and those the window has then (the user's global ones are 1, "").
   parametrize = {
     { {}, { 2, "v" } },
-    { { conceallevel = 3 }, { 3, "v" } },
+    { { conceallevel = 3 }, { 3, "" } },
     { { conceallevel = 3, concealcursor = "nvic" }, { 3, "nvic" } },
   },
 }, {
   test = function(options, expected)
+    child.cmd("set conceallevel=1")
     open_headings()
     local win = child.lua(
       [[
