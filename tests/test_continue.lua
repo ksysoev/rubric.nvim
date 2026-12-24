@@ -1303,6 +1303,26 @@ T["wrapped items"]["o and O go below and above the whole item, from any of its l
       { "- a", " ===", "- x" },
       { "- x", "- a", " ===" },
     },
+    {
+      { "- 1. a", "     b", "  ---" },
+      { 1, 2 },
+      { "- 1. a", "     b", "- x", "  ---" },
+      { "- x", "- 1. a", "     b", "  ---" },
+    },
+    -- The text may start below the marker or a heading.
+    {
+      { "- ", "  bbbb", "  1984. was" },
+      { 1, 3 },
+      { "- ", "  bbbb", "  1984. was", "- x" },
+      { "- x", "- ", "  bbbb", "  1984. was" },
+    },
+    -- A formula on one line is text.
+    {
+      { "- $$x$$ is", "  $$y$$ holds", "  for z" },
+      { 1, 3 },
+      { "- $$x$$ is", "  $$y$$ holds", "  for z", "- x" },
+      { "- x", "- $$x$$ is", "  $$y$$ holds", "  for z" },
+    },
     -- A number that does start an item: one of a list, and one with too little indentation.
     {
       { "- a", "  1. b", "  2. c", "     cc" },

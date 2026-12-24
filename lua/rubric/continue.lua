@@ -340,7 +340,8 @@ end
 ---@param text string the line without its indentation and the markers before it
 ---@return boolean
 local function is_verbatim(text)
-  return is_html_block(text) or text:sub(1, 2) == "$$"
+  -- `$$x$$ is` on one line is a formula in the text.
+  return is_html_block(text) or (text:sub(1, 2) == "$$" and not text:find("$$", 3, true))
 end
 
 ---Whether a line with `text` goes on the text of the item above it, as a line that was wrapped. A
@@ -589,8 +590,17 @@ local function text_end(buf, row, item)
     return row
   end
   local content = content_col(item, item.digits)
-  local own_item = parse(own_text)
-  local numbers = has_paragraph(own_text) and not (own_item and own_item.list)
+  -- The text belongs to the innermost item on the line (`- 1. a`).
+  local nested = false
+  local inner_text = own_text
+  local inner = not item.task and parse((" "):rep(content) .. inner_text) or nil
+  while inner and inner.list and inner.quote == 0 do
+    nested = true
+    content = content_col(inner, inner.digits)
+    inner_text = inner_text:sub(inner.text_col - inner.indent + 1)
+    inner = not inner.task and parse((" "):rep(content) .. inner_text) or nil
+  end
+  local paragraph = has_paragraph(own_text)
   local last = row
   local line = line_at(buf, last + 1)
   while line do
@@ -607,9 +617,10 @@ local function text_end(buf, row, item)
     elseif text:find("^[|: \t-]+$") and text:find("|", 1, true) and text:find("-", 1, true) then
       -- The delimiter row of a table: the line above it is the header.
       return math.max(row, last - 1)
-    elseif not is_wrapped(text, numbers and inside) then
+    elseif not is_wrapped(text, paragraph and inside and not nested) then
       break
     end
+    paragraph = true
     last = last + 1
     line = line_at(buf, last + 1)
   end
