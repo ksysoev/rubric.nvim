@@ -270,6 +270,22 @@ T["window"]["shows every row with folds set for all windows"] = function()
   end
 end
 
+T["window"]["leaves the cursor of the source alone with windows bound to each other"] = function()
+  local text = { "```mermaid", "graph TD", "A --> B --> C --> D", "```" }
+  for index = 1, 40 do
+    text[#text + 1] = "Line " .. index
+  end
+  buffer(text, 3)
+  child.cmd("set scrollbind cursorbind")
+  local win = child.api.nvim_get_current_win()
+  child.cmd("Rubric mermaid")
+  child.type_keys("15j")
+  eq(child.api.nvim_win_get_cursor(0)[1], 16)
+  eq(child.api.nvim_win_get_cursor(win), { 3, 0 })
+  child.type_keys("q")
+  eq(child.api.nvim_win_get_cursor(win), { 3, 0 })
+end
+
 T["window"]["stays within the editor when it is resized"] = function()
   screen(30, 80)
   helpers.edit(child, TD)

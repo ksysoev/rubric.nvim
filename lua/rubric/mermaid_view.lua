@@ -118,9 +118,10 @@ function M.open()
     config.border = "rounded"
   end
   local win = vim.api.nvim_open_win(buf, true, config)
-  -- Not part of the minimal style. With the user's folds ('foldmethod' set to "indent"), rows would be
-  -- hidden.
-  for name, value in pairs({ wrap = false, foldenable = false }) do
+  -- What the minimal style leaves to the user's `:set`: folds ('foldmethod' set to "indent") would
+  -- hide rows, and a bound window would move the cursor of the source with its own.
+  local options = { wrap = false, foldenable = false, scrollbind = false, cursorbind = false }
+  for name, value in pairs(options) do
     vim.api.nvim_set_option_value(name, value, { scope = "local", win = win })
   end
   vim.keymap.set("n", "q", function()
