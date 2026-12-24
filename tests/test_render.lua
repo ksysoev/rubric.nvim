@@ -701,28 +701,24 @@ T["draws a file whose code block language is broken"] = function()
   eq(helpers.notifications(child), {})
 end
 
-T["draws again after a parse that never ended"] = function()
+T["draws again after an error in a later step of a parse"] = function()
   open_links()
+  -- The next parse of inline elements stops once, and throws when it goes on.
   child.lua([[
     local LanguageTree = require("vim.treesitter.languagetree")
-    local parse = LanguageTree.parse
-    LanguageTree.parse = function(self, range, on_parse)
-      if not on_parse then
-        return parse(self, range)
+    local parse_regions = LanguageTree._parse_regions
+    LanguageTree._parse_regions = function(self, range, state)
+      if self:lang() ~= "markdown_inline" or not range then
+        return parse_regions(self, range, state)
       end
-      LanguageTree.parse = parse
+      LanguageTree._parse_regions = parse_regions
+      coroutine.yield(self:trees(), false)
+      _G.thrown = true
+      error("broken")
     end
   ]])
   child.cmd("normal! G")
-  child.lua("vim.wait(100)")
-  eq(child.lua_get(has_marks_on(0, 590)), false)
-  -- Long after.
-  child.lua([[
-    local now = vim.uv.now
-    vim.uv.now = function()
-      return now() + 60000
-    end
-  ]])
+  helpers.wait(child, "_G.thrown")
   child.cmd("normal! k")
   helpers.wait(child, has_marks_on(0, 590))
   eq(rows_with_other_marks(490, 597), {})

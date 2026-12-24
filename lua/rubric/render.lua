@@ -371,10 +371,9 @@ local INJECTIONS = {
   markdown_inline = "",
 }
 
----The parsers an asynchronous parse runs on, with the time it started (ms), and the start of the last
----render() that waits for it to end. Two parses at a time on one parser would mix up their trees: see
----get_parser().
----@type table<vim.treesitter.LanguageTree, integer>
+---The parsers an asynchronous parse runs on, and the start of the last render() that waits for it to
+---end. Two parses at a time on one parser would mix up their trees: see get_parser().
+---@type table<vim.treesitter.LanguageTree, true>
 local parsing = {}
 ---@type table<vim.treesitter.LanguageTree, fun()>
 local waiting = {}
@@ -391,14 +390,28 @@ local function drop_parser(buf)
   end
 end
 
----Drop rubric's own parser of `buf` when the parse that runs on it must be dead. Neovim gives a parse up
----after 'redrawtime' of work and tells so, but an error in a later step of it is told to nobody: the
----renders would wait for its end for ever.
+---Make a parse of `parser` that throws end with the trees made so far. An asynchronous parse runs in
+---steps, and Neovim tells nobody of an error in a later one: the renders would wait for its end for
+---ever. LanguageTree:_parse() is what each step runs; it is private: without it nothing is caught.
 ---@param buf integer
-local function drop_dead_parser(buf)
-  local started = parsing[own_parsers[buf] or false]
-  if started and vim.uv.now() - started > math.max(5000, 3 * vim.o.redrawtime) then
-    drop_parser(buf)
+---@param parser table a vim.treesitter.LanguageTree
+local function catch_errors(buf, parser)
+  local parse = parser._parse
+  if type(parse) ~= "function" then
+    return
+  end
+  local reported = false
+  parser._parse = function(self, ...)
+    -- LuaJIT lets a step be suspended inside a pcall.
+    local ok, trees, finished = pcall(parse, self, ...)
+    if ok then
+      return trees, finished
+    end
+    if not reported then
+      reported = true
+      require("rubric.log").warn("render: parsing buffer %d failed: %s", buf, tostring(trees))
+    end
+    return self:trees(), true
   end
 end
 
@@ -424,6 +437,7 @@ local function get_parser(buf)
       return nil
     end
     own_parsers[buf] = parser
+    catch_errors(buf, parser)
     -- The buffer may be unloaded without a BufUnload event.
     parser:register_cbs({
       on_detach = function()
@@ -534,7 +548,7 @@ local function parse(parser, rows, on_parsed)
       vim.schedule(start)
     end
   end
-  parsing[parser] = vim.uv.now()
+  parsing[parser] = true
   local ok, parse_err = pcall(parser.parse, parser, rows, function(err, trees)
     ended(not trees and (err or "no tree") or err)
   end)
@@ -602,7 +616,6 @@ function M.render(buf, is_current, on_done, keeps_conceals)
   if #M.ranges(buf) == 0 then
     return
   end
-  drop_dead_parser(buf)
   local parser = get_parser(buf)
   if not parser then
     return
