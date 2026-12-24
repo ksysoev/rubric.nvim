@@ -125,21 +125,57 @@ shows as
       └─────┘
 ```
 
-- Supported so far: `flowchart` and `graph` diagrams in the directions `TD`, `TB`, `BT`, `LR` and `RL`; rectangular
-  nodes (`A`, `A[Text]`, `A["Text"]`, with `<br>` for a new line); `-->` links, chained (`A --> B --> C`) or one per
-  statement, cycles included; `;` between statements and `%%` comment lines.
+and a label goes on the line of its link, `A{Ready?} -->|Yes| B[Ship]` and `A -- No --> C[Wait]` from left to right:
+
+```text
+                     ┌──────┐
+           ┌─ Yes ──►│ Ship │
+╱────────╲ │         └──────┘
+< Ready? >─┤
+╲────────╱ │         ┌──────┐
+           └─ No ───►│ Wait │
+                     └──────┘
+```
+
+and a subgraph is a frame around its boxes, which a link to or from the subgraph ends at: `subgraph S [Build]` holding
+`B[Compile] --> C[Test]`, with `A[Start] --> S` and `S --> D[Ship]`, from left to right:
+
+```text
+            ┌─ Build ────────────────┐
+            │                        │
+┌───────┐   │ ┌─────────┐   ┌──────┐ │   ┌──────┐
+│ Start ├──►│ │ Compile ├──►│ Test │ ├──►│ Ship │
+└───────┘   │ └─────────┘   └──────┘ │   └──────┘
+            │                        │
+            └────────────────────────┘
+```
+
+- Supported so far: `flowchart` and `graph` diagrams in the directions `TD`, `TB`, `BT`, `LR` and `RL`; nodes as
+  rectangles (`A`, `A[Text]`), rounded boxes `A(Text)`, stadiums `A([Text])`, subroutines `A[[Text]]`, cylinders
+  `A[(Text)]`, circles `A((Text))`, rhombi `A{Text}` and hexagons `A{{Text}}`, with quoted text (`A["a (b) | c"]`),
+  entity codes (`#quot;`, `#9829;`) and `<br>` for a new line; links chained (`A --> B --> C`) or one per statement,
+  cycles included, of each kind: `-->`, dotted `-.->` (`┆`), thick `==>` (`┃`), without a head (`---`, `-.-`, `===`),
+  with a circle or a cross (`--o`, `--x`), with heads at both ends (`<-->`, `o--o`, `x--x`), and longer (`--->`,
+  `-..->`), which span more ranks; labels on links (`-->|text|`, `-- text -->`, `-. text .->`, `== text ==>`), drawn
+  on the line in a rank of their own, clear of the boxes and the other lines; `&` between nodes (`A & B --> C & D`);
+  subgraphs (`subgraph id [Title]`, `subgraph "Title"`, … `end`), nested or not, drawn as titled frames around
+  exactly their nodes, with links to and from them, which end at the frames; `;` between statements and `%%` comment lines. `style`, `classDef`, `class`, `linkStyle`, `click` and `:::class` are read and left out: colors are not
+  applied.
 - With the cursor anywhere in the block, the whole block shows its source, as a code block. The diagram is virtual
   text on the lines of the block (and below its last line, when the diagram is taller than the block): the buffer is
   not changed, and the diagram is not searched or yanked.
 - Anything else stays a code block, with a short reason in place of the language label, such as
-  `mermaid: line 3: edge labels are not supported yet`: other diagram types, other node shapes, edge labels, other
-  kinds of link, subgraphs, styles, `&`, self-loops, and a block that does not parse. The reason is written to the
-  log too. Nothing is ever drawn from a part of a diagram.
+  `mermaid: line 3: invisible links are not supported yet`: other diagram types, `direction` (also in a subgraph),
+  other node shapes (`A>Text]`, `A[/Text/]`, `A@{ … }`, …), invisible links (`~~~`), edge ids, markdown strings, front
+  matter, self-loops, two links of different kinds between the same nodes, links between a subgraph and its own
+  nodes or a link to a subgraph whose other end can only be beside its frame, empty subgraphs, and a block that does
+  not parse. The
+  reason is written to the log too. Nothing is ever drawn from a part of a diagram.
 - A diagram wider than the window stays a code block while the window wraps its lines; with `nowrap` it is drawn,
   and scrolls sideways with the text. Neovim wraps a line by its hidden text too, so with `wrap` each row of the
   diagram must fit the window together with the source line it stands on.
-- A diagram of more than 100 nodes or 100 edges stays a code block (`mermaid: too large to draw (…)`): it is laid
-  out while the editor waits.
+- A diagram of more than 100 nodes, 100 edges or 50 subgraphs, or whose long links (`---->`) together cross more than
+  100 ranks, stays a code block (`mermaid: too large to draw (…)`): it is laid out while the editor waits.
 - Diagrams need box-drawing characters that are one cell wide: with `ambiwidth=double` (or a `setcellwidths()` that
   widens them) the blocks stay code blocks, with the reason `mermaid: needs single-width box characters`.
 - Where two lines cross, one passes over the other (`─│─`); a `┼` is a junction of one line.
