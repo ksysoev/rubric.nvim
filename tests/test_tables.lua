@@ -774,22 +774,100 @@ T["cache"]["does not read and measure a table again while nothing it was measure
   expect_no_errors()
 end
 
-T["cache"]["measures again when more of a long table is parsed"] = function()
-  -- The cells of the rows far below the window are not parsed, and count as written: the link of
-  -- row 140 with its URL, 30 columns, when the file is opened at its top.
+-- The lines of a table of 300 rows with two links far down, one in each column: each is 31 columns
+-- wide as written, and narrower than the column as shown.
+local function long_table()
   local lines = { "| Name | Qty |", "|---|---|" }
-  for index = 1, 150 do
-    lines[#lines + 1] = ("| n%d | %d |"):format(index, index)
+  for index = 3, 300 do
+    lines[index] = ("| n%d | %d |"):format(index, index)
   end
-  lines[140] = "| [n](https://example.com/page) | 0 |"
-  -- With the cursor on the last line the link is parsed, and counts as shown: `| n48 | 48 |` is
-  -- padded to `n100`, not to the link as written (26 spaces).
-  open_lines(lines)
-  helpers.wait(
-    child,
-    "#vim.api.nvim_buf_get_extmarks(0, vim.api.nvim_get_namespaces().rubric, { 139, 0 }, { 139, -1 }, {}) > 0"
-  )
-  eq(texts(49), { "5 text [ ]", "10 text [ ]" })
+  lines[258] = "| [n](https://example.com/a/page) | 0 |"
+  lines[259] = "| n | [0](https://example.com/a/page) |"
+  return lines
+end
+
+local WAIT_MARKS =
+  "#vim.api.nvim_buf_get_extmarks(0, vim.api.nvim_get_namespaces().rubric, { %d, 0 }, { %d, -1 }, {}) > 0"
+
+-- Open the long table with the cursor at its top.
+local function open_long_table()
+  local path = child.lua_get("vim.fn.tempname() .. '.md'")
+  child.fn.writefile(long_table(), path)
+  helpers.edit(child, path)
+end
+
+T["width"]["of a long table does not change with the rows the window shows"] = function()
+  child.o.wrap = false
+  open_long_table()
+  helpers.wait(child, WAIT_MARKS:format(3, 3))
+  local top = marks(3)
+  eq(#top > 0, true)
+  child.cmd("normal! G")
+  helpers.wait(child, WAIT_MARKS:format(297, 297))
+  -- Only the rows near the window are drawn.
+  eq(marks(3), {})
+  child.cmd("normal! gg")
+  helpers.wait(child, WAIT_MARKS:format(3, 3))
+  eq(marks(3), top)
+  -- `n4` is padded to `Name` or `n100`, not to the link as written.
+  eq(texts(3)[1], "4 text [  ]")
+  expect_no_errors()
+end
+
+T["wrap"]["draws a long table that fits, wherever the window is"] = function()
+  -- With the links as written the table is 69 columns wide, more than the 50 of the window.
+  child.o.wrap = true
+  open_long_table()
+  for _, move in ipairs({ { "gg", 3 }, { "G", 297 }, { "gg", 3 } }) do
+    child.cmd("normal! " .. move[1])
+    helpers.wait(child, WAIT_MARKS:format(move[2], move[2]))
+    eq(#marks(move[2]) > 0, true)
+  end
+  expect_no_errors()
+end
+
+T["cache"]["draws a table that takes too long to parse, and measures it again once it is parsed"] = function()
+  child.o.wrap = false
+  -- Parsing more than the rows near the window fails, as past 'redrawtime'.
+  child.lua([[
+    local LanguageTree = require("vim.treesitter.languagetree")
+    _G.parse = LanguageTree.parse
+    LanguageTree.parse = function(self, range, on_parse)
+      if on_parse and type(range) == "table" and type(range[2]) == "number" and range[2] > 200 then
+        return on_parse("TIMEOUT")
+      end
+      return _G.parse(self, range, on_parse)
+    end
+  ]])
+  open_long_table()
+  helpers.wait(child, WAIT_MARKS:format(3, 3))
+  -- Row 258 counts as written.
+  eq(texts(3)[1], ("4 text [%s]"):format((" "):rep(#"[n](https://example.com/a/page)" - #"n4")))
+  child.lua([[require("vim.treesitter.languagetree").parse = _G.parse]])
+  child.cmd("normal! 2G")
+  helpers.wait(child, WAIT_MARKS:format(0, 0))
+  eq(texts(3)[1], "4 text [  ]")
+  expect_no_errors()
+end
+
+T["options"]["parse only the rows near the window with tables off"] = function()
+  child.lua([[
+    local LanguageTree = require("vim.treesitter.languagetree")
+    local parse = LanguageTree.parse
+    _G.last = 0
+    LanguageTree.parse = function(self, range, on_parse)
+      if on_parse and type(range) == "table" and type(range[2]) == "number" then
+        _G.last = math.max(_G.last, range[2])
+      end
+      return parse(self, range, on_parse)
+    end
+  ]])
+  setup({ tables = { enabled = false } })
+  open_long_table()
+  helpers.wait(child, "_G.last > 0")
+  eq(child.lua_get("_G.last") < 200, true)
+  setup({ tables = { enabled = true } })
+  helpers.wait(child, "_G.last >= 300")
   expect_no_errors()
 end
 

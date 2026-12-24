@@ -26,7 +26,7 @@ local M = {}
 local ON_ROWS = { "rubric.elements.lists", "rubric.elements.quotes", "rubric.elements.inline" }
 
 ---What the other elements would show on the rows a recorder is for, by row, were none of them
----the cursor's. Cells without an inline tree (far from every window) have nothing.
+---the cursor's. Cells without an inline tree (see signature_of()) have nothing.
 ---@param recorder rubric.render.Recorder
 ---@return table<integer, rubric.elements.tables.Shown>
 local function shown_on(recorder)
@@ -290,8 +290,9 @@ local function kept_tables(ctx)
   return of_buf.tables
 end
 
----Which inline trees a recorder has: more of a long table's cells are parsed as the window
----moves, and a cell is measured as written until then.
+---Which inline trees a recorder has. All cells of a table are parsed before it is drawn, unless
+---that takes longer than 'redrawtime' (render.lua): the cells left are measured as written then,
+---and again once they are parsed.
 ---@param recorder rubric.render.Recorder
 ---@return string
 local function signature_of(recorder)
@@ -472,6 +473,25 @@ local function draw(ctx)
       render_table(ctx, measured, limit)
     end
   end
+end
+
+---The rows whose inline elements must be parsed to draw the rows `first` to `last` (exclusive):
+---these, and all rows of each table that reaches into them. The width of a column goes by the
+---cells of every row, however far from the windows.
+---@param root TSNode root of the `markdown` tree of `buf`
+---@param buf integer
+---@param first integer 0-based
+---@param last integer 0-based, exclusive
+---@return integer first
+---@return integer last exclusive
+function M.widen(root, buf, first, last)
+  local from, to = first, last
+  for _, node in ipairs(require("rubric.tables").nodes(root, buf, first, last)) do
+    local start_row, _, end_row, end_col = node:range()
+    from = math.min(from, start_row)
+    to = math.max(to, end_col > 0 and end_row + 1 or end_row)
+  end
+  return from, to
 end
 
 ---Draw the tables that have a row between `ctx.first` and `ctx.last`. None in a buffer that

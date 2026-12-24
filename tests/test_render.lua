@@ -50,6 +50,32 @@ T["highlights setext headings"] = function()
   end
 end
 
+T["highlights a setext heading up to its underline"] = MiniTest.new_set({
+  parametrize = {
+    { "in a quote", { "> Quote", "> ---", "> more text" }, "RubricH2", { 0, 1 } },
+    { "in a list item", { "- Item", "  ===", "  next para" }, "RubricH1", { 0, 1 } },
+    { "in a nested quote", { "> > Quote", "> > ===", "> next" }, "RubricH1", { 0, 1 } },
+    { "in a list in a quote", { "> - Two", ">   lines", ">   ---", ">   next" }, "RubricH2", { 0, 1, 2 } },
+    { "in a quote at the end of the file", { "> Quote", "> ---" }, "RubricH2", { 0, 1 } },
+    { "outside a container", { "Text", "===", "next" }, "RubricH1", { 0, 1 } },
+  },
+})
+
+T["highlights a setext heading up to its underline"]["when it is"] = function(_, lines, group, expected)
+  -- The cursor stays on a blank line above the text, so that no line of it is shown raw.
+  child.api.nvim_buf_set_lines(0, 1, -1, false, lines)
+  child.cmd("set filetype=markdown")
+  local rows = {}
+  for row = 0, #lines - 1 do
+    for _, mark in ipairs(helpers.marks_on(child, row + 1)) do
+      if mark.hl_group == group then
+        rows[#rows + 1] = row
+      end
+    end
+  end
+  eq(rows, expected)
+end
+
 T["links the highlight groups to the heading groups"] = function()
   open_headings()
   for level = 1, 6 do
@@ -139,6 +165,105 @@ T["reveal"]["is the cursor line after the buffer comes back to its window"] = fu
   eq(child.fn.bufname(), HEADINGS)
   eq(child.fn.line("."), 7)
   eq(helpers.mark_rows(child), ALL_ROWS)
+end
+
+-- Two rendered files, each in a window: `win` is the current one with the cursor on row 2, `other`
+-- is not and has its cursor on row 4. Rows 0, 2 and 4 are headings.
+---@return { win: integer, buf: integer, other: integer, other_buf: integer }
+local function open_two_files()
+  local ids = child.lua([[
+    local function edit(row)
+      local path = vim.fn.tempname() .. ".md"
+      vim.fn.writefile({ "# One", "", "## Two", "", "### Three" }, path)
+      vim.cmd.edit(path)
+      vim.api.nvim_win_set_cursor(0, { row + 1, 0 })
+      return vim.api.nvim_get_current_win(), vim.api.nvim_get_current_buf()
+    end
+    local other, other_buf = edit(4)
+    vim.cmd.new()
+    local win, buf = edit(2)
+    return { win = win, buf = buf, other = other, other_buf = other_buf }
+  ]])
+  child.lua("vim.wait(50)")
+  eq(helpers.mark_rows(child, ids.buf), { 0, 4 })
+  eq(helpers.mark_rows(child, ids.other_buf), { 0, 2, 4 })
+  return ids
+end
+
+-- Only the cursor line of the current window is raw, once the scheduled look at it ran.
+local function expect_revealed_in_current(ids)
+  child.lua("vim.wait(50)")
+  eq(child.api.nvim_get_current_win(), ids.win)
+  eq(child.api.nvim_win_get_cursor(ids.other)[1], 5)
+  eq(helpers.mark_rows(child, ids.buf), { 0, 4 })
+  eq(helpers.mark_rows(child, ids.other_buf), { 0, 2, 4 })
+end
+
+-- Count the draws of each buffer from now on, in _G.draws (keys are strings).
+local function count_draws()
+  child.lua([[
+    _G.draws = {}
+    local render = require("rubric.render")
+    local draw = render.render
+    render.render = function(buf, ...)
+      local key = tostring(buf)
+      _G.draws[key] = (_G.draws[key] or 0) + 1
+      return draw(buf, ...)
+    end
+  ]])
+end
+
+-- Neovim makes the window the current one while the events of these run.
+T["reveal"]["stays in the current window"] = MiniTest.new_set()
+
+T["reveal"]["stays in the current window"]["when another window gets a buffer"] = function()
+  local ids = open_two_files()
+  child.api.nvim_win_set_buf(ids.other, child.api.nvim_create_buf(true, false))
+  child.lua("vim.wait(50)")
+  eq(helpers.mark_rows(child, ids.buf), { 0, 4 })
+  child.api.nvim_win_set_buf(ids.other, ids.other_buf)
+  expect_revealed_in_current(ids)
+end
+
+T["reveal"]["stays in the current window"]["when another window's buffer is"] = MiniTest.new_set({
+  parametrize = {
+    { "loaded again", "nvim_buf_call()", "vim.api.nvim_buf_call(ids.other_buf, function() vim.cmd('edit!') end)" },
+    { "loaded again", "nvim_win_call()", "vim.api.nvim_win_call(ids.other, function() vim.cmd('edit!') end)" },
+    { "loaded again", "win_execute()", "vim.fn.win_execute(ids.other, 'edit!')" },
+    {
+      "enabled",
+      "nvim_buf_call()",
+      "vim.api.nvim_buf_call(ids.other_buf, function() vim.cmd('Rubric disable') vim.cmd('Rubric enable') end)",
+    },
+    {
+      "enabled",
+      "nvim_win_call()",
+      "vim.api.nvim_win_call(ids.other, function() vim.cmd('Rubric disable') vim.cmd('Rubric enable') end)",
+    },
+  },
+})
+
+T["reveal"]["stays in the current window"]["when another window's buffer is"]["changed by"] = function(_, _, code)
+  local ids = open_two_files()
+  child.lua("local ids = ...; " .. code, { ids })
+  expect_revealed_in_current(ids)
+end
+
+T["reveal"]["stays in the current window"]["when setup() runs in another window"] = function()
+  local ids = open_two_files()
+  child.lua("vim.api.nvim_win_call(..., function() require('rubric').setup({}) end)", { ids.other })
+  expect_revealed_in_current(ids)
+end
+
+T["reveal"]["is not drawn again when it did not change"] = function()
+  local ids = open_two_files()
+  count_draws()
+  -- Entering a window draws both buffers once: the look at the revealed lines adds no draw.
+  child.api.nvim_set_current_win(ids.other)
+  child.lua("vim.wait(50)")
+  eq(child.lua_get("_G.draws"), { [tostring(ids.buf)] = 1, [tostring(ids.other_buf)] = 1 })
+  eq(helpers.mark_rows(child, ids.buf), { 0, 2, 4 })
+  eq(helpers.mark_rows(child, ids.other_buf), { 0, 2 })
 end
 
 T["re-renders after an edit"] = function()
@@ -380,6 +505,83 @@ T["renders only near the visible range of a large file"] = function()
     5000
   )
   expect_near_visible()
+end
+
+-- Hold every parse of inline elements from now on, as if it took long: _G.release() runs the ones
+-- held, and holds no more.
+local function hold_parses()
+  child.lua([[
+    local LanguageTree = require("vim.treesitter.languagetree")
+    local parse, held = LanguageTree.parse, {}
+    LanguageTree.parse = function(self, range, on_parse)
+      if on_parse and type(range) == "table" and type(range[1]) == "number" then
+        held[#held + 1] = function()
+          parse(self, range, on_parse)
+        end
+        return
+      end
+      return parse(self, range, on_parse)
+    end
+    _G.release = function()
+      LanguageTree.parse = parse
+      for _, run in ipairs(held) do
+        run()
+      end
+      return #held
+    end
+  ]])
+end
+
+T["draws once for the renders asked for while it parses"] = function()
+  open_headings()
+  hold_parses()
+  child.lua([[
+    local headings = require("rubric.elements.headings")
+    local render = headings.render
+    _G.draws, _G.done = 0, {}
+    headings.render = function(ctx)
+      _G.draws = _G.draws + 1
+      render(ctx)
+    end
+    for index = 1, 3 do
+      require("rubric.render").render(vim.api.nvim_get_current_buf(), function()
+        return true
+      end, function()
+        table.insert(_G.done, index)
+      end)
+    end
+  ]])
+  eq(child.lua_get("_G.draws"), 0)
+  eq(child.lua_get("_G.release()"), 3)
+  helpers.wait(child, "#_G.done > 0")
+  eq(child.lua_get("_G.draws"), 1)
+  eq(child.lua_get("_G.done"), { 3 })
+  eq(helpers.mark_rows(child), ALL_ROWS)
+end
+
+T["draws the rows the window shows when it moved during the parse"] = function()
+  local path = child.lua_get("vim.fn.tempname() .. '.md'")
+  local lines = {}
+  for index = 1, 600 do
+    lines[index] = "some **bold** text"
+  end
+  child.fn.writefile(lines, path)
+  helpers.edit(child, path)
+  -- No event tells of the move, so no other render draws the new rows.
+  child.o.eventignore = "all"
+  hold_parses()
+  child.lua([[
+    require("rubric.render").render(vim.api.nvim_get_current_buf(), function()
+      return true
+    end, function()
+      _G.done = true
+    end)
+    vim.cmd("normal! G")
+    vim.cmd("redraw")
+    _G.release()
+  ]])
+  helpers.wait(child, "_G.done")
+  eq(#helpers.marks_on(child, 590) > 0, true)
 end
 
 T["applies per-level glyphs and highlights"] = function()

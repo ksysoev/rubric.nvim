@@ -221,6 +221,61 @@ T["Enter"]["renumbers the items after the new one, in that list only"] = functio
   eq(helpers.notifications(child), {})
 end
 
+T["Enter"]["leaves a separate list after the end of the list alone"] = function()
+  -- The lines after `1. a`, which end its list: they stay as they are.
+  local ends = {
+    { "", "  para", "", "5. b" },
+    { "", " para", "", "5. b", "6. c" },
+    { "text", "", "  para", "", "5. b" },
+    { "  # H", "5. b" },
+    { "  ---", "5. b" },
+    { "  <div>", "5. b" },
+    { "  <!-- c -->", "5. b" },
+    { "", "  ```", "  code", "  ```", "5. b" },
+    { "   - n", "", "  para", "", "5. b" },
+    { "  - n", "", "  para", "", "5. b" },
+  }
+  for _, after in ipairs(ends) do
+    open(vim.list_extend({ "1. a" }, after))
+    child.type_keys("A", "<CR>", "<Esc>")
+    eq(lines(), vim.list_extend({ "1. a", "2. " }, after))
+  end
+
+  local cases = {
+    { { "> 1. a", "", "> 5. b" }, { "> 1. a", "> 2. ", "", "> 5. b" } },
+    { { "> > 1. a", ">", "> > 5. b" }, { "> > 1. a", "> > 2. ", ">", "> > 5. b" } },
+    -- The list ends after items that are renumbered.
+    { { "1. a", "2. b", "", "  para", "", "5. c" }, { "1. a", "2. ", "3. b", "", "  para", "", "5. c" } },
+    { { "> 1. a", "> 2. b", "", "> 5. c" }, { "> 1. a", "> 2. ", "> 3. b", "", "> 5. c" } },
+    -- The lines of the last item are still moved.
+    {
+      { "8. a", "9. b", "   - n", "", "  para", "", "5. c" },
+      { "8. a", "9. ", "10. b", "    - n", "", "  para", "", "5. c" },
+    },
+    -- These lists go on.
+    { { "1. a", "", "   para", "", "2. b" }, { "1. a", "2. ", "", "   para", "", "3. b" } },
+    { { "1. a", "2. b", "  lazy", "3. c" }, { "1. a", "2. ", "3. b", "  lazy", "4. c" } },
+    { { "1. a", "2. b", "", "       code", "", "3. c" }, { "1. a", "2. ", "3. b", "", "       code", "", "4. c" } },
+    { { "> 1. a", ">", "> 2. b" }, { "> 1. a", "> 2. ", ">", "> 3. b" } },
+    { { "1. a", "2. b", "  <kbd>x</kbd> y", "3. c" }, { "1. a", "2. ", "3. b", "  <kbd>x</kbd> y", "4. c" } },
+    { { "100. a", "101. b", "    # c", "102. d" }, { "100. a", "101. ", "102. b", "    # c", "103. d" } },
+    -- A nested list with too little indentation is passed over, with its lines.
+    { { "1. a", "  - n", "2. b" }, { "1. a", "2. ", "  - n", "3. b" } },
+    { { "1. a", "  -", "  - n", "2. b" }, { "1. a", "2. ", "  -", "  - n", "3. b" } },
+    {
+      { "100. a", "101. b", "  - n", "", "    more", "", "102. c" },
+      { "100. a", "101. ", "102. b", "  - n", "", "    more", "", "103. c" },
+    },
+    { { "8. a", "9. b", "  - n", "    - m", "10. c" }, { "8. a", "9. ", "10. b", "  - n", "    - m", "11. c" } },
+  }
+  for _, case in ipairs(cases) do
+    open(case[1])
+    child.type_keys("A", "<CR>", "<Esc>")
+    eq({ case[1], lines() }, case)
+  end
+  eq(helpers.notifications(child), {})
+end
+
 T["Enter"]["keeps nested lines in an item whose number gets longer"] = function()
   -- Enter at the end of line 1 makes `9.` the tenth item. The lines after it, before and after.
   local cases = {
@@ -431,6 +486,99 @@ T["Enter"]["after an abbreviation that fails works the next time"] = function()
   eq(lines(), { "- a the", "- the" })
 end
 
+T["Enter"]["after an abbreviation that reads the next key continues the list"] = function()
+  child.cmd([[
+    function! Eatchar(pat)
+      let c = nr2char(getchar(0))
+      return (c =~ a:pat) ? '' : c
+    endfunction
+    function! Eatcharstr(pat)
+      let c = getcharstr(0)
+      return (c =~ a:pat) ? '' : c
+    endfunction
+  ]])
+  local cases = {
+    [[iabbrev <silent> teh the<C-R>=Eatchar('\s')<CR>]],
+    [[iabbrev <silent> teh the<C-R>=Eatcharstr('\s')<CR>]],
+    -- The key is dropped, whatever it is.
+    [[iabbrev <silent> teh the<C-R>=Eatchar('.')<CR>]],
+    [[iabbrev <expr> teh 'the' .. Eatchar('\s')]],
+  }
+  for _, abbreviation in ipairs(cases) do
+    child.cmd("iabclear")
+    child.cmd(abbreviation)
+    open({ "- a" })
+    child.type_keys("A", " teh", "<CR>", "x", "<Esc>")
+    eq({ abbreviation, lines() }, { abbreviation, { "- a the", "- x" } })
+    -- With the next keys typed ahead, as in a macro.
+    open({ "- a" })
+    child.type_keys("A teh<CR>x teh<CR>y<Esc>")
+    eq({ abbreviation, lines() }, { abbreviation, { "- a the", "- x the", "- y" } })
+  end
+  eq(helpers.notifications(child), {})
+end
+
+T["Enter"]["expands an abbreviation once"] = function()
+  child.cmd("iabbrev teh the")
+  child.cmd("iabbrev the THE")
+  child.cmd("iabbrev foo foo foo")
+  open({ "- a" })
+  child.type_keys("A", " teh", "<CR>", "foo", "<CR>", "x", "<Esc>")
+  eq(lines(), { "- a the", "- foo foo", "- x" })
+end
+
+T["Enter"]["expands an abbreviation that runs the event loop once"] = function()
+  child.cmd([[iabbrev <expr> teh execute('sleep 20m')[1:] .. 'the']])
+  child.cmd("iabbrev the THE")
+  open({ "- a" })
+  child.type_keys("A teh<CR>x<Esc>")
+  -- The child answers during the sleep too.
+  vim.wait(2000, function()
+    return mode() == "n"
+  end, 20)
+  eq(lines(), { "- a the", "- x" })
+end
+
+T["Enter"]["after an abbreviation that ends Insert mode or changes the buffer runs no CTRL-]"] = function()
+  child.cmd("iabbrev foo bar<Esc>")
+  child.cmd("iabbrev teh the<Cmd>enew!<CR>")
+  open({ "- a", "text" })
+  -- In Normal mode CTRL-] would jump to a tag, and fail.
+  child.type_keys("A foo<CR>")
+  eq(mode(), "n")
+  eq(lines(), { "- a bar", "text" })
+
+  child.cmd("inoremap <C-]> mapped")
+  open({ "- a" })
+  child.bo.bufhidden = "hide"
+  child.type_keys("A teh<CR>x<Esc>")
+  eq(lines(), { "", "x" })
+end
+
+T["Enter"]["after an abbreviation leaves the mappings of CTRL-] as they were"] = function()
+  child.cmd("iabbrev teh the")
+  child.cmd([[iabbrev <expr> zz execute('throw "boom"')]])
+  -- Without leftovers, no longer mapping makes a typed CTRL-] wait.
+  local function mapped()
+    return child.fn.mapcheck("<C-]><Plug>", "i") .. child.fn.mapcheck("<C-]><Plug>", "n")
+  end
+  open({ "- a" })
+  child.type_keys("A", " teh", "<CR>")
+  eq(mapped(), "")
+  -- The error drops the keys that follow, and type_keys() throws it.
+  pcall(child.type_keys, " zz", "<CR>")
+  child.type_keys("<Esc>")
+  eq(mapped(), "")
+
+  open({ "- a" })
+  child.cmd("inoremap <C-]> global")
+  child.cmd("inoremap <buffer> <nowait> <C-]> local")
+  child.type_keys("A", " teh", "<CR>", "<C-]>", "<Esc>")
+  eq(lines(), { "- a the", "- local" })
+  child.cmd("iunmap <buffer> <C-]>")
+  eq(child.fn.maparg("<C-]>", "i"), "global")
+end
+
 T["Enter"]["continues the list during a completion without a popup menu"] = function()
   child.o.completeopt = "menu"
   open({ "uniqueword", "- uniq" })
@@ -578,6 +726,16 @@ T["o and O"]["renumber the items after the new one"] = function()
   eq(helpers.notifications(child), {})
 end
 
+T["o and O"]["leave a separate list after the end of the list alone"] = function()
+  open({ "1. a", "", "  para", "", "5. b" })
+  child.type_keys("o", "<Esc>")
+  eq(lines(), { "1. a", "2. ", "", "  para", "", "5. b" })
+  open({ "> 1. a", "", "> 5. b" })
+  child.type_keys("O", "<Esc>")
+  eq(lines(), { "> 1. ", "> 2. a", "", "> 5. b" })
+  eq(helpers.notifications(child), {})
+end
+
 T["o and O"]["keep nested lines in an item whose number gets longer"] = function()
   open({ "9. a", "   - n" })
   child.type_keys("o", "new", "<Esc>")
@@ -651,8 +809,6 @@ T["default"]["is kept outside lists and quotes"] = function()
     { "1.5 is a number" },
     { "2024" },
     { "-item" },
-    -- The text of an item on a line of its own.
-    { "- item", "  its text" },
   }
   for _, buffer in ipairs(buffers) do
     local row = #buffer
@@ -1123,6 +1279,247 @@ T["other mappings"]["run for each run of a macro"] = function()
   end
   expected[251] = ""
   eq(lines(), expected)
+  eq(helpers.notifications(child), {})
+end
+
+T["wrapped items"] = MiniTest.new_set()
+
+-- Expect each case, { before, row, keys, after }, to end with the lines `after`, and an undo to
+-- bring back `before` in one step.
+local function expect_cases(cases)
+  for _, case in ipairs(cases) do
+    local before, row, keys, after = case[1], case[2], case[3], case[4]
+    open(before)
+    child.api.nvim_win_set_cursor(0, { row, 0 })
+    child.type_keys(unpack(keys))
+    child.type_keys("<Esc>")
+    eq({ before, row, keys, lines() }, { before, row, keys, after })
+    child.type_keys("u")
+    eq({ before, row, keys, lines() }, { before, row, keys, before })
+  end
+  eq(helpers.notifications(child), {})
+end
+
+T["wrapped items"]["Enter continues an item that 'textwidth' wrapped"] = function()
+  open({ "- aaaa bbbb cccc" })
+  child.bo.textwidth = 20
+  child.type_keys("A", " dddd eeee", "<CR>", "ffff", "<Esc>")
+  eq(lines(), { "- aaaa bbbb cccc", "  dddd eeee", "- ffff" })
+end
+
+T["wrapped items"]["Enter moves the rest of the item into the next one"] = function()
+  expect_cases({
+    { { "- aaaa", "  bbbb" }, 2, { "A", "<CR>", "x" }, { "- aaaa", "  bbbb", "- x" } },
+    { { "- aaaa", "  bbbb", "  cccc" }, 2, { "4|", "a", "<CR>" }, { "- aaaa", "  bb", "- bb", "  cccc" } },
+    { { "- aaaa", "  bbbb", "- c" }, 1, { "4|", "a", "<CR>" }, { "- aa", "- aa", "  bbbb", "- c" } },
+    -- At the start of the text no line with only indentation is left.
+    { { "- aaaa", "  bbbb", "  cccc" }, 2, { "I", "<CR>", "x" }, { "- aaaa", "- xbbbb", "  cccc" } },
+    { { "> - aaaa", ">   bbbb" }, 2, { "5|", "i", "<CR>" }, { "> - aaaa", "> - bbbb" } },
+    { { "1. aaaa", "   bbbb", "2. c" }, 2, { "I", "<CR>" }, { "1. aaaa", "2. bbbb", "3. c" } },
+    -- The lines that move stay in an item whose number gets longer.
+    { { "9. aaaa", "   bbbb", "   - n" }, 2, { "A", "<CR>", "x" }, { "9. aaaa", "   bbbb", "10. x", "    - n" } },
+    -- An empty item with its text on the next line.
+    { { "- ", "  bbbb" }, 2, { "A", "<CR>", "x" }, { "- ", "  bbbb", "- x" } },
+  })
+end
+
+T["wrapped items"]["o and O go below and above the whole item, from any of its lines"] = function()
+  -- { the lines, the first and the last row of the item, the lines after `o`, after `O` }
+  local items = {
+    {
+      { "- aaaa", "  bbbb", "  cccc" },
+      { 1, 3 },
+      { "- aaaa", "  bbbb", "  cccc", "- x" },
+      { "- x", "- aaaa", "  bbbb", "  cccc" },
+    },
+    {
+      { "1. a", "2. b", "   bb", "3. c" },
+      { 2, 3 },
+      { "1. a", "2. b", "   bb", "3. x", "4. c" },
+      { "1. a", "2. x", "3. b", "   bb", "4. c" },
+    },
+    {
+      { "9. a", "   aa" },
+      { 1, 2 },
+      { "9. a", "   aa", "10. x" },
+      { "9. x", "10. a", "    aa" },
+    },
+    {
+      { "- [x] a", "  aa", "", "  para" },
+      { 1, 2 },
+      { "- [x] a", "  aa", "- [ ] x", "", "  para" },
+      { "- [ ] x", "- [x] a", "  aa", "", "  para" },
+    },
+    {
+      { "- a", "  aa", "  - b", "    bb", "  - c", "- d" },
+      { 3, 4 },
+      { "- a", "  aa", "  - b", "    bb", "  - x", "  - c", "- d" },
+      { "- a", "  aa", "  - x", "  - b", "    bb", "  - c", "- d" },
+    },
+    -- Nested items are below the text.
+    {
+      { "- a", "  aa", "  - b" },
+      { 1, 2 },
+      { "- a", "  aa", "- x", "  - b" },
+      { "- x", "- a", "  aa", "  - b" },
+    },
+    {
+      { "> - aaaa", ">   bbbb", "> text" },
+      { 1, 2 },
+      { "> - aaaa", ">   bbbb", "> - x", "> text" },
+      { "> - x", "> - aaaa", ">   bbbb", "> text" },
+    },
+    -- Any indentation deeper than the marker, and a number that ends a sentence.
+    {
+      { "* a", " in", "  1945.", "\tb", "text" },
+      { 1, 4 },
+      { "* a", " in", "  1945.", "\tb", "* x", "text" },
+      { "* x", "* a", " in", "  1945.", "\tb", "text" },
+    },
+    -- Right after text only `1.` starts a list.
+    {
+      { "1. a", "   1984. was", "   d", "2. e" },
+      { 1, 3 },
+      { "1. a", "   1984. was", "   d", "2. x", "3. e" },
+      { "1. x", "2. a", "   1984. was", "   d", "3. e" },
+    },
+    -- With less indentation than the text, `---` is a thematic break and `===` is text.
+    {
+      { "- a", "  b", " ---" },
+      { 1, 2 },
+      { "- a", "  b", "- x", " ---" },
+      { "- x", "- a", "  b", " ---" },
+    },
+    {
+      { "- a", " ===" },
+      { 1, 2 },
+      { "- a", " ===", "- x" },
+      { "- x", "- a", " ===" },
+    },
+    {
+      { "- 1. a", "     b", "  ---" },
+      { 1, 2 },
+      { "- 1. a", "     b", "- x", "  ---" },
+      { "- x", "- 1. a", "     b", "  ---" },
+    },
+    -- The text may start below the marker or a heading.
+    {
+      { "- ", "  bbbb", "  1984. was" },
+      { 1, 3 },
+      { "- ", "  bbbb", "  1984. was", "- x" },
+      { "- x", "- ", "  bbbb", "  1984. was" },
+    },
+    -- A formula on one line is text.
+    {
+      { "- $$x$$ is", "  $$y$$ holds", "  for z" },
+      { 1, 3 },
+      { "- $$x$$ is", "  $$y$$ holds", "  for z", "- x" },
+      { "- x", "- $$x$$ is", "  $$y$$ holds", "  for z" },
+    },
+    -- A number that does start an item: one of a list, and one with too little indentation.
+    {
+      { "- a", "  1. b", "  2. c", "     cc" },
+      { 3, 4 },
+      { "- a", "  1. b", "  2. c", "     cc", "  3. x" },
+      { "- a", "  1. b", "  2. x", "  3. c", "     cc" },
+    },
+    {
+      { "- 1. a", "  2. b" },
+      { 2, 2 },
+      { "- 1. a", "  2. b", "  3. x" },
+      { "- 1. a", "  2. x", "  3. b" },
+    },
+    {
+      { "1. a", " 2. b" },
+      { 2, 2 },
+      { "1. a", " 2. b", " 3. x" },
+      { "1. a", " 2. x", " 3. b" },
+    },
+  }
+  local cases = {}
+  for _, item in ipairs(items) do
+    for row = item[2][1], item[2][2] do
+      cases[#cases + 1] = { item[1], row, { "o", "x" }, item[3] }
+      cases[#cases + 1] = { item[1], row, { "O", "x" }, item[4] }
+    end
+  end
+  expect_cases(cases)
+end
+
+T["wrapped items"]["end at a line of another kind"] = function()
+  for _, block in ipairs({ "# H", "```", "| a |", "> q", "- n", "***", "<div>", "$$", "" }) do
+    local after = block == "" and "" or "  " .. block
+    expect_cases({ { { "- a", "  b", after }, 1, { "o", "x" }, { "- a", "  b", "- x", after } } })
+  end
+  -- A table without pipes at the edges: its header is no text of the item.
+  local tbl = { "- a", "  b", "  h | i", "  --|--" }
+  expect_cases({ { tbl, 2, { "o", "x" }, { "- a", "  b", "- x", "  h | i", "  --|--" } } })
+end
+
+T["wrapped items"]["a line that is no wrapped line keeps the default"] = function()
+  -- The last line of each.
+  local buffers = {
+    { "- aaaa", "bbbb" },
+    { "- aaaa", "bbbb", "  cccc" },
+    { "  - aaaa", "  bbbb" },
+    { "- aaaa", "", "  para" },
+    { "- aaaa", "", "  para", "  more" },
+    { "- aaaa", "  ```", "  code" },
+    { "- aaaa", "  ```", "  code", "  ```" },
+    { "- aaaa", "  # Heading" },
+    { "- aaaa", "  Heading", "  ===" },
+    { "- aaaa", "  | a | b |" },
+    { "- aaaa", "  | a | b |", "  |---|---|" },
+    { "- aaaa", "  a | b", "  --|--", "  1 | 2" },
+    { "- | a | b |", "  |---|---|", "  | 1 | 2 |" },
+    { "- <div>", "  text" },
+    { "- a", "  <div>", "  text" },
+    { "- a", "  $$", "  x = 1" },
+    { "- $$", "  x = 1", "  $$" },
+    { "> - aaaa", "  bbbb" },
+    { "text", "  more" },
+  }
+  for _, buffer in ipairs(buffers) do
+    expect_default(buffer, #buffer, { "A", "<CR>", "x" })
+    expect_default(buffer, #buffer, { "o", "x" })
+    expect_default(buffer, #buffer, { "O", "x" })
+  end
+  -- The text of an underlined heading, and the header of a table.
+  expect_default({ "- a", "  Heading", "  ---" }, 2, { "A", "<CR>", "x" })
+  expect_default({ "- a", "  h | i", "  --|--" }, 2, { "o", "x" })
+end
+
+T["wrapped items"]["a line of a quote that is in no item continues the quote"] = function()
+  expect_cases({
+    { { "> - a", "> b" }, 2, { "o", "x" }, { "> - a", "> b", "> x" } },
+    { { "> - a", ">", ">   b" }, 3, { "A", "<CR>", "x" }, { "> - a", ">", ">   b", ">   x" } },
+    { { "- a", "  > b" }, 2, { "o", "x" }, { "- a", "  > b", "  > x" } },
+  })
+end
+
+T["wrapped items"]["the other rules of the keys hold on a wrapped line"] = function()
+  local item = { "- aaaa", "  bbbb", "  cccc" }
+  expect_default(item, 2, { "2o", "x", "<Esc>" })
+  expect_default(item, 2, { "3O", "x", "<Esc>" })
+  expect_default(item, 2, { "0", "i", "<CR>", "x" })
+  expect_default(item, 2, { "0", "a", "<CR>", "x" })
+  expect_default(item, 2, { "$", "R", "<CR>", "x" })
+  expect_default(item, 2, { "A", "<C-x>", "<CR>", "x" })
+  expect_default(item, 2, { "zfj", "o", "x" })
+
+  -- Enter accepts the selected entry of the popup menu.
+  map_complete()
+  child.o.completeopt = "menu,menuone,noselect"
+  expect_default(item, 2, { "A", " ", "<F5>", "<Down>", "<CR>", "x" })
+
+  -- `.` works from the line it is used on.
+  open({ "- a", "", "1. aaaa", "   bbbb", "   cccc" })
+  child.type_keys("o", "x", "<Esc>", "5G", ".")
+  eq(lines(), { "- a", "- x", "", "1. aaaa", "   bbbb", "   cccc", "2. x" })
+  -- Where InsertEnter is ignored the line is added in another way.
+  child.o.eventignore = "InsertEnter"
+  child.type_keys("5G", "O", "y", "<Esc>")
+  eq(lines(), { "- a", "- x", "", "1. y", "2. aaaa", "   bbbb", "   cccc", "3. x" })
   eq(helpers.notifications(child), {})
 end
 
