@@ -286,6 +286,27 @@ T["window"]["leaves the cursor of the source alone with windows bound to each ot
   eq(child.api.nvim_win_get_cursor(win), { 3, 0 })
 end
 
+T["window"]["opens in Normal mode from Insert mode"] = function()
+  buffer({ "```mermaid", "graph LR", "A --> B", "```" }, 3)
+  child.cmd("nmap gM " .. PLUG)
+  child.type_keys("A", "<C-o>", "gM")
+  eq(child.api.nvim_get_mode().mode, "n")
+  eq(lines(), AB)
+  child.type_keys("q")
+  eq(floating(), false)
+  eq(child.fn.line("."), 3)
+end
+
+T["window"]["tells that it cannot close when it is the last one"] = function()
+  buffer({ "```mermaid", "graph LR", "A --> B", "```" })
+  child.cmd("Rubric mermaid")
+  child.cmd("wincmd H")
+  child.cmd("only")
+  child.type_keys("q")
+  eq(lines(), AB)
+  expect_message("[rubric] E444: Cannot close last window")
+end
+
 T["window"]["stays within the editor when it is resized"] = function()
   screen(30, 80)
   helpers.edit(child, TD)

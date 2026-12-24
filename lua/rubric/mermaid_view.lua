@@ -118,6 +118,8 @@ function M.open()
     config.border = "rounded"
   end
   local win = vim.api.nvim_open_win(buf, true, config)
+  -- After CTRL-O in Insert mode, that mode would go on in the window, where `q` is text.
+  vim.cmd("stopinsert")
   -- What the minimal style leaves to the user's `:set`: folds ('foldmethod' set to "indent") would
   -- hide rows, and a bound window would move the cursor of the source with its own.
   local options = { wrap = false, foldenable = false, scrollbind = false, cursorbind = false }
@@ -125,7 +127,13 @@ function M.open()
     vim.api.nvim_set_option_value(name, value, { scope = "local", win = win })
   end
   vim.keymap.set("n", "q", function()
-    vim.api.nvim_win_close(0, true)
+    local ok, close_err = pcall(vim.api.nvim_win_close, 0, true)
+    if not ok then
+      -- The last window, once the user has made it a split and closed the others.
+      local util = require("rubric.util")
+      util.notify(util.error_message(close_err), vim.log.levels.ERROR)
+      return
+    end
     if vim.api.nvim_win_is_valid(source_win) then
       vim.api.nvim_set_current_win(source_win)
     end
