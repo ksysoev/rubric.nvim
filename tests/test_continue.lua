@@ -244,7 +244,13 @@ T["Enter"]["keeps nested lines in an item whose number gets longer"] = function(
     { { "", "       \tcode" }, { "", "       \tcode" } },
     -- A paragraph goes on without indentation, and the item with it. Other lines end the item.
     { { "text", "   - n" }, { "text", "    - n" } },
+    { { "<https://example.com>", "   - n" }, { "<https://example.com>", "    - n" } },
     { { "# H", "   more" }, { "# H", "   more" } },
+    { { "<div>", "   more" }, { "<div>", "   more" } },
+    { { "10.", "   - n" }, { "10.", "   - n" } },
+    { { "   # H", "text", "   - n" }, { "    # H", "text", "   - n" } },
+    { { "   ```", "   x", "   ```", "text", "   - n" }, { "    ```", "    x", "    ```", "text", "   - n" } },
+    { { "   - ", "text", "   - n" }, { "    - ", "text", "   - n" } },
     { { "text", "", "text", "   more" }, { "text", "", "text", "   more" } },
     { { "- x", "   more" }, { "- x", "   more" } },
     { { "", "  para", "", "   more" }, { "", "  para", "", "   more" } },
@@ -278,6 +284,8 @@ T["Enter"]["keeps nested lines in an item whose number gets longer"] = function(
     { { "98. a", "99. b", "\t10. n", "\t\t- m" }, { "98. a", "99. ", "100. b", "\t 10. n", "\t\t - m" } },
     -- The content stays at the tab stop, which is counted from the start of the line.
     { { "> 98. a", "> 99.\tb", ">       - n" }, { "> 98. a", "> 99. ", "> 100.\tb", ">       - n" } },
+    { { "> 8. a", "> 9. b", ">\t - n" }, { "> 8. a", "> 9. ", "> 10. b", ">\t  - n" } },
+    { { "> 8. a", "> 9. b", ">\t\t- n" }, { "> 8. a", "> 9. ", "> 10. b", ">\t\t- n" } },
     -- A blank line ends a quote.
     { { "> 8. a", "> 9. b", "", ">    - n" }, { "> 8. a", "> 9. ", "> 10. b", "", ">    - n" } },
     -- A list numbered lazily, and a number that gets shorter.
@@ -316,7 +324,13 @@ T["Enter"]["keeps the lines that a new item takes over in it"] = function()
   child.type_keys("u")
   eq(lines(), before)
 
+  -- The text of the new item is typed next: a line without indentation goes on it.
+  open({ "9. a", "text", "   - n" })
+  child.type_keys("A", "<CR>", "new", "<Esc>")
+  eq(lines(), { "9. a", "10. new", "text", "    - n" })
+
   -- A split.
+  open(before)
   child.api.nvim_win_set_cursor(0, { 1, 6 })
   child.type_keys("i", "<CR>", "<Esc>")
   eq(lines(), { "9. one", "10. two", "    - n", "11. c", "    - m" })
