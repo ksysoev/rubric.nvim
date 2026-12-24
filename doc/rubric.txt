@@ -606,7 +606,9 @@ The rules:
 • `O` starts an item above the cursor line. It takes the number of the item
   on the cursor line, which gets the next one.
 • The ordered items after a new one are numbered on from it, to the end of
-  that list. Nested lists and other lists keep their numbers.
+  that list. Nested lists and other lists keep their numbers. The list ends
+  with the quote around it, and at a line that is not in an item, such as a
+  paragraph after a blank line with less indentation than the text of the item.
 • Where a number gets longer (`9.` to `10.`), the text of the item moves right.
   The lines nested in it are indented by as much, when one of them would no
   longer be in the item, or no longer be the indented code it was. With 4

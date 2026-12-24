@@ -221,6 +221,56 @@ T["Enter"]["renumbers the items after the new one, in that list only"] = functio
   eq(helpers.notifications(child), {})
 end
 
+T["Enter"]["leaves a separate list after the end of the list alone"] = function()
+  -- The lines after `1. a`, which end its list: they stay as they are.
+  local ends = {
+    { "", "  para", "", "5. b" },
+    { "", " para", "", "5. b", "6. c" },
+    { "text", "", "  para", "", "5. b" },
+    { "  # H", "5. b" },
+    { "  ---", "5. b" },
+    { "", "  ```", "  code", "  ```", "5. b" },
+    { "   - n", "", "  para", "", "5. b" },
+    { "  - n", "", "  para", "", "5. b" },
+  }
+  for _, after in ipairs(ends) do
+    open(vim.list_extend({ "1. a" }, after))
+    child.type_keys("A", "<CR>", "<Esc>")
+    eq(lines(), vim.list_extend({ "1. a", "2. " }, after))
+  end
+
+  local cases = {
+    { { "> 1. a", "", "> 5. b" }, { "> 1. a", "> 2. ", "", "> 5. b" } },
+    { { "> > 1. a", ">", "> > 5. b" }, { "> > 1. a", "> > 2. ", ">", "> > 5. b" } },
+    -- The list ends after items that are renumbered.
+    { { "1. a", "2. b", "", "  para", "", "5. c" }, { "1. a", "2. ", "3. b", "", "  para", "", "5. c" } },
+    { { "> 1. a", "> 2. b", "", "> 5. c" }, { "> 1. a", "> 2. ", "> 3. b", "", "> 5. c" } },
+    -- The lines of the last item are still moved.
+    {
+      { "8. a", "9. b", "   - n", "", "  para", "", "5. c" },
+      { "8. a", "9. ", "10. b", "    - n", "", "  para", "", "5. c" },
+    },
+    -- These lists go on.
+    { { "1. a", "", "   para", "", "2. b" }, { "1. a", "2. ", "", "   para", "", "3. b" } },
+    { { "1. a", "2. b", "  lazy", "3. c" }, { "1. a", "2. ", "3. b", "  lazy", "4. c" } },
+    { { "1. a", "2. b", "", "       code", "", "3. c" }, { "1. a", "2. ", "3. b", "", "       code", "", "4. c" } },
+    { { "> 1. a", ">", "> 2. b" }, { "> 1. a", "> 2. ", ">", "> 3. b" } },
+    -- A nested list with too little indentation is passed over, with its lines.
+    { { "1. a", "  - n", "2. b" }, { "1. a", "2. ", "  - n", "3. b" } },
+    {
+      { "100. a", "101. b", "  - n", "", "    more", "", "102. c" },
+      { "100. a", "101. ", "102. b", "  - n", "", "    more", "", "103. c" },
+    },
+    { { "8. a", "9. b", "  - n", "    - m", "10. c" }, { "8. a", "9. ", "10. b", "  - n", "    - m", "11. c" } },
+  }
+  for _, case in ipairs(cases) do
+    open(case[1])
+    child.type_keys("A", "<CR>", "<Esc>")
+    eq({ case[1], lines() }, case)
+  end
+  eq(helpers.notifications(child), {})
+end
+
 T["Enter"]["keeps nested lines in an item whose number gets longer"] = function()
   -- Enter at the end of line 1 makes `9.` the tenth item. The lines after it, before and after.
   local cases = {
@@ -575,6 +625,16 @@ T["o and O"]["renumber the items after the new one"] = function()
   eq(lines(), { "1. a", "2. ", "3. b", "4. c", "", "text", "1. ", "2. other" })
   child.type_keys("3G", "O", "<Esc>")
   eq(lines(), { "1. a", "2. ", "3. ", "4. b", "5. c", "", "text", "1. ", "2. other" })
+  eq(helpers.notifications(child), {})
+end
+
+T["o and O"]["leave a separate list after the end of the list alone"] = function()
+  open({ "1. a", "", "  para", "", "5. b" })
+  child.type_keys("o", "<Esc>")
+  eq(lines(), { "1. a", "2. ", "", "  para", "", "5. b" })
+  open({ "> 1. a", "", "> 5. b" })
+  child.type_keys("O", "<Esc>")
+  eq(lines(), { "> 1. ", "> 2. a", "", "> 5. b" })
   eq(helpers.notifications(child), {})
 end
 
