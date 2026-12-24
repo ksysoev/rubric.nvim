@@ -548,6 +548,153 @@ T["renders an image inside a link's text as both"] = function()
   eq(marks(0), vim.list_extend(vim.deepcopy(LINKED_IMAGE.link), LINKED_IMAGE.image))
 end
 
+-- The parser reads some images as links (tree-sitter-markdown issue 186): one of many in a
+-- paragraph, and one after some emphasis runs. They are drawn as images.
+T["misread images"] = MiniTest.new_set()
+
+local MISREAD_AFTER_EMPHASIS = {
+  "Nested ***both*** and **bold _italic_ bold**.",
+  "Struck ~~**bold**~~ and ~~*it*~~ and ___u3___.",
+  "Image ![alt](src.png) and ![alt2][ref] and ![ref] and ![x][nodef].",
+  "",
+  "[ref]: http://example.com",
+  "[alt2]: http://example.com",
+}
+
+-- 11 images, `target` after each alt text, and the definitions they need.
+local function many_images(target)
+  local images, definitions = {}, { "", "[ref]: src" }
+  for i = 1, 11 do
+    images[i] = ("![a%d]%s"):format(i, target)
+    definitions[#definitions + 1] = ("[a%d]: src"):format(i)
+  end
+  return images, definitions
+end
+
+-- The marks of the image `![a<i>]<target>` at `col`.
+local function image_marks(col, i, target)
+  local text_end = col + 2 + #("a" .. i)
+  return {
+    ("%d-%d conceal"):format(col, col + 2),
+    ("%d glyph [▨ ] RubricImage"):format(col),
+    ("%d-%d RubricImage"):format(col + 2, text_end),
+    ("%d-%d conceal"):format(text_end, text_end + 1 + #target),
+  }
+end
+
+-- The kinds of links `text` (one paragraph) is read to have.
+local function link_kinds(text)
+  return child.lua(
+    [[
+    local kinds = {}
+    local function walk(node)
+      for child in node:iter_children() do
+        if child:type():find("_link$") then
+          kinds[child:type()] = true
+        end
+        walk(child)
+      end
+    end
+    walk(vim.treesitter.get_string_parser(..., "markdown_inline"):parse()[1]:root())
+    return kinds
+  ]],
+    { text }
+  )
+end
+
+for name, target in pairs({ inline = "(src)", full = "[ref]", collapsed = "[]", shortcut = "" }) do
+  T["misread images"][("draws each of many %s images, one per line"):format(name)] = function()
+    local images, definitions = many_images(target)
+    open_lines(vim.list_extend(vim.deepcopy(images), definitions))
+    for i = 1, #images do
+      eq(marks(i - 1), image_marks(0, i, target))
+    end
+  end
+
+  T["misread images"][("draws each of many %s images on one line"):format(name)] = function()
+    local images, definitions = many_images(target)
+    open_lines(vim.list_extend({ table.concat(images, " ") }, definitions))
+    local expected, col = {}, 0
+    for i, image in ipairs(images) do
+      vim.list_extend(expected, image_marks(col, i, target))
+      col = col + #image + 1
+    end
+    eq(marks(0), expected)
+  end
+end
+
+T["misread images"]["leave no marker on the screen"] = function()
+  local images = many_images("(src)")
+  open_lines({ table.concat(images, " ") })
+  eq(screen_rows(1)[1]:find("[!%[%]]"), nil)
+end
+
+T["misread images"]["are drawn as images after emphasis"] = function()
+  open_lines(MISREAD_AFTER_EMPHASIS)
+  -- `![x][nodef]` has no definition: it stays raw.
+  eq(marks(2), {
+    "6-8 conceal",
+    "6 glyph [▨ ] RubricImage",
+    "8-11 RubricImage",
+    "11-21 conceal",
+    "26-28 conceal",
+    "26 glyph [▨ ] RubricImage",
+    "28-32 RubricImage",
+    "32-38 conceal",
+    "43-45 conceal",
+    "43 glyph [▨ ] RubricImage",
+    "45-48 RubricImage",
+    "48-49 conceal",
+  })
+end
+
+T["misread images"]["are raw when their label is not defined"] = function()
+  local lines = vim.deepcopy(MISREAD_AFTER_EMPHASIS)
+  -- The label decides, not the text, and a footnote is no label.
+  lines[3] = "Image ![alt2][nodef] and ![alt2][^1] and ![nodef][]."
+  lines[#lines + 1] = "[^1]: note"
+  open_lines(lines)
+  eq(marks(2), {})
+end
+
+T["misread images"]["follow the image options"] = function()
+  child.lua("require('rubric').setup({ images = { enabled = false } })")
+  open_lines(MISREAD_AFTER_EMPHASIS)
+  eq(marks(2), {})
+
+  child.lua("require('rubric').setup({ links = { enabled = false } })")
+  open_lines(MISREAD_AFTER_EMPHASIS)
+  eq(#marks(2), 12)
+end
+
+T["misread images"]["are not links after an escaped exclamation mark"] = function()
+  -- \![alt](src.png): the `!` is text. \\![alt](src.png): the backslash is, and the image is one.
+  open_lines({ [[\![alt](src.png)]], "", [[\\![alt](src.png)]] })
+  eq(marks(0), { "2-3 conceal", "2 glyph [↗ ] RubricLink", "3-6 RubricLink", "6-16 conceal" })
+  eq(marks(2), { "2-4 conceal", "2 glyph [▨ ] RubricImage", "4-7 RubricImage", "7-17 conceal" })
+
+  -- The same image when misread, as one of many.
+  local images = many_images("(src)")
+  for i, image in ipairs(images) do
+    images[i] = [[\\]] .. image
+  end
+  eq(link_kinds(table.concat(images, "\n") .. "\n"), { inline_link = true })
+  open_lines(images)
+  for i = 1, #images do
+    eq(marks(i - 1), image_marks(2, i, "(src)"))
+  end
+end
+
+T["misread images"]["are what the parser reports in these specs"] = function()
+  -- When this fails, the bundled parser reads them right, and the workaround can go once the
+  -- oldest supported Neovim has that parser.
+  eq(link_kinds(table.concat(vim.list_slice(MISREAD_AFTER_EMPHASIS, 1, 3), "\n") .. "\n"), {
+    inline_link = true,
+    shortcut_link = true,
+    full_reference_link = true,
+  })
+end
+
 T["in blocks"] = MiniTest.new_set()
 
 T["in blocks"]["leaves a callout marker and a checkbox to their own elements"] = function()
