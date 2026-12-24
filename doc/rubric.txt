@@ -605,12 +605,25 @@ a task item an empty checkbox.
 The rules:
 • Enter in the text of an item splits it: the text after the cursor becomes
   the next item.
+• The lines of an item's text that were wrapped, by 'textwidth' or by hand,
+  are part of the item, and the keys continue it from any of them. Enter
+  moves the text after the cursor, and the lines of the item below it, into
+  the next item. `o` starts an item below the last line of the text, and `O`
+  one above the whole item: >markdown
+    - the first line
+      a wrapped line
+<  A wrapped line is indented deeper than the marker, with no blank line
+  between. A line without indentation is not one, nor is a paragraph after a
+  blank line. Nested items, quotes, code blocks, headings, tables, HTML and
+  math (`$$`) end the text: `o` starts the new item above them.
+  Right after text, only `1.` starts a nested ordered list: `1984. was` is
+  text of the item, as in CommonMark.
 • Enter on an empty item ends the list: the marker goes, and no line is
   added. An empty item of a nested list moves one level out instead: it
   becomes an item of the list around it.
 • Enter on an empty line of a quote removes one `>`.
-• `O` starts an item above the cursor line. It takes the number of the item
-  on the cursor line, which gets the next one.
+• `O` starts an item above the one of the cursor line. It takes the number of
+  that item, which gets the next one.
 • The ordered items after a new one are numbered on from it, to the end of
   that list. Nested lists and other lists keep their numbers. The list ends
   with the quote around it, and at a line that is not in an item, such as a
@@ -632,17 +645,18 @@ The rules:
 • A number has up to 9 digits. A line with a longer one is no list item.
 • Zeros before a number are kept: after `01.` comes `02.`.
 • Whitespace follows the marker of an item. A marker that ends the line is
-  text, as the `1945.` that ends a sentence: the keys do not continue it.
+  text, as the `1945.` that ends a sentence: the keys do not continue it as
+  an item of its own.
 • A checkbox is what the checkbox toggle reads as one
   (|rubric-checkbox-toggle|): `[A] Smith` is text.
 • `o` and `O` after CTRL-O in Insert mode work as in Normal mode.
 
 Everywhere else the keys do what they do without rubric: on a line that is
-no list item and no quote, in a fenced code block, on a thematic break
-(`- - -`), in a buffer that is not modifiable, and in a prompt buffer. So
-does Enter in Replace mode, after CTRL-X and with the cursor before the text
-of an item, and so do `o` and `O` with a count or on a closed fold. A line
-of an item's text that has no marker is not continued.
+in no list item and no quote, on a line of a heading, a table, HTML or math
+below the marker of an item, in a fenced code block, on a thematic break (`- - -`), in a buffer
+that is not modifiable, and in a prompt buffer. So does Enter in Replace mode,
+after CTRL-X and with the cursor before the text of the line, and so do `o`
+and `O` with a count or on a closed fold.
 
 Enter leaves a selected entry of the popup menu alone: it accepts the entry,
 or does what your completion plugin mapped it to. With no entry selected
