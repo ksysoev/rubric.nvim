@@ -379,10 +379,26 @@ local waiting = {}
 ---@type table<vim.treesitter.LanguageTree, true>
 local threw = {}
 
+---A parser of the text of a buffer with other text in the table rows tree-sitter cannot read
+---(tables.fill_rows()).
+---@class rubric.render.Filled
+---@field tick integer the `changedtick` of the text
+---@field parser vim.treesitter.LanguageTree|nil nil when the text has no such row
+
+---@type table<integer, rubric.render.Filled> by buffer
+local filled_parsers = {}
+
 ---Drop rubric's own parser of `buf`: it follows the text no more. A parse that runs on it may never
 ---end.
 ---@param buf integer
 local function drop_parser(buf)
+  local filled = filled_parsers[buf]
+  if filled then
+    filled_parsers[buf] = nil
+    if filled.parser then
+      waiting[filled.parser] = nil
+    end
+  end
   local parser = own_parsers[buf]
   if parser then
     own_parsers[buf] = nil
@@ -451,6 +467,28 @@ local function get_parser(buf)
     })
   end
   return own_parsers[buf]
+end
+
+---The parser to draw `buf` from when it has table rows tree-sitter cannot read: one of a text of the
+---same length with other ones in their place. Its trees are of the text at one `changedtick`: it does
+---not follow edits.
+---@param buf integer
+---@return vim.treesitter.LanguageTree|nil parser nil when there is no such row
+local function get_filled_parser(buf)
+  local tick = vim.api.nvim_buf_get_changedtick(buf)
+  local filled = filled_parsers[buf]
+  if filled and filled.tick == tick then
+    return filled.parser
+  end
+  local tables = require("rubric.tables")
+  local lines = tables.fill_rows(vim.api.nvim_buf_get_lines(buf, 0, -1, false))
+  local parser
+  if lines then
+    parser = vim.treesitter.get_string_parser(tables.source(lines), "markdown", { injections = INJECTIONS })
+    catch_errors(buf, parser)
+  end
+  filled_parsers[buf] = { tick = tick, parser = parser }
+  return parser
 end
 
 ---Neovim's `markdown` parser of `buf`, the one highlighting uses. Its injected languages color the
@@ -620,10 +658,12 @@ function M.render(buf, is_current, on_done, keeps_conceals)
   if #M.ranges(buf) == 0 then
     return
   end
-  local parser = get_parser(buf)
-  if not parser then
+  local own_parser = get_parser(buf)
+  if not own_parser then
     return
   end
+  -- The parser to draw from: rubric's own one, or that of get_filled_parser().
+  local parser = own_parser
 
   -- The cursor may move many times while a long table is parsed: only the last call draws, not
   -- each of them, one after the other, when the parse ends.
@@ -640,10 +680,53 @@ function M.render(buf, is_current, on_done, keeps_conceals)
     end
   end
 
+  ---The parser the rows of `ranges` are to be drawn from now.
+  ---@param ranges { [1]: integer, [2]: integer }[]
+  ---@return vim.treesitter.LanguageTree
+  local function parser_for(ranges)
+    local tree = own_parser:trees()[1]
+    for _, range in ipairs(tree and ranges or {}) do
+      if require("rubric.tables").needs_filling(tree:root(), buf, range[1], range[2]) then
+        return get_filled_parser(buf) or own_parser
+      end
+    end
+    return own_parser
+  end
+
+  ---@type fun()
+  local start
+  ---@type fun(next: vim.treesitter.LanguageTree)
+  local parse_blocks
+
+  ---Go on with another parser, or start again, when what is parsed is not what is to be drawn now.
+  ---@return boolean moved the caller has nothing left to do
+  local function follow()
+    local filled = filled_parsers[buf]
+    if parser ~= own_parser then
+      if not filled or filled.parser ~= parser or filled.tick ~= vim.api.nvim_buf_get_changedtick(buf) then
+        -- The text was edited while this parser, which does not follow it, parsed.
+        start()
+        return true
+      end
+      return false
+    end
+    local ok, next = pcall(parser_for, M.ranges(buf))
+    if not ok then
+      warn_parse_error(buf, next)
+    elseif next ~= parser then
+      parse_blocks(next)
+      return true
+    end
+    return false
+  end
+
   -- An error that leaves a parse callback keeps its range marked as being parsed in the
   -- LanguageTree, so no later parse of it would draw: the callbacks below catch theirs.
   ---@param complete boolean whether every row the elements asked for is parsed
   local function draw_now(complete)
+    if follow() then
+      return
+    end
     -- Ranges and the cursor are read now: they may have moved while the parse ran.
     local tree = parser:trees()[1]
     if tree then
@@ -670,6 +753,9 @@ function M.render(buf, is_current, on_done, keeps_conceals)
   ---Parse what drawing needs, and draw. `parsed` are the rows parsed so far.
   ---@param parsed { [1]: integer, [2]: integer }|nil
   local function parse_and_draw(parsed)
+    if follow() then
+      return
+    end
     local ranges, tree = M.ranges(buf), parser:trees()[1]
     if #ranges == 0 or not tree then
       draw_now(false)
@@ -708,10 +794,11 @@ function M.render(buf, is_current, on_done, keeps_conceals)
     end)
   end
 
-  local function start()
-    if not is_wanted() then
-      return
-    end
+  ---Parse the blocks with `next`, then draw from it. When another render() parses with it, start again
+  ---once that has ended.
+  ---@param next vim.treesitter.LanguageTree
+  function parse_blocks(next)
+    parser = next
     if parsing[parser] then
       waiting[parser] = start
       return
@@ -727,6 +814,12 @@ function M.render(buf, is_current, on_done, keeps_conceals)
       end
       parse_and_draw()
     end)
+  end
+
+  function start()
+    if is_wanted() then
+      parse_blocks(own_parser)
+    end
   end
   start()
 end

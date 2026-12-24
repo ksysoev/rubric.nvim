@@ -31,25 +31,21 @@ local function near_pipe(buf, row)
   return false
 end
 
----The table of `buf` that has the row `row`, in a tree parsed now. When the buffer has body rows
----tree-sitter cannot read (of empty cells, or of dashes), the tree is that of a text with other
----ones in their place.
+---The table of `buf` that has the row `row`, in a tree parsed now.
 ---@param buf integer
 ---@param row integer 0-based
 ---@return rubric.tables.Table|nil tbl nil when there is none, or not all of it could be read
 ---@return integer index of the row in the table's rows
 local function table_at(buf, row)
-  local tables = require("rubric.tables")
   -- Most lines are done here, before anything is parsed.
   if not near_pipe(buf, row) then
     return nil, 0
   end
-  local filled = tables.fill_rows(vim.api.nvim_buf_get_lines(buf, 0, -1, false))
-  local root = require("rubric.align").root(buf, filled)
+  local root = require("rubric.align").root(buf)
   if not root then
     return nil, 0
   end
-  for _, tbl in ipairs(tables.find(root, buf, row, row + 1)) do
+  for _, tbl in ipairs(require("rubric.tables").find(root, buf, row, row + 1)) do
     for index, table_row in ipairs(tbl.rows) do
       if table_row.row == row and not tbl.broken then
         return tbl, index

@@ -194,9 +194,8 @@ end
 local table_query
 
 ---Whether the rows of `tbl` are still one table that can be read whole once they have the text
----of `layouts`. Not every table is: a row of empty cells that tree-sitter reads while it is
----written `| | |` ends the table in a parse error once it is padded. The aligned rows are parsed
----as a text of their own, without what stands before each row.
+---of `layouts`. The aligned rows are parsed as a text of their own, without what stands before each
+---row, and with other text in the rows tree-sitter cannot read.
 ---@param tbl rubric.tables.Table
 ---@param layouts rubric.align.Layout[] of the rows of `tbl`, in their order
 ---@return boolean
@@ -205,7 +204,8 @@ local function stays_readable(tbl, layouts)
   for index, row in ipairs(tbl.rows) do
     text[index] = layouts[index].text:sub(row.col + 1)
   end
-  local source = table.concat(text, "\n") .. "\n"
+  local tables = require("rubric.tables")
+  local source = tables.source(tables.fill_rows(text) or text)
   local parsed, trees = pcall(function()
     return vim.treesitter.get_string_parser(source, "markdown"):parse()
   end)
@@ -249,16 +249,18 @@ end
 ---@field row rubric.tables.Row the row as it was read
 ---@field layout rubric.align.Layout
 
----The root of a `markdown` tree of `buf` that is up to date with its text. A buffer rubric
----renders has a parser, which only parses what changed. Any other buffer is parsed from its text:
+---The root of a `markdown` tree of `buf` that is up to date with its text. When the buffer has
+---table rows tree-sitter cannot read, the tree is that of a text with other ones in their place
+---(tables.fill_rows()). A buffer rubric renders has a parser, which only parses what changed. Any other buffer is parsed from its text:
 ---a buffer parser made for it here would stay with the buffer, with nothing to drop it.
 ---@param buf integer
----@param lines? string[] the text to parse in place of the buffer's (tables.fill_rows())
 ---@return TSNode|nil root
 ---@return string|nil err
-function M.root(buf, lines)
-  local render = require("rubric.render")
-  if not lines and require("rubric.attach").is_enabled(buf) then
+function M.root(buf)
+  local render, tables = require("rubric.render"), require("rubric.tables")
+  local lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
+  local filled = tables.fill_rows(lines)
+  if not filled and require("rubric.attach").is_enabled(buf) then
     local root = render.root(buf)
     if root then
       return root
@@ -268,7 +270,7 @@ function M.root(buf, lines)
   if not ok then
     return nil, err
   end
-  local text = table.concat(lines or vim.api.nvim_buf_get_lines(buf, 0, -1, false), "\n") .. "\n"
+  local text = tables.source(filled or lines)
   local parsed, trees = pcall(function()
     return vim.treesitter.get_string_parser(text, "markdown"):parse()
   end)
