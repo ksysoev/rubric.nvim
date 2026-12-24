@@ -3,14 +3,13 @@
 --- and toggle subcommands call `enable()`, `disable()` and `toggle()`. A buffer the user enabled
 --- is rendered again when it is loaded again (`on_loaded()`). A FileType event on a rendered
 --- buffer sets the options of its windows again (lua/rubric/winopts.lua). A rendered buffer is
---- drawn
---- again when its text changes (after DEBOUNCE_MS; whoever changes it, also while another buffer
+--- drawn again when its text changes (after DEBOUNCE_MS; whoever changes it, also while another buffer
 --- is current, and when it is read again from its file), when the cursor moves to another line,
 --- when a window showing it scrolls or is resized, when 'wrap' or another option that changes
---- what fits a window is set, or 'tabstop' or another one that changes how wide the text is, or
---- the width its lines wrap at changes otherwise (a table or a Mermaid diagram is drawn or not by
---- it), and when the current window changes or shows the buffer anew (the cursor line of the
---- current window is the one that shows its original text).
+--- what fits a window is set, or 'tabstop' or another one that changes how wide the text is, when
+--- one of these widths changes without an event (watch_widths()), and when the current window
+--- changes or shows the buffer anew (the cursor line of the current window is the one that shows
+--- its original text).
 --- See |rubric-activation|.
 --- A rendered buffer also loses the conceals of Neovim's own Markdown highlighting
 --- (lua/rubric/conceals.lua for tree-sitter, lua/rubric/legacy_conceals.lua for the syntax file),
@@ -29,7 +28,8 @@ M.DEBOUNCE_MS = 100
 ---@field conceals_pending? boolean a `conceals.apply()` is scheduled
 ---@field syntax_pending? boolean a `legacy_conceals.apply()` is scheduled, or runs
 ---@field limit? integer|false the width the buffer's lines wrap at (`util.wrap_width()`) at the last draw (false: no window wraps them)
----@field limit_pending? boolean a draw for another such width is scheduled
+---@field width_env? string what the width of the text depends on (`util.width_env()`) at the last draw
+---@field widths_pending? boolean a draw for another `limit` or `width_env` is scheduled
 ---@field watched? boolean the changes of its text are watched (watch_text())
 ---@field winopts_pending? boolean setting the window options again is scheduled (on_filetype())
 ---@field windows_pending? boolean setting the options of windows no event told of is scheduled (watch_windows())
@@ -106,11 +106,15 @@ local function render(buf)
   end
   -- Before every draw: tree-sitter highlighting may have started, or started again, since.
   strip_conceals(buf, state)
-  state.limit = require("rubric.util").wrap_width(buf) or false
+  local util = require("rubric.util")
+  state.limit = util.wrap_width(buf) or false
+  state.width_env = util.width_env(buf)
   require("rubric.render").render(buf, function()
     return attached[buf] == state
   end, function(reveal)
     state.reveal = reveal or false
+    -- The text is measured now: the parse may have taken a while.
+    state.width_env = util.width_env(buf)
   end, not owns_conceals(buf, state))
 end
 
@@ -293,24 +297,37 @@ local function on_win_enter(got_buffer)
   check_reveals_later()
 end
 
--- The width the lines of a buffer wrap at changes without an event when the text of a window
--- gets narrower or wider at the same window width ('number', 'signcolumn', 'foldcolumn', the
--- first sign, 'list'). A table is drawn or not by that width: draw again when it is another one
--- than at the last draw. Checked whenever a window showing the buffer is drawn, so kept cheap;
--- the draw records the width it was made with, so it does not ask for a next one.
+---Whether the widths `buf` was last drawn with are no longer those of now: the width its lines wrap
+---at, or what the width of its text depends on. Not before the first draw.
 ---@param buf integer
 ---@param state rubric.attach.State
-local function watch_limit(buf, state)
-  if state.limit_pending or state.limit == nil then
+---@return boolean
+local function widths_changed(buf, state)
+  if state.limit == nil then
+    return false
+  end
+  local util = require("rubric.util")
+  return (util.wrap_width(buf) or false) ~= state.limit or util.width_env(buf) ~= state.width_env
+end
+
+-- The width the lines of a buffer wrap at changes without an event when the text of a window
+-- gets narrower or wider at the same window width ('number', 'signcolumn', 'foldcolumn', the
+-- first sign, 'list'). A table is drawn or not by that width. And the width of the text itself
+-- changes without one when an autocommand that is not `nested` sets 'tabstop', 'vartabstop',
+-- 'ambiwidth' or 'emoji', and with setcellwidths(). Draw again when one is another than at the
+-- last draw. Checked whenever a window showing the buffer is drawn, so kept cheap; the draw
+-- records the widths it was made with, so it does not ask for a next one.
+---@param buf integer
+---@param state rubric.attach.State
+local function watch_widths(buf, state)
+  if state.widths_pending or not widths_changed(buf, state) then
     return
   end
-  if (require("rubric.util").wrap_width(buf) or false) == state.limit then
-    return
-  end
-  state.limit_pending = true
+  state.widths_pending = true
   vim.schedule(function()
-    state.limit_pending = nil
-    if attached[buf] == state and vim.api.nvim_buf_is_loaded(buf) then
+    state.widths_pending = nil
+    -- Another draw (on_option_set()) may have come first.
+    if attached[buf] == state and vim.api.nvim_buf_is_loaded(buf) and widths_changed(buf, state) then
       render(buf)
     end
   end)
@@ -344,14 +361,14 @@ end
 -- Tree-sitter highlighting started on a rendered buffer after it was enabled (a later
 -- `vim.treesitter.start()`) is noticed when a window showing the buffer is drawn. The highlighter
 -- cannot be replaced while Neovim draws, so that is scheduled. So is a draw for another width of
--- the text (watch_limit()), and setting the options of a window no event told of (watch_windows()).
+-- the text (watch_widths()), and setting the options of a window no event told of (watch_windows()).
 local function watch_highlighters()
   vim.api.nvim_set_decoration_provider(require("rubric.render").ns, {
     on_win = function(_, win, buf)
       local state = attached[buf]
       if state then
         watch_windows(win, buf, state)
-        watch_limit(buf, state)
+        watch_widths(buf, state)
       end
       if
         not state
@@ -582,9 +599,10 @@ local function create_global_autocmds()
   -- shows at the end of a line: a table, and a Mermaid diagram wider than the window's text
   -- area, is drawn only where it fits a window that wraps its lines. And no diagram is drawn
   -- while 'ambiwidth' makes its glyphs two cells wide. (A sign column that appears by itself
-  -- sets no option: watch_limit() sees the width change when the window is drawn.)
+  -- sets no option: watch_widths() sees the width change when the window is drawn.)
   -- The widths of the text, which the padding of code blocks and tables goes by, depend on the
-  -- tab stops, 'ambiwidth' and 'emoji'.
+  -- tab stops, 'ambiwidth' and 'emoji'. (Neovim has no OptionSet event for an option set in an
+  -- autocommand that is not `nested`, and none for setcellwidths(): watch_widths() sees those.)
   vim.api.nvim_create_autocmd("OptionSet", {
     group = global_group,
     pattern = {
