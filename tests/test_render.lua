@@ -50,6 +50,32 @@ T["highlights setext headings"] = function()
   end
 end
 
+T["highlights a setext heading up to its underline"] = MiniTest.new_set({
+  parametrize = {
+    { "in a quote", { "> Quote", "> ---", "> more text" }, "RubricH2", { 0, 1 } },
+    { "in a list item", { "- Item", "  ===", "  next para" }, "RubricH1", { 0, 1 } },
+    { "in a nested quote", { "> > Quote", "> > ===", "> next" }, "RubricH1", { 0, 1 } },
+    { "in a list in a quote", { "> - Two", ">   lines", ">   ---", ">   next" }, "RubricH2", { 0, 1, 2 } },
+    { "in a quote at the end of the file", { "> Quote", "> ---" }, "RubricH2", { 0, 1 } },
+    { "outside a container", { "Text", "===", "next" }, "RubricH1", { 0, 1 } },
+  },
+})
+
+T["highlights a setext heading up to its underline"]["when it is"] = function(_, lines, group, expected)
+  -- The cursor stays on a blank line above the text, so that no line of it is shown raw.
+  child.api.nvim_buf_set_lines(0, 1, -1, false, lines)
+  child.cmd("set filetype=markdown")
+  local rows = {}
+  for row = 0, #lines - 1 do
+    for _, mark in ipairs(helpers.marks_on(child, row + 1)) do
+      if mark.hl_group == group then
+        rows[#rows + 1] = row
+      end
+    end
+  end
+  eq(rows, expected)
+end
+
 T["links the highlight groups to the heading groups"] = function()
   open_headings()
   for level = 1, 6 do
