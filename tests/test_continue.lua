@@ -486,6 +486,99 @@ T["Enter"]["after an abbreviation that fails works the next time"] = function()
   eq(lines(), { "- a the", "- the" })
 end
 
+T["Enter"]["after an abbreviation that reads the next key continues the list"] = function()
+  child.cmd([[
+    function! Eatchar(pat)
+      let c = nr2char(getchar(0))
+      return (c =~ a:pat) ? '' : c
+    endfunction
+    function! Eatcharstr(pat)
+      let c = getcharstr(0)
+      return (c =~ a:pat) ? '' : c
+    endfunction
+  ]])
+  local cases = {
+    [[iabbrev <silent> teh the<C-R>=Eatchar('\s')<CR>]],
+    [[iabbrev <silent> teh the<C-R>=Eatcharstr('\s')<CR>]],
+    -- The key is dropped, whatever it is.
+    [[iabbrev <silent> teh the<C-R>=Eatchar('.')<CR>]],
+    [[iabbrev <expr> teh 'the' .. Eatchar('\s')]],
+  }
+  for _, abbreviation in ipairs(cases) do
+    child.cmd("iabclear")
+    child.cmd(abbreviation)
+    open({ "- a" })
+    child.type_keys("A", " teh", "<CR>", "x", "<Esc>")
+    eq({ abbreviation, lines() }, { abbreviation, { "- a the", "- x" } })
+    -- With the next keys typed ahead, as in a macro.
+    open({ "- a" })
+    child.type_keys("A teh<CR>x teh<CR>y<Esc>")
+    eq({ abbreviation, lines() }, { abbreviation, { "- a the", "- x the", "- y" } })
+  end
+  eq(helpers.notifications(child), {})
+end
+
+T["Enter"]["expands an abbreviation once"] = function()
+  child.cmd("iabbrev teh the")
+  child.cmd("iabbrev the THE")
+  child.cmd("iabbrev foo foo foo")
+  open({ "- a" })
+  child.type_keys("A", " teh", "<CR>", "foo", "<CR>", "x", "<Esc>")
+  eq(lines(), { "- a the", "- foo foo", "- x" })
+end
+
+T["Enter"]["expands an abbreviation that runs the event loop once"] = function()
+  child.cmd([[iabbrev <expr> teh execute('sleep 20m')[1:] .. 'the']])
+  child.cmd("iabbrev the THE")
+  open({ "- a" })
+  child.type_keys("A teh<CR>x<Esc>")
+  -- The child answers during the sleep too.
+  vim.wait(2000, function()
+    return mode() == "n"
+  end, 20)
+  eq(lines(), { "- a the", "- x" })
+end
+
+T["Enter"]["after an abbreviation that ends Insert mode or changes the buffer runs no CTRL-]"] = function()
+  child.cmd("iabbrev foo bar<Esc>")
+  child.cmd("iabbrev teh the<Cmd>enew!<CR>")
+  open({ "- a", "text" })
+  -- In Normal mode CTRL-] would jump to a tag, and fail.
+  child.type_keys("A foo<CR>")
+  eq(mode(), "n")
+  eq(lines(), { "- a bar", "text" })
+
+  child.cmd("inoremap <C-]> mapped")
+  open({ "- a" })
+  child.bo.bufhidden = "hide"
+  child.type_keys("A teh<CR>x<Esc>")
+  eq(lines(), { "", "x" })
+end
+
+T["Enter"]["after an abbreviation leaves the mappings of CTRL-] as they were"] = function()
+  child.cmd("iabbrev teh the")
+  child.cmd([[iabbrev <expr> zz execute('throw "boom"')]])
+  -- Without leftovers, no longer mapping makes a typed CTRL-] wait.
+  local function mapped()
+    return child.fn.mapcheck("<C-]><Plug>", "i") .. child.fn.mapcheck("<C-]><Plug>", "n")
+  end
+  open({ "- a" })
+  child.type_keys("A", " teh", "<CR>")
+  eq(mapped(), "")
+  -- The error drops the keys that follow, and type_keys() throws it.
+  pcall(child.type_keys, " zz", "<CR>")
+  child.type_keys("<Esc>")
+  eq(mapped(), "")
+
+  open({ "- a" })
+  child.cmd("inoremap <C-]> global")
+  child.cmd("inoremap <buffer> <nowait> <C-]> local")
+  child.type_keys("A", " teh", "<CR>", "<C-]>", "<Esc>")
+  eq(lines(), { "- a the", "- local" })
+  child.cmd("iunmap <buffer> <C-]>")
+  eq(child.fn.maparg("<C-]>", "i"), "global")
+end
+
 T["Enter"]["continues the list during a completion without a popup menu"] = function()
   child.o.completeopt = "menu"
   open({ "uniqueword", "- uniq" })
