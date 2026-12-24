@@ -554,6 +554,27 @@ T["abbreviation expands once and leaves no mapping of CTRL-]"] = function()
   eq(child.fn.mapcheck("<C-]><Plug>", "i") .. child.fn.mapcheck("<C-]><Plug>", "n"), "")
 end
 
+T["abbreviation that presses the key of another helper"] = function()
+  -- Mapped by the user, so that the text of an abbreviation can use them.
+  child.cmd("imap <Tab> <Plug>(rubric-table-next)")
+  child.cmd("imap <S-Tab> <Plug>(rubric-table-prev)")
+  child.cmd("imap <CR> <Plug>(rubric-list-enter)")
+  child.cmd("iabbrev foo foo<CR>bar")
+  open({ "> | a | b |", "> | --- | --- |", "> | c | d |" })
+  put_cursor(3, 5)
+  child.type_keys("i", " foo", "<Tab>", "X")
+  eq(lines()[4], "> | bar   | Xd |")
+  child.type_keys("<Esc>")
+
+  child.cmd("iabbrev foo foo<S-Tab>")
+  open({ "| a | b |", "| --- | --- |", "| c | d |" })
+  put_cursor(3, 3)
+  child.type_keys("i", " foo", "<Tab>", "X", "<Esc>")
+  -- One cell back, and one on.
+  eq(lines()[3], "| Xc foo | d |")
+  eq(child.fn.mapcheck("<C-]><Plug>", "i"), "")
+end
+
 T["keymaps"] = MiniTest.new_set()
 
 T["keymaps"]["move the keys; outside a table the new key does its own action"] = function()

@@ -735,9 +735,6 @@ local function split(buf, row, col, line, place)
   end
 end
 
----What M.expand() feeds behind the CTRL-] that expands: a second CTRL-], and a `<Plug>` key.
-local EXPANDED = "<Plug>(rubric-expanded)"
-
 ---Feed CTRL-], which expands the abbreviation before the cursor as a typed key does, and then have
 ---the Ex command `run` done. The abbreviation may read the key that triggered it, with getchar()
 ---(`Eatchar()` in |abbreviations|). It must not get a part of that command, or the rest would be
@@ -745,10 +742,12 @@ local EXPANDED = "<Plug>(rubric-expanded)"
 ---it as text to insert. Unread it would act as a key of its own (expand again, or jump to a tag
 ---after an abbreviation that ends Insert mode), so it is then the start of a mapping that does
 ---`run`. The mappings are global and in all these modes: the abbreviation may change mode and
----buffer.
+---buffer. Each helper has its own: the abbreviation may press the key of another one.
+---@param name string the helper's key in the `keymaps` option
 ---@param run string an Ex command
-function M.expand(run)
-  local lhs = { EXPANDED, "<C-]>" .. EXPANDED }
+function M.expand(name, run)
+  local plug = ("<Plug>(rubric-expanded-%s)"):format(name)
+  local lhs = { plug, "<C-]>" .. plug }
   local modes = { "", "!" }
   for _, mode in ipairs(modes) do
     for _, keys in ipairs(lhs) do
@@ -758,7 +757,7 @@ function M.expand(run)
   -- They would make a typed CTRL-] wait for more keys. SafeState comes when no key is left to
   -- read, also after an error in the abbreviation, which drops the keys.
   vim.api.nvim_create_autocmd("SafeState", {
-    group = vim.api.nvim_create_augroup("rubric.continue.expanded", { clear = true }),
+    group = vim.api.nvim_create_augroup("rubric.expanded." .. name, { clear = true }),
     once = true,
     desc = "rubric.nvim: remove the mappings that follow an expanded abbreviation",
     callback = function()
@@ -770,7 +769,7 @@ function M.expand(run)
     end,
   })
   -- Each is put before the ones already fed.
-  vim.api.nvim_feedkeys(vim.keycode("<C-]>" .. EXPANDED), "im", false)
+  vim.api.nvim_feedkeys(vim.keycode("<C-]>" .. plug), "im", false)
   vim.api.nvim_feedkeys(vim.keycode("<C-]>"), "in", false)
 end
 
@@ -816,7 +815,7 @@ function M.enter(step)
     return
   end
   if step ~= "expanded" and mode == "i" and M.abbreviated(line, col) then
-    M.expand("lua require('rubric.continue').enter('expanded')")
+    M.expand("list_enter", "lua require('rubric.continue').enter('expanded')")
     return
   end
   if place.empty then

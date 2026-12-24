@@ -251,7 +251,7 @@ function M.press(step, prepared)
       return
     elseif continue.abbreviated(vim.api.nvim_get_current_line(), cursor[2]) then
       -- A typed Tab expands the abbreviation before the cursor, a mapping of it does not.
-      continue.expand(again)
+      continue.expand(HELPERS[step], again)
       return
     end
   end
