@@ -507,6 +507,83 @@ T["renders only near the visible range of a large file"] = function()
   expect_near_visible()
 end
 
+-- Hold every parse of inline elements from now on, as if it took long: _G.release() runs the ones
+-- held, and holds no more.
+local function hold_parses()
+  child.lua([[
+    local LanguageTree = require("vim.treesitter.languagetree")
+    local parse, held = LanguageTree.parse, {}
+    LanguageTree.parse = function(self, range, on_parse)
+      if on_parse and type(range) == "table" and type(range[1]) == "number" then
+        held[#held + 1] = function()
+          parse(self, range, on_parse)
+        end
+        return
+      end
+      return parse(self, range, on_parse)
+    end
+    _G.release = function()
+      LanguageTree.parse = parse
+      for _, run in ipairs(held) do
+        run()
+      end
+      return #held
+    end
+  ]])
+end
+
+T["draws once for the renders asked for while it parses"] = function()
+  open_headings()
+  hold_parses()
+  child.lua([[
+    local headings = require("rubric.elements.headings")
+    local render = headings.render
+    _G.draws, _G.done = 0, {}
+    headings.render = function(ctx)
+      _G.draws = _G.draws + 1
+      render(ctx)
+    end
+    for index = 1, 3 do
+      require("rubric.render").render(vim.api.nvim_get_current_buf(), function()
+        return true
+      end, function()
+        table.insert(_G.done, index)
+      end)
+    end
+  ]])
+  eq(child.lua_get("_G.draws"), 0)
+  eq(child.lua_get("_G.release()"), 3)
+  helpers.wait(child, "#_G.done > 0")
+  eq(child.lua_get("_G.draws"), 1)
+  eq(child.lua_get("_G.done"), { 3 })
+  eq(helpers.mark_rows(child), ALL_ROWS)
+end
+
+T["draws the rows the window shows when it moved during the parse"] = function()
+  local path = child.lua_get("vim.fn.tempname() .. '.md'")
+  local lines = {}
+  for index = 1, 600 do
+    lines[index] = "some **bold** text"
+  end
+  child.fn.writefile(lines, path)
+  helpers.edit(child, path)
+  -- No event tells of the move, so no other render draws the new rows.
+  child.o.eventignore = "all"
+  hold_parses()
+  child.lua([[
+    require("rubric.render").render(vim.api.nvim_get_current_buf(), function()
+      return true
+    end, function()
+      _G.done = true
+    end)
+    vim.cmd("normal! G")
+    vim.cmd("redraw")
+    _G.release()
+  ]])
+  helpers.wait(child, "_G.done")
+  eq(#helpers.marks_on(child, 590) > 0, true)
+end
+
 T["applies per-level glyphs and highlights"] = function()
   child.lua([[require("rubric").setup({ headings = { h2 = { glyph = "II ", highlight = "Error" } } })]])
   open_headings()
