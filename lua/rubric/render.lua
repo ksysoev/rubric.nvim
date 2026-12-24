@@ -442,10 +442,16 @@ function M.invalidate(buf)
   end
 end
 
+---The number of the last render() of each buffer, and of the last one of all.
+---@type table<integer, integer>
+local last_render = {}
+local renders = 0
+
 ---Drop rubric's own parser of `buf`: its buffer is unloaded, which detaches the parser.
 ---@param buf integer
 function M.forget(buf)
   own_parsers[buf] = nil
+  last_render[buf] = nil
 end
 
 ---Buffers whose parse failed, so the failure is logged once per buffer.
@@ -490,6 +496,8 @@ end
 ---The blocks are parsed first: they tell how far the tables reach. `on_done`, if given, is called
 ---with the revealed row once the marks are drawn: at once when the tree is up to date, later
 ---otherwise. An error while drawing is caught and reported once, and `on_done` is still called.
+---A call made while an earlier one of the same buffer still parses takes its place: the earlier one
+---neither draws nor calls its `on_done`.
 ---@param buf integer
 ---@param is_current fun(): boolean whether the buffer should still be drawn when parsing ends
 ---@param on_done? fun(reveal: integer|nil)
@@ -501,6 +509,15 @@ function M.render(buf, is_current, on_done, keeps_conceals)
   local parser = get_parser(buf)
   if not parser then
     return
+  end
+
+  -- The cursor may move many times while a long table is parsed: only the last call draws, not
+  -- each of them, one after the other, when the parse ends.
+  renders = renders + 1
+  local this_render = renders
+  last_render[buf] = this_render
+  local function is_wanted()
+    return last_render[buf] == this_render and vim.api.nvim_buf_is_valid(buf) and is_current()
   end
 
   local function done()
@@ -529,7 +546,7 @@ function M.render(buf, is_current, on_done, keeps_conceals)
   ---@param on_parsed fun(err: any) `err` is nil when the rows are parsed
   local function parse_rows(rows, on_parsed)
     local ok, parse_err = pcall(parser.parse, parser, rows, function(err, trees)
-      if vim.api.nvim_buf_is_valid(buf) and is_current() then
+      if is_wanted() then
         on_parsed(not trees and (err or "no tree") or err)
       end
     end)
@@ -581,7 +598,7 @@ function M.render(buf, is_current, on_done, keeps_conceals)
 
   -- No range: only the blocks are parsed.
   parser:parse(nil, function(err, trees)
-    if not vim.api.nvim_buf_is_valid(buf) or not is_current() then
+    if not is_wanted() then
       return
     end
     if err or not trees then
