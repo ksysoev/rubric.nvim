@@ -55,7 +55,7 @@ local M = {}
 ---@field direction rubric.mermaid.Direction where the edges point: top to bottom, left to right, or the reverse of either
 ---@field nodes rubric.mermaid.Node[] in the order they were first named
 ---@field edges rubric.mermaid.Edge[] in the order they were first written
----@field subgraphs rubric.mermaid.Subgraph[] in the order they were added, a subgraph after the one it is nested in
+---@field subgraphs rubric.mermaid.Subgraph[] in the order they were added, but a subgraph after the one it is nested in
 ---@field private by_id table<string, rubric.mermaid.Node>
 ---@field private seen table<string, rubric.mermaid.Edge> the edges added, by "from\0to"
 ---@field private subgraph_by_id table<string, rubric.mermaid.Subgraph>
@@ -211,6 +211,30 @@ function Graph:add_subgraph(id, title, parent)
     parent.children[#parent.children + 1] = subgraph
   end
   return subgraph
+end
+
+---Nest `subgraph`, which is at the top, in `parent`, with the subgraphs in it: a parser that
+---learns only after both were added that one is in the other. `parent` must not be in `subgraph`.
+---@param subgraph rubric.mermaid.Subgraph
+---@param parent rubric.mermaid.Subgraph
+function Graph:nest(subgraph, parent)
+  subgraph.parent = parent
+  parent.children[#parent.children + 1] = subgraph
+  -- Keep each subgraph after the one it is in: the subgraphs at the top in their order, each
+  -- followed by the ones in it.
+  local ordered = {}
+  ---@param list rubric.mermaid.Subgraph[]
+  local function add(list)
+    for _, each in ipairs(list) do
+      ordered[#ordered + 1] = each
+      add(each.children)
+    end
+  end
+  local top = vim.tbl_filter(function(each)
+    return each.parent == nil
+  end, self.subgraphs)
+  add(top)
+  self.subgraphs = ordered
 end
 
 ---Make the node `id` a direct member of `subgraph`. A node is a member of one subgraph at most:

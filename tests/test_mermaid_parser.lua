@@ -366,6 +366,24 @@ T["edges"]["need a node on both ends"] = function()
   eq(err_of("graph TD\n--> B"), 'line 2: cannot parse "--> B"')
 end
 
+T["edges"]["stop the parse at an edge past the limit"] = function()
+  local froms, tos = {}, {}
+  for index = 1, 1000 do
+    froms[index] = "A" .. index
+    tos[index] = "B" .. index
+  end
+  local lines = { "graph TD", table.concat(froms, " & ") .. " --> " .. table.concat(tos, " & ") }
+  local start = vim.uv.hrtime()
+  eq({ flowchart.parse(lines, 100) }, { nil, "too large to draw (more than 100 edges)" })
+  -- A million pairs would take a second.
+  eq((vim.uv.hrtime() - start) / 1e6 < 100, true)
+  local chain = { "graph TD", "a --> b & c & d" }
+  eq(#assert(flowchart.parse(chain, 3)).edges, 3)
+  eq({ flowchart.parse(chain, 2) }, { nil, "too large to draw (more than 2 edges)" })
+  -- A node named twice in a group is linked once.
+  eq(#assert(flowchart.parse({ "graph TD", "a & a & a --> b & b" }, 1)).edges, 1)
+end
+
 T["styles"] = MiniTest.new_set()
 
 T["styles"]["are read and left out, up to the end of their statement"] = function()
@@ -390,6 +408,15 @@ T["styles"]["are read and left out, up to the end of their statement"] = functio
     nodes = { "id1=Start (round)", "id2=Stop (round)", "A=A", "B=B", "C=C", "D=D" },
     edges = { "id1>id2", "A>B", "B>C", "C>D" },
   })
+end
+
+T["styles"]["add the node a style is for"] = function()
+  eq(parse("graph TD\nA --> B\nstyle C fill:#f00").nodes, { "A=A", "B=B", "C=C" })
+  eq(parse("graph TD\nstyle C fill:#f00\nA --> C").nodes, { "C=C", "A=A" })
+  -- Not in the subgraph it is written in, and not for the id of a subgraph.
+  eq(parse("graph TD\nsubgraph one\n  a\n  style c fill:#f00\nend").subgraphs, { "one=one: a" })
+  eq(parse("graph TD\nsubgraph one\n  a\nend\nstyle one fill:#f00").nodes, { "a=a" })
+  eq(parse("graph TD\nstyle one fill:#f00\nsubgraph one\n  a\nend").nodes, { "a=a" })
 end
 
 T["subgraphs"] = MiniTest.new_set()
@@ -495,6 +522,35 @@ T["subgraphs"]["are ends of links, also written before them"] = function()
   })
   -- Not a parallel edge: the error is the one of two different links between the same ends.
   eq(err_of(source .. "\n  two --> c1"), "line 12: parallel edges are not supported yet")
+end
+
+T["subgraphs"]["nest a subgraph at the top in the first later one to end that names it"] = function()
+  eq(parse("graph TD\nsubgraph one\n  a\nend\nsubgraph two\n  one\nend").subgraphs, { "two=two: ", "one<two=one: a" })
+  -- A subgraph comes after the one it is in, also when it was written before it, and is in the
+  -- first to end that names it.
+  eq(
+    parse("graph TD\nsubgraph one\n  a\nend\nsubgraph two\n  one --> b\nend\nsubgraph three\n  one\n  c\nend").subgraphs,
+    {
+      "two=two: b",
+      "one<two=one: a",
+      "three=three: c",
+    }
+  )
+  -- Named before it is written, too; and not in a subgraph it is in itself.
+  eq(parse("graph TD\nsubgraph two\n  one\n  b\nend\nsubgraph one\n  a\nend").subgraphs, {
+    "two=two: b",
+    "one<two=one: a",
+  })
+  eq(parse("graph TD\nsubgraph one\n  two\n  a\nend\nsubgraph two\n  one\n  b\nend").subgraphs, {
+    "one=one: a",
+    "two<one=two: b",
+  })
+  eq(parse("graph TD\nsubgraph x\n  subgraph y\n    x\n    a\n  end\nend").subgraphs, { "x=x: ", "y<x=y: a" })
+  -- One nested this way is in the subgraph for the links to it.
+  eq(
+    err_of("graph TD\nsubgraph one\n  a\nend\nsubgraph two\n  one\nend\ntwo --> a"),
+    "line 8: links between a subgraph and its own nodes are not supported yet"
+  )
 end
 
 T["subgraphs"]["may be named like a node that a link names as a word"] = function()

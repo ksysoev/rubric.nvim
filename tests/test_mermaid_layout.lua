@@ -1754,6 +1754,32 @@ local function each_direction(source, check_one)
   end
 end
 
+T["subgraphs"]["draw one that a later subgraph names inside that one's frame"] = function()
+  local source = "flowchart {direction}\nsubgraph one\n  a\nend\nsubgraph two [Two]\n  one --> b\nend"
+  expect_drawing((source:gsub("{direction}", "TD")), {
+    "┌─ Two ─────┐",
+    "│           │",
+    "│ ┌─ one ─┐ │",
+    "│ │       │ │",
+    "│ │ ┌───┐ │ │",
+    "│ │ │ a │ │ │",
+    "│ │ └───┘ │ │",
+    "│ │       │ │",
+    "│ └───┬───┘ │",
+    "│     │     │",
+    "│     ▼     │",
+    "│   ┌───┐   │",
+    "│   │ b │   │",
+    "│   └───┘   │",
+    "│           │",
+    "└───────────┘",
+  })
+  each_direction(source, function(direction, text)
+    local graph = assert(flowchart.parse(vim.split(text, "\n", { plain = true })))
+    eq({ direction, check.problem(graph) }, { direction, nil })
+  end)
+end
+
 T["subgraphs"]["cut a long or turned link at the frame, not at the node it is laid out from"] = function()
   -- `c --> S` closes a cycle and is laid out from `a`, in the first rank of `S`: its line is cut
   -- where it meets the bottom of the frame, and does not go on to `a`.
@@ -2600,8 +2626,9 @@ T["render()"]["does not draw a graph with too many nodes or edges"] = function()
   eq(mermaid.render(long_edges("LR", 30, mermaid.MAX_EDGES)) ~= nil, true)
   local before = #log_lines()
   local source = long_edges("LR", 30, mermaid.MAX_EDGES + 1)
-  eq({ mermaid.render(source) }, { nil, "too large to draw (30 nodes, 101 edges)" })
-  eq({ mermaid.render(source) }, { nil, "too large to draw (30 nodes, 101 edges)" })
+  -- The parse stops at the edge past the limit.
+  eq({ mermaid.render(source) }, { nil, "too large to draw (more than 100 edges)" })
+  eq({ mermaid.render(source) }, { nil, "too large to draw (more than 100 edges)" })
   -- Logged like any other reason: once for the text.
   eq(#log_lines(), before + 1)
 end

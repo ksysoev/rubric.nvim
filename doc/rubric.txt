@@ -327,11 +327,14 @@ Supported so far:
 • subgraphs, nested or not: `subgraph id`, `subgraph id [Title]` (also
   `id[Title]` and `id["Title"]`), `subgraph "Title"` and `subgraph Title in
   words` (whose id is its title), each closed by `end`. A node is in the
-  first subgraph to end that names it, as in Mermaid. A link to or from the
-  id of a subgraph starts or ends at its frame (see below);
+  first subgraph to end that names it, as in Mermaid, and so is a subgraph
+  at the top that another one names (`subgraph two` … `one` … `end` puts
+  `one` in `two`). A link to or from the id of a subgraph starts or ends at
+  its frame (see below);
 • `style`, `classDef`, `class`, `linkStyle` and `click` statements, and the
   `:::class` after a node, are read and left out: their colors and actions
-  are not applied, a diagram has rubric's own highlights;
+  are not applied, a diagram has rubric's own highlights. As in Mermaid, the
+  node of a `style` is added to the diagram, also when nothing else names it;
 • `;` between statements, and comment lines that start with `%%`.
 
 Lines are read in the direction of the diagram: a line leaves a box, may
@@ -509,7 +512,8 @@ which is logged once.
 
 A diagram of more than 100 nodes or more than 100 edges is not drawn: it
 stays a code block with the reason `mermaid: too large to draw (120 nodes,
-90 edges)`, nor one of more than 50 subgraphs (`mermaid: too large to draw
+90 edges)`, or `mermaid: too large to draw (more than 100 edges)` for one of
+too many edges, nor one of more than 50 subgraphs (`mermaid: too large to draw
 (60 subgraphs)`). Nor is one whose long links together cross more than 100
 ranks: a link crosses one rank for each dash, dot or equals sign more than
 the shortest link has (`---->` crosses two), and a link with text at least

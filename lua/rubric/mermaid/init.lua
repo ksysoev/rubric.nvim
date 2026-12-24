@@ -55,7 +55,7 @@ end
 ---@return rubric.mermaid.Canvas|nil
 ---@return string|nil err
 local function draw_flowchart(lines)
-  local graph, err = require("rubric.mermaid.flowchart").parse(lines)
+  local graph, err = require("rubric.mermaid.flowchart").parse(lines, M.MAX_EDGES)
   if not graph then
     return nil, err
   end

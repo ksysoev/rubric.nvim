@@ -11,6 +11,8 @@
 --- A node is a member of the first subgraph to end that names it in its body, as in Mermaid: a
 --- subgraph nested in another ends first, so a node both name is the inner one's. An id that names
 --- a subgraph is that subgraph wherever it is used, also in a link written before the subgraph.
+--- A subgraph at the top that another one's body names is nested in that one, the first to end
+--- that names it, as in Mermaid: `subgraph two; one; end` puts the subgraph `one` in `two`.
 
 local Graph = require("rubric.mermaid.graph")
 
@@ -97,6 +99,7 @@ local QUOTE_LENGTH = 20
 ---@field closed rubric.mermaid.flowchart.Open[] the subgraphs read, in the order of their `end`
 ---@field outlined table<string, integer> the ids given a text or a shape, with the line of the first time
 ---@field links table<string, integer> the line of each link between a subgraph and another end, by "from\0to"
+---@field max_edges? integer the most edges the graph may have; nil for no limit
 
 ---A link as it is read, before it joins its nodes.
 ---@class rubric.mermaid.flowchart.Link: rubric.mermaid.EdgeOptions
@@ -305,12 +308,18 @@ end
 ---@return string|nil err
 local function read_group(scanner, state)
   local ids = {}
+  local seen = {}
   while true do
     local id, err = read_node(scanner, state)
     if not id then
       return nil, err
     end
-    ids[#ids + 1] = id
+    -- A node named twice in a group is linked once: the edges of a link are then as many as
+    -- its pairs of ends, which bounds the work of a long group.
+    if not seen[id] then
+      seen[id] = true
+      ids[#ids + 1] = id
+    end
     local after = scanner.text:match("^%s*&%s*()", scanner.pos)
     if not after then
       return ids
@@ -634,6 +643,13 @@ local function read_statement(scanner, state)
   -- A keyword starts a statement, unless a link follows it: then it is the id of a node.
   if word and (STATEMENTS[word] or IGNORED[word]) and is_keyword(scanner.text, after) then
     if IGNORED[word] then
+      if word == "style" then
+        -- Mermaid adds the node a style is for, which may be named nowhere else.
+        local id = scanner.text:match("^%s+([%w_\128-\255]+)", after)
+        if id and not graph:subgraph(id) then
+          graph:add_node(id)
+        end
+      end
       scanner.pos = statement_end(scanner.text, after)
       return true
     end
@@ -680,6 +696,11 @@ local function read_statement(scanner, state)
         end
         local key = from .. "\0" .. to
         state.links[key] = state.links[key] or scanner.lnum
+        -- Stop at once: groups joined by `&` multiply into edges, `A & … --> B & …` of a
+        -- thousand nodes on each side into a million.
+        if state.max_edges and #graph.edges > state.max_edges then
+          return nil, ("too large to draw (more than %d edges)"):format(state.max_edges)
+        end
       end
     end
     froms = tos
@@ -737,7 +758,8 @@ end
 
 ---Give the subgraphs their members, now that every id is known to be a node or a subgraph: each
 ---subgraph, in the order of their `end`, takes the nodes its statements named that no subgraph
----took before. Then check what a layout cannot draw: an empty subgraph, and a link between a
+---took before, and the subgraphs they named that are at the top, unless that one is the subgraph
+---or a subgraph it is in. Then check what a layout cannot draw: an empty subgraph, and a link between a
 ---subgraph and a node or a subgraph inside it.
 ---@param state rubric.mermaid.flowchart.State
 ---@return boolean|nil ok
@@ -748,8 +770,11 @@ local function resolve_subgraphs(state)
   for _, closed in ipairs(state.closed) do
     lnums[closed.subgraph] = closed.lnum
     for _, id in ipairs(closed.mentioned) do
+      local named = graph:subgraph(id)
       if graph:node(id) then
         graph:add_member(closed.subgraph, id)
+      elseif named and not named.parent and not Graph.within(closed.subgraph, named) then
+        graph:nest(named, closed.subgraph)
       end
     end
   end
@@ -786,9 +811,11 @@ end
 
 ---Parse a flowchart.
 ---@param lines string[] the lines of the diagram, without the fences of its code block
+---@param max_edges? integer the most edges to read: the parse stops at one more, with the reason
+---"too large to draw (more than … edges)"; nil for no limit
 ---@return rubric.mermaid.Graph|nil graph
 ---@return string|nil err a short reason, with the line it is about when there is one
-function M.parse(lines)
+function M.parse(lines, max_edges)
   ---@type rubric.mermaid.flowchart.State|nil
   local state
   for lnum, line in ipairs(lines) do
@@ -802,7 +829,14 @@ function M.parse(lines)
         if not direction then
           return nil, err
         end
-        state = { graph = Graph.new(direction), open = {}, closed = {}, outlined = {}, links = {} }
+        state = {
+          graph = Graph.new(direction),
+          open = {},
+          closed = {},
+          outlined = {},
+          links = {},
+          max_edges = max_edges,
+        }
       end
       local ok, err = read_statements(scanner, state)
       if not ok then
