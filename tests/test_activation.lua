@@ -1216,4 +1216,102 @@ T["window options"]["saved for a window are dropped when it closes"] = function(
   eq(is_kept(win), false)
 end
 
+-- Run `code` in the child, with `...` its arguments, in an autocommand that is not `nested`: Neovim
+-- fires no event for the windows it closes and the buffers it wipes.
+local function in_autocommand(code, args)
+  child.lua(
+    [[
+      local code, args = ...
+      vim.api.nvim_create_autocmd("User", {
+        pattern = "RubricTest",
+        once = true,
+        callback = function()
+          assert(loadstring(code))(unpack(args))
+        end,
+      })
+      vim.cmd("doautocmd User RubricTest")
+    ]],
+    { code, args }
+  )
+end
+
+T["window options"]["saved for windows closed without a WinClosed event are dropped"] = function()
+  open_headings()
+  local wins = {}
+  for index = 1, 3 do
+    wins[index] = open_unentered(0, FLOAT)
+    eq(is_kept(wins[index]), true)
+  end
+  in_autocommand("for _, win in ipairs(...) do vim.api.nvim_win_close(win, true) end", { wins })
+  draw()
+  for _, win in ipairs(wins) do
+    eq(is_kept(win), false)
+  end
+  eq(is_kept(child.api.nvim_get_current_win()), true)
+  eq(winopts(), { 2, "v" })
+end
+
+-- What is left of the rendered buffer `buf`, once the debounce time is over.
+local function leftovers(buf)
+  return child.lua(
+    [[
+      local buf = ...
+      local attach = require("rubric.attach")
+      vim.wait(attach.DEBOUNCE_MS * 3)
+      local timers = 0
+      vim.uv.walk(function(handle)
+        if handle:get_type() == "timer" and not handle:is_closing() then
+          timers = timers + 1
+        end
+      end)
+      return {
+        valid = vim.api.nvim_buf_is_valid(buf),
+        enabled = attach.is_enabled(buf),
+        timers = timers,
+        group = pcall(vim.api.nvim_get_autocmds, { group = "rubric.buf." .. buf }),
+        messages = vim.api.nvim_exec2("messages", { output = true }).output,
+      }
+    ]],
+    { buf }
+  )
+end
+
+local NOTHING_LEFT = { valid = false, enabled = false, timers = 0, group = false, messages = "" }
+
+T["a rendered buffer wiped without a BufUnload event is detached"] = MiniTest.new_set({
+  parametrize = { { true }, { false } },
+})
+
+local wiped = T["a rendered buffer wiped without a BufUnload event is detached"]
+
+-- Change the text of `buf`, so that a draw is pending. In the call that wipes it: the debounce could
+-- end between two.
+local CHANGE =
+  "local buf, changed = ...; if changed then vim.api.nvim_buf_set_lines(buf, 0, 0, false, { '# New' }) end\n"
+
+wiped["by :noautocmd bwipeout!"] = function(changed)
+  open_headings()
+  local buf = child.api.nvim_get_current_buf()
+  child.lua(CHANGE .. "vim.cmd('noautocmd bwipeout! ' .. buf)", { buf, changed })
+  eq(leftovers(buf), NOTHING_LEFT)
+  eq(is_kept(buf), false)
+end
+
+wiped["by closing its window in an autocommand"] = function(changed)
+  local buf = child.lua([[
+    local buf = vim.api.nvim_create_buf(false, true)
+    vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "# One", "", "text" })
+    vim.bo[buf].bufhidden = "wipe"
+    return buf
+  ]])
+  local win = open_unentered(buf, FLOAT)
+  child.lua("vim.bo[...].filetype = 'markdown'", { buf })
+  eq(#helpers.mark_rows(child, buf) > 0, true)
+  in_autocommand(CHANGE .. "vim.api.nvim_win_close(select(3, ...), true)", { buf, changed, win })
+  eq(leftovers(buf), NOTHING_LEFT)
+  eq(is_kept(buf), false)
+  draw()
+  eq(is_kept(win), false)
+end
+
 return T

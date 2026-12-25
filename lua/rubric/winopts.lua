@@ -375,4 +375,15 @@ function M.forget(win)
   leaving[win] = nil
 end
 
+---Drop what is saved for windows that closed without a WinClosed event.
+function M.forget_closed()
+  for _, by_window in pairs({ saved, kept, announced, leaving }) do
+    for win in pairs(by_window) do
+      if not vim.api.nvim_win_is_valid(win) then
+        by_window[win] = nil
+      end
+    end
+  end
+end
+
 return M
