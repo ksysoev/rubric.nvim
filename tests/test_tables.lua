@@ -1206,6 +1206,38 @@ T["options"]["parse only the rows near the window with tables off"] = function()
   expect_no_errors()
 end
 
+T["options"]["parse only the rows near the window while a border character is not one screen column wide"] = function()
+  note_measured()
+  child.o.ambiwidth = "double"
+  open_long_table()
+  helpers.wait(child, "_G.parsed_to > 0")
+  eq(child.lua_get("_G.parsed_to") < 200, true)
+  -- The whole table once its border fits.
+  child.o.ambiwidth = "single"
+  child.cmd("normal! j")
+  helpers.wait(child, "_G.parsed_to >= 300")
+  expect_no_errors()
+end
+
+T["special buffers"]["have only the rows near the window parsed while they keep Neovim's conceals"] = function()
+  note_measured()
+  child.lua(
+    [[
+      local buf = vim.api.nvim_create_buf(false, true)
+      vim.api.nvim_buf_set_lines(buf, 0, -1, false, ...)
+      vim.api.nvim_set_current_buf(buf)
+      vim.bo[buf].filetype = "markdown"
+    ]],
+    { long_table() }
+  )
+  helpers.wait(child, "_G.parsed_to > 0")
+  eq(child.lua_get("_G.parsed_to") < 200, true)
+  -- The whole table once tables are drawn in it.
+  child.cmd("Rubric enable")
+  helpers.wait(child, "_G.parsed_to >= 300")
+  expect_no_errors()
+end
+
 T["unread rows"] = MiniTest.new_set()
 
 -- The number of border lines above and below tables: two for each table drawn.
