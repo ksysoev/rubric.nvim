@@ -295,6 +295,39 @@ T["fenced blocks"]["are drawn with a NUL byte in a line"] = function()
   expect_no_errors()
 end
 
+T["fenced blocks"]["draw a very long block without a freeze when the cursor moves"] = function()
+  -- A line of generated JSON has some 30 nodes in the tree: one for each punctuation mark.
+  local lines = { "```json" }
+  for i = 1, 10000 do
+    lines[#lines + 1] = ('  { "id": %d, "name": "item-%d", "tags": ["a", "b"], "ok": true },'):format(i, i)
+  end
+  lines[#lines + 1] = "```"
+  buffer(lines)
+  helpers.wait(child, "#vim.api.nvim_buf_get_extmarks(0, vim.api.nvim_get_namespaces().rubric, 0, -1, {}) > 0", 10000)
+  -- The cursor goes off the opening fence and back: each move draws, and hides or shows the fence.
+  local result = child.lua([[
+    local ns = vim.api.nvim_get_namespaces().rubric
+    local fastest, hidden = math.huge, {}
+    for index = 1, 6 do
+      vim.api.nvim_win_set_cursor(0, { index % 2 + 1, 0 })
+      local start = vim.uv.hrtime()
+      vim.api.nvim_exec_autocmds("CursorMoved", { buffer = 0 })
+      fastest = math.min(fastest, (vim.uv.hrtime() - start) / 1e6)
+      hidden[index] = false
+      for _, mark in ipairs(vim.api.nvim_buf_get_extmarks(0, ns, { 0, 0 }, { 0, -1 }, { details = true })) do
+        hidden[index] = hidden[index] or mark[4].conceal ~= nil
+      end
+    end
+    return { fastest = fastest, hidden = hidden }
+  ]])
+  eq(result.hidden, { true, false, true, false, true, false })
+  -- Some 20 ms; more than 200 ms when every node of the block is visited.
+  if result.fastest > 100 then
+    error(("drawing took %.0f ms"):format(result.fastest), 0)
+  end
+  expect_no_errors()
+end
+
 T["width"] = MiniTest.new_set()
 
 T["width"]["full reaches the right edge of every window"] = function()
