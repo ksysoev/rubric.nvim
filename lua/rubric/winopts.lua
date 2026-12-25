@@ -210,16 +210,39 @@ local function restore(wins)
   end
 end
 
----Set rubric's values on the windows of a rendered buffer, or give them the user's back.
+---`win`, the current window, may be about to show another buffer: note the options it has.
+---@param win integer
+local function keep(win)
+  local buf = vim.api.nvim_win_get_buf(win)
+  kept[win] = kept[win] or {}
+  kept[win][buf] = current(win)
+end
+
+---`win` has its options with the buffer it shows.
+---@param win integer
+local function note_shown(win)
+  announce(win)
+  keep(win)
+end
+
+---Set rubric's values on `wins`, or give them the user's back.
 ---@param wins integer[] windows that show the same buffer
 ---@param rendered boolean whether that buffer is rendered
 ---@param anew? boolean it was not rendered until now
-function M.sync(wins, rendered, anew)
+local function sync(wins, rendered, anew)
   if rendered then
     apply(wins, anew == true)
   else
     restore(wins)
   end
+end
+
+---Set rubric's values on the windows of `buf`, or give them the user's back.
+---@param buf integer
+---@param rendered boolean whether `buf` is rendered
+---@param anew? boolean it was not rendered until now
+function M.sync(buf, rendered, anew)
+  sync(vim.fn.win_findbuf(buf), rendered, anew)
 end
 
 ---Whether rubric knows that `win` shows the buffer it does: otherwise no event told so.
@@ -250,24 +273,24 @@ local function is_customized(win)
   return false
 end
 
----Set rubric's values on those of `wins` no event told of (`is_announced()`).
----@param wins integer[] windows that show the same rendered buffer
+---Set rubric's values on the windows of `buf` no event told of (`is_announced()`).
+---@param buf integer a rendered buffer
 ---@param keep_custom boolean leave a window alone whose options something set
-function M.sync_unannounced(wins, keep_custom)
+function M.sync_unannounced(buf, keep_custom)
   local unset = {}
-  for _, win in ipairs(wins) do
+  for _, win in ipairs(vim.fn.win_findbuf(buf)) do
     if not M.is_announced(win) then
       if has_values(win) or not (keep_custom and is_customized(win)) then
         unset[#unset + 1] = win
       else
-        M.shown(win)
+        note_shown(win)
       end
     end
   end
   apply(unset, true)
   for _, win in ipairs(unset) do
     if vim.api.nvim_win_is_valid(win) then
-      M.shown(win)
+      note_shown(win)
     end
   end
 end
@@ -283,18 +306,11 @@ function M.rendered(buf)
   end
 end
 
----`win` has its options with the buffer it shows.
----@param win integer
-function M.shown(win)
-  announce(win)
-  M.keep(win)
-end
-
 ---A new window was opened. It has the options, and still the buffer, of the window it is split from.
 ---@param win integer
-function M.opened(win)
+local function opened(win)
   inherit(win)
-  M.shown(win)
+  note_shown(win)
   starting[win] = true
   vim.schedule(function()
     starting[win] = nil
@@ -311,29 +327,21 @@ function M.entered(win, rendered, got_buffer)
     -- Opened without autocommands, it may have been given options since: they are its own.
     announce(win)
   end
-  M.sync({ win }, rendered)
+  sync({ win }, rendered)
   if vim.api.nvim_win_is_valid(win) then
-    M.shown(win)
+    note_shown(win)
   end
 end
 
 ---`win` is the current window, just entered or about to be left.
 ---@param win integer
-function M.visited(win)
+local function visited(win)
   last_window = win
-end
-
----`win`, the current window, may be about to show another buffer: note the options it has.
----@param win integer
-function M.keep(win)
-  local buf = vim.api.nvim_win_get_buf(win)
-  kept[win] = kept[win] or {}
-  kept[win][buf] = current(win)
 end
 
 ---`win` is about to close: keep the user's values for the next window that shows its buffer.
 ---@param win integer
-function M.closing(win)
+local function closing(win)
   if vim.api.nvim_win_is_valid(win) then
     local buf = vim.api.nvim_win_get_buf(win)
     remembered[buf] = saved_for(win, buf)
@@ -342,10 +350,10 @@ end
 
 ---The last window that shows a buffer is about to show another one, or to close.
 ---@param win integer
-function M.leave(win)
+local function leave(win)
   leaving[win] = vim.api.nvim_win_get_buf(win)
-  M.keep(win)
-  M.closing(win)
+  keep(win)
+  closing(win)
 end
 
 ---Neovim forgets the window options it kept for `buf`: it was deleted.
@@ -368,7 +376,7 @@ end
 
 ---Drop what is saved for a closed window.
 ---@param win integer
-function M.forget(win)
+local function forget(win)
   saved[win] = nil
   kept[win] = nil
   announced[win] = nil
@@ -384,6 +392,77 @@ function M.forget_closed()
       end
     end
   end
+end
+
+---Follow the window and buffer events from now on, and note the windows open now. Called once,
+---after the attach module has registered its own WinEnter and BufWinEnter handlers in `group`:
+---those call entered(), which goes by the window that was current before the one entered.
+---
+---The tables of the state stay upvalues of exported functions (this one, forget_buffer() and
+---forget_closed()): the spec that proves nothing is kept for a wiped buffer or a closed window
+---walks those upvalues.
+---@param group integer the augroup the autocommands go in (attach's `rubric`)
+function M.start(group)
+  -- Not `winnr("#")`: it does not find the window a new tab page is split from (`:tab split`), and
+  -- is not the current window when a new one is not entered.
+  visited(vim.api.nvim_get_current_win())
+  vim.api.nvim_create_autocmd({ "WinEnter", "WinLeave" }, {
+    group = group,
+    callback = function()
+      visited(vim.api.nvim_get_current_win())
+    end,
+  })
+  for _, win in ipairs(vim.api.nvim_list_wins()) do
+    note_shown(win)
+  end
+  vim.api.nvim_create_autocmd("WinNew", {
+    group = group,
+    callback = function()
+      opened(vim.api.nvim_get_current_win())
+    end,
+  })
+  vim.api.nvim_create_autocmd("BufLeave", {
+    group = group,
+    callback = function()
+      keep(vim.api.nvim_get_current_win())
+    end,
+  })
+  -- No window shows the buffer any more, but for the one leaving it.
+  vim.api.nvim_create_autocmd("BufWinLeave", {
+    group = group,
+    callback = function(args)
+      for _, win in ipairs(vim.fn.win_findbuf(args.buf)) do
+        leave(win)
+      end
+    end,
+  })
+  -- Later: the BufWinLeave of the closing window comes after this event. Window ids are not reused.
+  vim.api.nvim_create_autocmd("WinClosed", {
+    group = group,
+    callback = function(args)
+      local win = tonumber(args.match) or -1
+      closing(win)
+      vim.schedule(function()
+        forget(win)
+      end)
+    end,
+  })
+  vim.api.nvim_create_autocmd("BufWipeout", {
+    group = group,
+    callback = function(args)
+      M.forget_buffer(args.buf)
+    end,
+  })
+  -- `:bdelete` drops the window options Neovim keeps for the buffer. `:set nobuflisted` has this
+  -- event too, with the option off already, and keeps them.
+  vim.api.nvim_create_autocmd("BufDelete", {
+    group = group,
+    callback = function(args)
+      if vim.bo[args.buf].buflisted then
+        M.forget_buffer(args.buf)
+      end
+    end,
+  })
 end
 
 return M
