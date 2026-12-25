@@ -48,11 +48,14 @@ end
 
 ---Note the prefix of each row of `node` that has one. The rows of a block nested in a list or a
 ---quote start with a block_continuation, which holds the indentation and the `>` marks.
+---Only the named children are visited: the content of a fenced block also has an unnamed one for
+---each punctuation mark of the code. (`named_children()` is much slower than this loop.)
 ---@param node TSNode
 ---@param prefixes table<integer, integer>
 local function read_prefixes(node, prefixes)
-  for child in node:iter_children() do
-    if child:type() == "block_continuation" then
+  for index = 0, node:named_child_count() - 1 do
+    local child = node:named_child(index)
+    if child and child:type() == "block_continuation" then
       local row, _, _, end_col = child:range()
       prefixes[row] = end_col
     end
