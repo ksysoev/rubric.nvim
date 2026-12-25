@@ -1314,6 +1314,25 @@ wiped["by closing its window in an autocommand"] = function(changed)
   eq(is_kept(win), false)
 end
 
+-- Whether lua/rubric/attach.lua still lists `buf` among the rendered buffers whose text is not
+-- watched (`unwatched`, an upvalue of detach()).
+local function is_unwatched(buf)
+  return child.lua(
+    [[
+      local detach, index = require("rubric.attach").detach, 1
+      while true do
+        local name, value = debug.getupvalue(detach, index)
+        if name == "unwatched" then
+          return value[...] ~= nil
+        end
+        assert(name, "detach() has no upvalue `unwatched`")
+        index = index + 1
+      end
+    ]],
+    { buf }
+  )
+end
+
 -- No event and no watcher tells of the wipe of a buffer that was unloaded before: it is noticed
 -- when the screen is next drawn.
 wiped["by :noautocmd bwipeout!, after :noautocmd bunload!"] = function(changed)
@@ -1323,10 +1342,12 @@ wiped["by :noautocmd bwipeout!, after :noautocmd bunload!"] = function(changed)
   draw()
   eq(child.api.nvim_buf_is_loaded(buf), false)
   eq(child.lua_get("require('rubric.attach').is_enabled(...)", { buf }), true)
+  eq(is_unwatched(buf), true)
   child.cmd("noautocmd bwipeout! " .. buf)
   draw()
   eq(leftovers(buf), NOTHING_LEFT)
   eq(is_kept(buf), false)
+  eq(is_unwatched(buf), false)
 end
 
 wiped["by :bwipeout!, after :noautocmd bunload!"] = function(changed)
@@ -1336,9 +1357,11 @@ wiped["by :bwipeout!, after :noautocmd bunload!"] = function(changed)
   draw()
   eq(leftovers(buf), NOTHING_LEFT)
   eq(is_kept(buf), false)
+  eq(is_unwatched(buf), false)
 end
 
-wiped["by :noautocmd bwipeout!, when it was enabled while not loaded"] = function()
+-- Not in the set above: the text of a buffer that is not loaded cannot be changed.
+T["a rendered buffer that was enabled while not loaded is detached when wiped without events"] = function()
   local buf = child.lua(
     [[
       local buf = vim.fn.bufadd(...)
@@ -1353,6 +1376,7 @@ wiped["by :noautocmd bwipeout!, when it was enabled while not loaded"] = functio
   draw()
   eq(leftovers(buf), NOTHING_LEFT)
   eq(is_kept(buf), false)
+  eq(is_unwatched(buf), false)
 end
 
 T["a rendered buffer unloaded without a BufUnload event is drawn again when it is loaded"] = function()
@@ -1362,6 +1386,7 @@ T["a rendered buffer unloaded without a BufUnload event is drawn again when it i
   child.cmd("buffer " .. buf)
   draw()
   eq(child.lua_get("require('rubric.attach').is_enabled(...)", { buf }), true)
+  eq(is_unwatched(buf), false)
   eq(#helpers.mark_rows(child, buf) > 0, true)
   -- Its changes are watched again.
   child.api.nvim_buf_set_lines(buf, 0, -1, false, { "text" })

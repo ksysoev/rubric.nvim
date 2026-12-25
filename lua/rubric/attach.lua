@@ -38,8 +38,9 @@ M.DEBOUNCE_MS = 100
 ---@type table<integer, rubric.attach.State>
 local attached = {}
 
----Rendered buffers whose text is not watched (watch_text()): unloaded without a BufUnload event,
----or enabled while not loaded. Nothing tells when one of these is wiped without events either:
+---Rendered buffers whose text is not watched (watch_text()): unloaded without a BufUnload event
+---(also one loaded again that way, by `:noautocmd edit!`, until enable() watches it again), or
+---enabled while not loaded. Nothing tells when one of these is wiped without events either:
 ---release_wiped() looks for them when the screen is drawn.
 ---@type table<integer, rubric.attach.State>
 local unwatched = {}
