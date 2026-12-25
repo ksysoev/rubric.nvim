@@ -715,6 +715,16 @@ local function border_fits(border)
   return true
 end
 
+---Whether tables are drawn in a buffer now: they are enabled, the buffer does not keep the conceals
+---of Neovim's own Markdown highlighting (see `M.render()`), and the border fits. The one place
+---that decides it, for the drawing and for the rows to parse.
+---@param config rubric.Config
+---@param keeps_conceals boolean|nil
+---@return boolean
+local function draws_tables(config, keeps_conceals)
+  return config.tables.enabled and not keeps_conceals and border_fits(config.tables.border)
+end
+
 ---Whether `tbl` has a row between `first` and `last` (exclusive). Its node may reach further.
 ---@param tbl rubric.tables.Table
 ---@param first integer
@@ -728,7 +738,7 @@ end
 ---@param ctx rubric.render.Context
 local function draw(ctx)
   local nodes = require("rubric.tables").nodes(ctx.root, ctx.buf, ctx.first, ctx.last)
-  if #nodes == 0 or not border_fits(ctx.config.tables.border) then
+  if #nodes == 0 then
     return
   end
   local limit = require("rubric.util").wrap_width(ctx.buf)
@@ -743,20 +753,26 @@ end
 
 ---The rows whose inline elements must be parsed to draw the rows `first` to `last` (exclusive):
 ---these, and the rows not measured yet of each table that reaches into them. The width of a column
----goes by the cells of every row, however far from the windows.
+---goes by the cells of every row, however far from the windows. `first` and `last` as given while
+---no table is drawn in `buf`: no row is measured then.
 ---@param root TSNode root of the `markdown` tree of `buf`
 ---@param buf integer
 ---@param first integer 0-based
 ---@param last integer 0-based, exclusive
+---@param keeps_conceals boolean|nil the buffer keeps the conceals of Neovim's own Markdown highlighting
 ---@return integer first
 ---@return integer last exclusive
-function M.widen(root, buf, first, last)
+function M.widen(root, buf, first, last, keeps_conceals)
   local from, to = first, last
+  local config = require("rubric.config").get()
+  if not draws_tables(config, keeps_conceals) then
+    return from, to
+  end
   local nodes = require("rubric.tables").nodes(root, buf, first, last)
   if #nodes == 0 then
     return from, to
   end
-  local of_buf = kept_of(buf, require("rubric.config").get())
+  local of_buf = kept_of(buf, config)
   for _, node in ipairs(nodes) do
     local reading = reading_of({ buf = buf, root = root }, of_buf, node)
     if reading.from and reading.to and has_row_in(reading.tbl, first, last) then
@@ -772,7 +788,7 @@ end
 ---as its lines, with no room for the border lines.
 ---@param ctx rubric.render.Context
 function M.render(ctx)
-  if not ctx.config.tables.enabled or ctx.keeps_conceals then
+  if not draws_tables(ctx.config, ctx.keeps_conceals) then
     return
   end
   if vim.api.nvim_get_current_buf() == ctx.buf then

@@ -661,7 +661,57 @@ T["options"]["leave tables as text while a border character is not one screen co
   expect_no_errors()
 end
 
+-- Open a table of 300 rows, lines 0 to 301, with the cursor below it.
+local function open_tall_table()
+  local lines = { "| Name | Qty |", "|---|---|" }
+  for row = 1, 300 do
+    lines[#lines + 1] = "| n" .. row .. " | " .. row .. " |"
+  end
+  open_lines(lines)
+end
+
+-- The rows the tables element wants parsed to draw rows 0 to 9 of the current buffer, with no row
+-- of its tables measured yet: `{ first, last }`, 0-based, end exclusive.
+local function widened(keeps_conceals)
+  return child.lua(
+    [[
+      local tables = require("rubric.elements.tables")
+      local buf = vim.api.nvim_get_current_buf()
+      tables.forget(buf)
+      local root = vim.treesitter.get_parser(buf, "markdown"):parse()[1]:root()
+      return { tables.widen(root, buf, 0, 10, ...) }
+    ]],
+    { keeps_conceals or false }
+  )
+end
+
+T["options"]["ask for no row of a long table while a border character is not one screen column wide"] = function()
+  child.o.ambiwidth = "double"
+  open_tall_table()
+  eq(widened(), { 0, 10 })
+  -- The whole table once its border fits.
+  child.o.ambiwidth = "single"
+  eq(widened(), { 0, 302 })
+  expect_no_errors()
+end
+
+T["options"]["ask for no row of a long table with tables off"] = function()
+  setup({ tables = { enabled = false } })
+  open_tall_table()
+  eq(widened(), { 0, 10 })
+  setup({ tables = { enabled = true } })
+  eq(widened(), { 0, 302 })
+  expect_no_errors()
+end
+
 T["special buffers"] = MiniTest.new_set()
+
+T["special buffers"]["ask for no row of a long table when they keep Neovim's conceals"] = function()
+  open_tall_table()
+  eq(widened(true), { 0, 10 })
+  eq(widened(false), { 0, 302 })
+  expect_no_errors()
+end
 
 -- The floating windows of LSP hover and of diagnostics: Markdown scratch buffers that keep Neovim's
 -- own conceals, and whose height was made for their lines.
@@ -1153,6 +1203,38 @@ T["options"]["parse only the rows near the window with tables off"] = function()
   eq(child.lua_get("_G.last") < 200, true)
   setup({ tables = { enabled = true } })
   helpers.wait(child, "_G.last >= 300")
+  expect_no_errors()
+end
+
+T["options"]["parse only the rows near the window while a border character is not one screen column wide"] = function()
+  note_measured()
+  child.o.ambiwidth = "double"
+  open_long_table()
+  helpers.wait(child, "_G.parsed_to > 0")
+  eq(child.lua_get("_G.parsed_to") < 200, true)
+  -- The whole table once its border fits.
+  child.o.ambiwidth = "single"
+  child.cmd("normal! j")
+  helpers.wait(child, "_G.parsed_to >= 300")
+  expect_no_errors()
+end
+
+T["special buffers"]["have only the rows near the window parsed while they keep Neovim's conceals"] = function()
+  note_measured()
+  child.lua(
+    [[
+      local buf = vim.api.nvim_create_buf(false, true)
+      vim.api.nvim_buf_set_lines(buf, 0, -1, false, ...)
+      vim.api.nvim_set_current_buf(buf)
+      vim.bo[buf].filetype = "markdown"
+    ]],
+    { long_table() }
+  )
+  helpers.wait(child, "_G.parsed_to > 0")
+  eq(child.lua_get("_G.parsed_to") < 200, true)
+  -- The whole table once tables are drawn in it.
+  child.cmd("Rubric enable")
+  helpers.wait(child, "_G.parsed_to >= 300")
   expect_no_errors()
 end
 

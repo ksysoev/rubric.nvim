@@ -629,16 +629,13 @@ end
 ---@param buf integer
 ---@param root TSNode root of the `markdown` tree
 ---@param ranges { [1]: integer, [2]: integer }[] one at least
----@param keeps_conceals boolean|nil no table is drawn then
+---@param keeps_conceals boolean|nil passed on to the tables element, which decides whether tables are drawn
 ---@return { [1]: integer, [2]: integer } 0-based, end exclusive
 local function span_with_tables(buf, root, ranges, keeps_conceals)
   local rows = span(ranges)
-  if keeps_conceals or not require("rubric.config").get().tables.enabled then
-    return rows
-  end
   local tables = require("rubric.elements.tables")
   for _, range in ipairs(ranges) do
-    local first, last = tables.widen(root, buf, range[1], range[2])
+    local first, last = tables.widen(root, buf, range[1], range[2], keeps_conceals)
     rows = { math.min(rows[1], first), math.max(rows[2], last) }
   end
   return rows
