@@ -108,7 +108,8 @@ local check_reveals_when_idle
 
 local function render(buf)
   local state = attached[buf]
-  if not state then
+  -- Not valid: wiped without a BufUnload event, and not released yet (release_if_wiped()).
+  if not state or not vim.api.nvim_buf_is_valid(buf) then
     return
   end
   -- Before every draw: tree-sitter highlighting may have started, or started again, since.
@@ -152,6 +153,26 @@ local function render_later(buf)
   )
 end
 
+---Drop what is kept for `buf` until it is wiped, rendered or not.
+---@param buf integer
+local function forget_wiped(buf)
+  parsed_generation[buf] = nil
+  require("rubric.winopts").forget_buffer(buf)
+end
+
+---Detach `buf` when it was wiped without the events that do it (`:noautocmd bwipeout!`, a window
+---with 'bufhidden' "wipe" closed in an autocommand that is not `nested`). One that was only unloaded
+---that way stays rendered: enable() watches it again.
+---@param buf integer
+---@param state rubric.attach.State
+local function release_if_wiped(buf, state)
+  if attached[buf] == state and not vim.api.nvim_buf_is_valid(buf) then
+    M.detach(buf, true)
+    require("rubric.render").forget(buf)
+    forget_wiped(buf)
+  end
+end
+
 ---Watch the text of `buf` and draw it again, after the debounce, when it changes. The
 ---TextChanged autocommands are not enough: they fire for the current buffer only, so a buffer
 ---shown in another window and changed from elsewhere (`nvim_buf_set_lines()`, a plugin, an LSP
@@ -178,8 +199,14 @@ local function watch_text(buf, state)
         render_later(buf)
       end
     end,
+    -- Comes with every unload, also without events. A buffer being wiped is still valid here.
     on_detach = function()
       state.watched = false
+      if attached[buf] == state then
+        vim.schedule(function()
+          release_if_wiped(buf, state)
+        end)
+      end
     end,
   })
   if not state.watched then
@@ -429,8 +456,13 @@ end
 -- `vim.treesitter.start()`) is noticed when a window showing the buffer is drawn. The highlighter
 -- cannot be replaced while Neovim draws, so that is scheduled. So is a draw for another width of
 -- the text (watch_widths()), and setting the options of a window no event told of (watch_windows()).
+-- And a window closed without a WinClosed event is noticed when the screen is drawn without it.
 local function watch_highlighters()
+  local winopts = require("rubric.winopts")
   vim.api.nvim_set_decoration_provider(require("rubric.render").ns, {
+    on_start = function()
+      winopts.forget_closed()
+    end,
     on_win = function(_, win, buf)
       local state = attached[buf]
       if state then
@@ -619,8 +651,7 @@ local function create_global_autocmds()
   vim.api.nvim_create_autocmd("BufWipeout", {
     group = global_group,
     callback = function(args)
-      parsed_generation[args.buf] = nil
-      winopts.forget_buffer(args.buf)
+      forget_wiped(args.buf)
     end,
   })
   -- `:bdelete` drops the window options Neovim keeps for the buffer. `:set nobuflisted` has this
