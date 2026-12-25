@@ -38,6 +38,12 @@ M.DEBOUNCE_MS = 100
 ---@type table<integer, rubric.attach.State>
 local attached = {}
 
+---Rendered buffers whose text is not watched (watch_text()): unloaded without a BufUnload event,
+---or enabled while not loaded. Nothing tells when one of these is wiped without events either:
+---release_wiped() looks for them when the screen is drawn.
+---@type table<integer, rubric.attach.State>
+local unwatched = {}
+
 ---Buffers the user disabled with :Rubric disable or toggle: a later FileType event leaves them
 ---alone.
 ---@type table<integer, boolean>
@@ -162,7 +168,8 @@ end
 
 ---Detach `buf` when it was wiped without the events that do it (`:noautocmd bwipeout!`, a window
 ---with 'bufhidden' "wipe" closed in an autocommand that is not `nested`). One that was only unloaded
----that way stays rendered: enable() watches it again.
+---that way stays rendered: enable() watches it again, and release_wiped() releases it when it is
+---wiped later.
 ---@param buf integer
 ---@param state rubric.attach.State
 local function release_if_wiped(buf, state)
@@ -170,6 +177,22 @@ local function release_if_wiped(buf, state)
     M.detach(buf, true)
     require("rubric.render").forget(buf)
     forget_wiped(buf)
+  end
+end
+
+---Detach the rendered buffers that were wiped while their text was not watched (`unwatched`): one
+---unloaded without a BufUnload event (`:noautocmd bunload!`) has no BufUnload event when it is
+---wiped later, and no watcher left whose detach callback tells of it. Called whenever the screen is
+---drawn, so it costs nothing while every rendered buffer is watched, and detaches later: Neovim
+---is drawing.
+local function release_wiped()
+  for buf, state in pairs(unwatched) do
+    if not vim.api.nvim_buf_is_valid(buf) then
+      unwatched[buf] = nil
+      vim.schedule(function()
+        release_if_wiped(buf, state)
+      end)
+    end
   end
 end
 
@@ -203,12 +226,14 @@ local function watch_text(buf, state)
     on_detach = function()
       state.watched = false
       if attached[buf] == state then
+        unwatched[buf] = state
         vim.schedule(function()
           release_if_wiped(buf, state)
         end)
       end
     end,
   })
+  unwatched[buf] = not state.watched and state or nil
   if not state.watched then
     require("rubric.log").warn("buffer %d is not loaded: its changes are not watched", buf)
   end
@@ -456,12 +481,14 @@ end
 -- `vim.treesitter.start()`) is noticed when a window showing the buffer is drawn. The highlighter
 -- cannot be replaced while Neovim draws, so that is scheduled. So is a draw for another width of
 -- the text (watch_widths()), and setting the options of a window no event told of (watch_windows()).
--- And a window closed without a WinClosed event is noticed when the screen is drawn without it.
+-- And a window closed without a WinClosed event is noticed when the screen is drawn without it,
+-- as is a rendered buffer wiped without events after its text stopped being watched.
 local function watch_highlighters()
   local winopts = require("rubric.winopts")
   vim.api.nvim_set_decoration_provider(require("rubric.render").ns, {
     on_start = function()
       winopts.forget_closed()
+      release_wiped()
     end,
     on_win = function(_, win, buf)
       local state = attached[buf]
@@ -742,6 +769,7 @@ function M.detach(buf, unloading)
     return
   end
   attached[buf] = nil
+  unwatched[buf] = nil
   stop_timer(state)
   pcall(vim.api.nvim_del_augroup_by_name, buffer_group(buf))
   require("rubric.render").clear(buf)

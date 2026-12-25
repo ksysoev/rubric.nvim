@@ -1314,4 +1314,59 @@ wiped["by closing its window in an autocommand"] = function(changed)
   eq(is_kept(win), false)
 end
 
+-- No event and no watcher tells of the wipe of a buffer that was unloaded before: it is noticed
+-- when the screen is next drawn.
+wiped["by :noautocmd bwipeout!, after :noautocmd bunload!"] = function(changed)
+  local buf = hidden_rendered()
+  child.lua(CHANGE .. "vim.cmd('noautocmd bunload! ' .. buf)", { buf, changed })
+  -- Only unloaded: still rendered, also once the screen was drawn.
+  draw()
+  eq(child.api.nvim_buf_is_loaded(buf), false)
+  eq(child.lua_get("require('rubric.attach').is_enabled(...)", { buf }), true)
+  child.cmd("noautocmd bwipeout! " .. buf)
+  draw()
+  eq(leftovers(buf), NOTHING_LEFT)
+  eq(is_kept(buf), false)
+end
+
+wiped["by :bwipeout!, after :noautocmd bunload!"] = function(changed)
+  local buf = hidden_rendered()
+  child.lua(CHANGE .. "vim.cmd('noautocmd bunload! ' .. buf)", { buf, changed })
+  child.cmd("bwipeout! " .. buf)
+  draw()
+  eq(leftovers(buf), NOTHING_LEFT)
+  eq(is_kept(buf), false)
+end
+
+wiped["by :noautocmd bwipeout!, when it was enabled while not loaded"] = function()
+  local buf = child.lua(
+    [[
+      local buf = vim.fn.bufadd(...)
+      require("rubric.attach").enable(buf)
+      return buf
+    ]],
+    { HEADINGS }
+  )
+  eq(child.api.nvim_buf_is_loaded(buf), false)
+  eq(child.lua_get("require('rubric.attach').is_enabled(...)", { buf }), true)
+  child.cmd("noautocmd bwipeout! " .. buf)
+  draw()
+  eq(leftovers(buf), NOTHING_LEFT)
+  eq(is_kept(buf), false)
+end
+
+T["a rendered buffer unloaded without a BufUnload event is drawn again when it is loaded"] = function()
+  local buf = hidden_rendered()
+  child.cmd("noautocmd bunload! " .. buf)
+  draw()
+  child.cmd("buffer " .. buf)
+  draw()
+  eq(child.lua_get("require('rubric.attach').is_enabled(...)", { buf }), true)
+  eq(#helpers.mark_rows(child, buf) > 0, true)
+  -- Its changes are watched again.
+  child.api.nvim_buf_set_lines(buf, 0, -1, false, { "text" })
+  child.lua("vim.wait(require('rubric.attach').DEBOUNCE_MS * 3)")
+  eq(#helpers.mark_rows(child, buf), 0)
+end
+
 return T
