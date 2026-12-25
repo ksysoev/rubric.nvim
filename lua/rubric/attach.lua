@@ -315,7 +315,7 @@ end
 ---@param buf integer
 ---@param anew? boolean it is rendered from now on
 local function sync_windows(buf, anew)
-  require("rubric.winopts").sync(vim.fn.win_findbuf(buf), attached[buf] ~= nil, anew)
+  require("rubric.winopts").sync(buf, attached[buf] ~= nil, anew)
 end
 
 ---Draw every rendered buffer that a window shows: the revealed line follows the current window.
@@ -446,7 +446,7 @@ local function watch_windows(win, buf, state)
     if attached[buf] ~= state or not vim.api.nvim_buf_is_loaded(buf) then
       return
     end
-    winopts.sync_unannounced(vim.fn.win_findbuf(buf), not owns_conceals(buf, state))
+    winopts.sync_unannounced(buf, not owns_conceals(buf, state))
     -- The lines the window shows may not be drawn yet.
     render(buf)
   end)
@@ -597,19 +597,8 @@ local function create_global_autocmds()
     on_win_enter(false)
   end)
   add({ "WinScrolled", "WinResized" }, on_scrolled)
-  -- Not `winnr("#")`: it does not find the window a new tab page is split from (`:tab split`), and
-  -- is not the current window when a new one is not entered.
-  local winopts = require("rubric.winopts")
-  winopts.visited(vim.api.nvim_get_current_win())
-  add({ "WinEnter", "WinLeave" }, function()
-    winopts.visited(vim.api.nvim_get_current_win())
-  end)
-  for _, win in ipairs(vim.api.nvim_list_wins()) do
-    winopts.shown(win)
-  end
-  add("WinNew", function()
-    winopts.opened(vim.api.nvim_get_current_win())
-  end)
+  -- After on_win_enter(): that one goes by the window that was current before the one entered.
+  require("rubric.winopts").start(global_group)
   -- Also for disabled buffers: unloading detaches rubric's own parser, which must not be reused.
   vim.api.nvim_create_autocmd("BufUnload", {
     group = global_group,
@@ -625,43 +614,10 @@ local function create_global_autocmds()
       strip_syntax_later(args.buf)
     end,
   })
-  add("BufLeave", function()
-    winopts.keep(vim.api.nvim_get_current_win())
-  end)
-  -- No window shows the buffer any more, but for the one leaving it.
-  vim.api.nvim_create_autocmd("BufWinLeave", {
-    group = global_group,
-    callback = function(args)
-      for _, win in ipairs(vim.fn.win_findbuf(args.buf)) do
-        winopts.leave(win)
-      end
-    end,
-  })
-  -- Later: the BufWinLeave of the closing window comes after this event. Window ids are not reused.
-  vim.api.nvim_create_autocmd("WinClosed", {
-    group = global_group,
-    callback = function(args)
-      local win = tonumber(args.match) or -1
-      winopts.closing(win)
-      vim.schedule(function()
-        winopts.forget(win)
-      end)
-    end,
-  })
   vim.api.nvim_create_autocmd("BufWipeout", {
     group = global_group,
     callback = function(args)
-      forget_wiped(args.buf)
-    end,
-  })
-  -- `:bdelete` drops the window options Neovim keeps for the buffer. `:set nobuflisted` has this
-  -- event too, with the option off already, and keeps them.
-  vim.api.nvim_create_autocmd("BufDelete", {
-    group = global_group,
-    callback = function(args)
-      if vim.bo[args.buf].buflisted then
-        winopts.forget_buffer(args.buf)
-      end
+      parsed_generation[args.buf] = nil
     end,
   })
   -- An insert left with CTRL-C has no InsertLeave. This comes before the ModeChanged of an insert,
