@@ -274,16 +274,16 @@ headings and table cells too, and nest: `**bold _and italic_**` takes both
 highlights.
 
   Markdown                       Shown as ~
-  `*a*`  `_a_`                     a, italic
-  `**a**`  `__a__`                 a, bold
+  `*a*`  `_a_`                       a, italic
+  `**a**`  `__a__`                   a, bold
   `~~a~~`                          a, struck through
-  `` `a` ``                          a, on a background
+  a in backticks                 a, on a background
   `[text](url)`                    ↗ text
   `[text][ref]`                    ↗ text, when `[ref]: url` is defined
-  `[text][]`  `[text]`             ↗ text, when `[text]: url` is defined
-  `<http://url>`  `<a@b.c>`        ↗ http://url  ↗ a@b.c
+  `[text][]`  `[text]`               ↗ text, when `[text]: url` is defined
+  `<http://url>`  `<a@b.c>`          ↗ http://url  ↗ a@b.c
   `![alt](src)`                    ▨ alt (the image itself is not shown)
-  `![alt][ref]`  `![alt][]`        ▨ alt, when the label is defined
+  `![alt][ref]`  `![alt][]`          ▨ alt, when the label is defined
   `![alt]`                         ▨ alt, when `[alt]: src` is defined
 
 A reference link or image is one only when the buffer defines its label
@@ -1030,7 +1030,7 @@ the key is ignored.
   Line                           After <C-Space> ~
   `- [ ] task`                     `- [x] task`
   `- [x] task`  `- [X] task`         `- [ ] task`
-  `- item`  `1. item`              `- [ ] item`  `1. [ ] item`
+  `- item`  `1. item`                `- [ ] item`  `1. [ ] item`
   any other line                 the same line
 
 The rules:
@@ -1063,8 +1063,8 @@ the same `>` and the same marker. An ordered item gets the next number, and
 a task item an empty checkbox.
 
   Line                  After Enter at its end, or `o` ~
-  `- item`  `* item`      `- `  `* `
-  `1. item`  `1) item`    `2. `  `2) `
+  `- item`  `* item`        `- `  `* `
+  `1. item`  `1) item`      `2. `  `2) `
   `- [x] item`            `- [ ] `
   `> text`                `> `
   `  > - item`            `  > - `
