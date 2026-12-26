@@ -55,13 +55,18 @@ function M.available()
   return vim.g.syntax_on ~= nil
 end
 
----The scratch buffer of `syntax`, created when there is none.
+---The scratch buffer of `syntax`, created when there is none. One that was unloaded (`:%bdelete`
+---reaches unlisted buffers too) has lost its lines and options: it is wiped out, and a new one is
+---made. Throws when it cannot be wiped out now (a text lock).
 ---@param syntax string
 ---@return rubric.syntax.Scratch
 local function scratch_of(syntax)
   local scratch = scratches[syntax]
-  if scratch and vim.api.nvim_buf_is_valid(scratch.buf) then
+  if scratch and vim.api.nvim_buf_is_loaded(scratch.buf) then
     return scratch
+  end
+  if scratch and vim.api.nvim_buf_is_valid(scratch.buf) then
+    vim.api.nvim_buf_delete(scratch.buf, { force = true })
   end
   local buf = vim.api.nvim_create_buf(false, true)
   vim.bo[buf].buftype = "nofile"

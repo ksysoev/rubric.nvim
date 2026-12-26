@@ -1629,6 +1629,62 @@ T["syntax fallback"]["keeps the scratch buffers and the colors when another buff
   expect_no_errors()
 end
 
+-- The buffers that have the regex syntax of python: rubric's scratch buffer for it.
+local function python_scratches()
+  return child.lua([[
+    return vim.tbl_filter(function(buf)
+      return vim.b[buf].current_syntax == "python"
+    end, vim.api.nvim_list_bufs())
+  ]])
+end
+
+-- Draw a python block, then `:%bdelete`, which unloads the scratch buffer too. Gives that buffer.
+local function delete_all(lines)
+  buffer(lines)
+  wait_colors(3)
+  local scratches = python_scratches()
+  eq(#scratches, 1)
+  child.cmd("%bdelete!")
+  eq(child.api.nvim_buf_is_loaded(scratches[1]), false)
+  return scratches[1]
+end
+
+T["syntax fallback"]["colors the rows not drawn before :%bdelete"] = function()
+  local lines = { "text", "", "```python" }
+  for index = 1, 400 do
+    lines[#lines + 1] = ("x = %d"):format(index)
+  end
+  lines[#lines + 1] = "```"
+  local old = delete_all(lines)
+  buffer(lines)
+  wait_colors(3)
+  child.cmd("normal! 350G")
+  wait_colors(349)
+  eq(colors(349), { { 4, 7, "pythonNumber" } })
+  eq(child.api.nvim_buf_is_valid(old), false)
+  eq(#python_scratches(), 1)
+  expect_no_errors()
+end
+
+T["syntax fallback"]["leaves no modified buffer when another block is drawn after :%bdelete"] = function()
+  local old = delete_all(PYTHON)
+  buffer({ "text", "", "```python", "x = 1", "```" })
+  wait_colors(3)
+  eq(colors(3), { { 4, 5, "pythonNumber" } })
+  eq(child.api.nvim_buf_is_valid(old), false)
+  local scratches = python_scratches()
+  eq(#scratches, 1)
+  eq(child.api.nvim_get_option_value("buftype", { buf = scratches[1] }), "nofile")
+  eq(child.api.nvim_get_option_value("modified", { buf = scratches[1] }), false)
+  -- The Markdown buffer has the text set above: every other buffer is unmodified.
+  child.bo.modified = false
+  local modified = vim.tbl_filter(function(info)
+    return info.changed == 1
+  end, child.fn.getbufinfo())
+  eq(modified, {})
+  expect_no_errors()
+end
+
 T["syntax fallback"]["lets an alias override a syntax file that has the name"] = function()
   -- syntax/tf.vim is TinyFugue's.
   buffer({ "text", "", "```tf", 'resource "a" "b" {}', "```" })
