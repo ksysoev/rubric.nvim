@@ -39,15 +39,19 @@ end
 ---@return string|nil href
 ---@return string|nil err
 function M.link(url, index)
-  local site = url == M.SITE_URL:sub(1, -2) and "" or url:sub(1, #M.SITE_URL) == M.SITE_URL and url:sub(#M.SITE_URL + 1)
-  if site then
+  -- With http:// or without the slash after the site's name too: GitHub Pages redirects both.
+  local base = M.SITE_URL:sub(1, -2)
+  local full = url:gsub("^http://", "https://")
+  local site = full:sub(1, #base) == base and full:sub(#base + 1)
+  if site and (site == "" or site:find("^[/?#]")) then
+    site = site:gsub("^/", "")
     local page, query, id = site:match("^([^?#]*)(%??[^#]*)#?(.*)$")
     page = page == "" and "index.html" or page
     local ids = index.anchors[page]
     if not ids then
       return nil, ("no page %s on the site for the link %s"):format(page, url)
     end
-    -- An anchor as written (`#:Duet-review`) or encoded (`#%3ADuet-review`), as browsers take both.
+    -- An anchor as written (`#:Rubric-mermaid`) or encoded (`#%3ARubric-mermaid`), as browsers take both.
     if id ~= "" and not ids[id] then
       if not ids[tags.encode(id)] then
         return nil, ("no anchor #%s on %s for the link %s"):format(id, page, url)
@@ -124,10 +128,10 @@ function M.main(doc, readme, resolve)
     return nil, "the landing page links to tags the manual does not have: *rubric-getting-started*"
   end
   local install = vim.iter(readme.sections):any(function(s)
-    return s.id == M.INSTALL_ID and s.level == 2
+    return s.id == M.INSTALL_ID and s.level == 2 and section(s) ~= ""
   end)
   if not install then
-    return nil, "the README has no section ## Install for the landing page's Install button"
+    return nil, "the README has no section ## Install, or an empty one, for the landing page's Install button"
   end
 
   local anchors = {}

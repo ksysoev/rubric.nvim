@@ -127,17 +127,18 @@ A page shows the text without its `|` and backticks, as `:help` does. So pad the
 not by what is typed.
 
 The `Site` workflow (`.github/workflows/site.yml`) runs on pull requests that change the help file, the README, the
-generator, the plugin's code, the demo, the tools' pins or the workflow. It builds the site, renders the [demo clips](#demo-clips) and
-deploys nothing. On pushes to `main` that change them, and on a manual run on `main`, it also deploys both to GitHub
-Pages. Its actions are pinned by commit SHA and it uses no cache, which a pull request's run could poison for `main`.
+generator, the plugin's code, the demo, the tools' pins or the workflow. It builds the site, renders the [demo
+clips](#demo-clips) and deploys nothing. On pushes to `main` that change them, and on a manual run on `main`, it also
+deploys both to GitHub Pages. Its actions are pinned by commit SHA and it uses no cache, which a pull request's run
+could poison for `main`.
 
 ### The landing page
 
 The landing page shows the README in the README's order: the title, the tagline (the bold line), the introduction, the
 hero clip (the first `<img>`) with its caption (the `<sub>` line), a block per `###` feature with the clip of its
 `<details>`, and the `##` sections. The buttons, the list of the manual's sections and the footer are its own, in
-`scripts/site/landing.lua`. A link to the online manual becomes a relative link, and one to a file of the repository goes
-to GitHub.
+`scripts/site/landing.lua`; the Install button needs a `## Install` section. A link to the online manual becomes a
+relative link, and one to a file of the repository goes to GitHub. Write a bare URL as `<https://...>`.
 
 To leave a part of the README out of it, such as the badges or the pointer to this guide, put it between two comments,
 each with a blank line around it:

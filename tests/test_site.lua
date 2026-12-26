@@ -583,6 +583,13 @@ T["README element"] = MiniTest.new_set({
     { "a backslash escape", [[\*a\* \<b\>]], "<p>*a* &lt;b&gt;</p>" },
     { "an entity", "a &amp; b &#8212; c", "<p>a &amp; b &#8212; c</p>" },
     { "brackets with no link", "a [b] c", "<p>a [b] c</p>" },
+    { "markup in brackets", "[a `b` **c**]", "<p>[a <code>b</code> <strong>c</strong>]</p>" },
+    { "a URL with an entity", "[a](https://x.org/?a=1&amp;b=2)", '<p><a href="https://x.org/?a=1&amp;b=2">a</a></p>' },
+    { "a URL with an escape", [[[a](https://x.org/b\_c)]], '<p><a href="https://x.org/b_c">a</a></p>' },
+    { "a URL as a link's text", "[https://x.org](https://x.org)", '<p><a href="https://x.org">https://x.org</a></p>' },
+    { "a hard line break of two spaces", "a  \nb", "<p>a<br>\nb</p>" },
+    { "an ordered list with )", "1) a\n2) b", "<ol>\n<li>a</li>\n<li>b</li>\n</ol>" },
+    { "a code block fenced with ~~~", "~~~\na\n~~~", '<pre class="code"><code>a</code></pre>' },
     { "a hard line break", "a\\\nb", "<p>a<br>\nb</p>" },
     { "<sub>", "<sub>a</sub>", "<p><sub>a</sub></p>" },
     { "a strikethrough", "a ~~b~~ c", "<p>a <del>b</del> c</p>" },
@@ -753,6 +760,67 @@ T["README: fails on"] = MiniTest.new_set({
       "<!-- landing: hide -->",
       { "README.md:13: an unknown landing page marker <!-- landing: hide -->" },
     },
+    { "a setext heading", "a\n---", { "README.md:13: a setext heading, which the landing page cannot render" } },
+    {
+      "a link reference definition",
+      "[a]: https://x.org/",
+      { "README.md:13: a link reference definition, which the landing page cannot render" },
+    },
+    {
+      "a bare URL",
+      "a\nsee https://x.org/b c",
+      { "README.md:14: a bare URL, which the landing page cannot render: write <https://x.org/b>" },
+    },
+    {
+      "an unknown entity in a URL",
+      "[a](https://x.org/&nope;)",
+      { "README.md:13: &nope; in a URL or an attribute, which the landing page cannot read" },
+    },
+    { "a second title", "# a", { "README.md:13: a second title (# heading)" } },
+    {
+      "a skip in a skip",
+      "<!-- landing: skip -->\n\n<!-- landing: skip -->",
+      { "README.md:15: <!-- landing: skip --> inside another one" },
+    },
+    { "a </details> with no <details>", "</details>", { "README.md:13: </details> with no <details>" } },
+    {
+      "a <details> in a <details>",
+      "<details>\n\n<details>\n\n</details>",
+      { "README.md:15: a <details> inside another one" },
+    },
+    {
+      "a <summary> not closed",
+      "<details><summary>a\n\n</details>",
+      { "README.md:13: a <summary> with no </summary>" },
+    },
+    {
+      "a <summary> outside a <details>",
+      "<summary>a</summary>",
+      { "README.md:13: a <summary> outside a <details>" },
+    },
+    {
+      "a </summary> with no <summary>",
+      "<details></summary>\n\n</details>",
+      { "README.md:13: </summary> with no <summary>" },
+    },
+    {
+      "an <img> attribute without quotes",
+      "<details>\n\n<img width=1>\n\n</details>",
+      { "README.md:15: an <img> attribute the landing page cannot read: width=1" },
+    },
+    {
+      "a heading in a <details>",
+      "<details>\n\n### a\n\n</details>",
+      { "README.md:15: a heading inside a <details>" },
+    },
+    {
+      "a list and code in a <details>",
+      "<details>\n\n- a\n\n```\nb\n```\n\n</details>",
+      {
+        "README.md:15: a list inside a <details>: a section's <details> holds its clip only",
+        "README.md:17: a fenced code block inside a <details>: a section's <details> holds its clip only",
+      },
+    },
     {
       "an end with no skip",
       "<!-- landing: end -->",
@@ -785,6 +853,35 @@ T["README: fails without"]["it"] = function(_, head, err)
   eq({ errors[1], errors[1]:find(err, 1, true) == 1 }, { errors[1], true })
 end
 
+T["README: fails before the first section on"] = MiniTest.new_set({
+  parametrize = {
+    { "a <details>", "<details>\n\n</details>", "README.md:11: a <details> before the first section" },
+    {
+      "a second clip",
+      '<img width="1" height="1" alt="a" src="https://x.org/b.gif" />',
+      "README.md:11: a second clip before the first section: the hero is the one at line 5",
+    },
+  },
+})
+
+T["README: fails before the first section on"]["it"] = function(_, body, err)
+  local readme, errors = readme_parser.parse(README_HEAD .. "\n\n" .. body .. "\n\n## S\n\na\n")
+  eq(readme, nil)
+  eq(errors, { err })
+end
+
+T["README: a list and code are part of the intro, the caption is optional"] = function()
+  local head = README_HEAD:gsub("<sub>.-</sub>\n\n", "", 1)
+  local readme = assert(readme_parser.parse(head .. "\n\n- a\n\n```\nb\n```\n"))
+  eq(readme.caption, nil)
+  eq(readme.intro, { "<p>The intro.</p>", "<ul>\n<li>a</li>\n</ul>", '<pre class="code"><code>b</code></pre>' })
+end
+
+T["README: an alt text's entities are decoded"] = function()
+  local text = README_HEAD:gsub('alt="The hero"', 'alt="A &quot;b&quot; &#8212; &#x63;"', 1)
+  eq(assert(readme_parser.parse(text)).hero.alt, 'A "b" — c')
+end
+
 T["README: a link it cannot rewrite fails, naming the line"] = function()
   local readme, errors = readme_of("a\n\nb [c](https://x.org/c) and <https://x.org/d>\n- [e](https://x.org/e)", {
     link = function(url)
@@ -813,6 +910,14 @@ T["landing link"] = MiniTest.new_set({
     { "a heading's anchor", "https://ksysoev.github.io/rubric.nvim/a.html#_options", "a.html#_options" },
     { "the site", "https://ksysoev.github.io/rubric.nvim/", "index.html" },
     { "the site, no slash", "https://ksysoev.github.io/rubric.nvim", "index.html" },
+    { "the site, no slash, a bad anchor", "https://ksysoev.github.io/rubric.nvim#nope", false, "no anchor #nope" },
+    { "the site over http", "http://ksysoev.github.io/rubric.nvim/a.html", "a.html" },
+    {
+      "a site of a longer name",
+      "https://ksysoev.github.io/rubric.nvim2/a",
+      "https://ksysoev.github.io/rubric.nvim2/a",
+    },
+    { "nothing", "", false, "a link to nothing in the README" },
     {
       "a page with a query",
       "https://ksysoev.github.io/rubric.nvim/a.html?x=1#rubric-review",
@@ -935,6 +1040,12 @@ end
 T["landing page: fails without"] = MiniTest.new_set({
   parametrize = {
     { "the README's Install", (LANDING_README:gsub("## Install", "## Setup", 1)), false, "no section ## Install" },
+    {
+      "a text in the README's Install",
+      (LANDING_README:gsub("(## Install\n\n).-(\n\n## Quick)", "%1%2", 1)),
+      false,
+      "no section ## Install, or an empty one",
+    },
     {
       "the Getting started tag",
       LANDING_README,
@@ -1099,6 +1210,13 @@ T["the script on the real manual"]["the search finds a command and an option's t
   eq(first(":Rubric mer"), { ":Rubric-mermaid", "commands.html#%3ARubric-mermaid" })
   eq(first("Rubric mermaid"), { ":Rubric-mermaid", "commands.html#%3ARubric-mermaid" })
   eq(first("config-tab"), { "rubric-config-tables", "config.html#rubric-config-tables" })
+end
+
+T["landing page: fails without a numbered section in the manual"] = function()
+  local readme = assert(readme_parser.parse(LANDING_README))
+  local page, err = landing.main(vimdoc.parse(help({})), readme, function() end)
+  eq(page, nil)
+  eq(err, "the manual has no numbered section for the landing page to link to")
 end
 
 T["the landing page of the real README"] = MiniTest.new_set()

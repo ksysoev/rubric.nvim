@@ -67,8 +67,8 @@ local M = {}
 M.SKIP = "landing: skip"
 M.END = "landing: end"
 
----The entities an attribute's value may have, decoded.
-local ENTITIES = { amp = "&", lt = "<", gt = ">", quot = '"', ["#39"] = "'" }
+---The named entities an attribute's value or a link's URL may have, decoded.
+local ENTITIES = { amp = "&", lt = "<", gt = ">", quot = '"' }
 
 ---Names of the blocks it cannot render, for errors.
 local BLOCK_NAMES = {
@@ -84,6 +84,15 @@ local BLOCK_NAMES = {
 ---@return string
 local function esc(s)
   return (s:gsub('[&<>"]', { ["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;" }))
+end
+
+---A character reference decoded: one of ENTITIES or a number, else nil.
+---@param name string without `&` and `;`
+---@return string|nil
+local function entity(name)
+  local hex, dec = name:match("^#[xX](%x+)$"), name:match("^#(%d+)$")
+  local code = hex and tonumber(hex, 16) or tonumber(dec or "")
+  return code and vim.fn.nr2char(code, true) or ENTITIES[name]
 end
 
 ---@param node TSNode
@@ -132,6 +141,22 @@ function M.parse(text, opts)
     problems[#problems + 1] = { line = row + 1, msg = msg, n = #problems + 1 }
   end
 
+  ---A text of the README that becomes an attribute, its character references decoded.
+  ---@param s string
+  ---@param row integer
+  ---@return string
+  local function decode(s, row)
+    return (
+      s:gsub("&(#?%w+);", function(name)
+        local char = entity(name)
+        if not char then
+          fail(row, ("&%s; in a URL or an attribute, which the landing page cannot read"):format(name))
+        end
+        return char
+      end)
+    )
+  end
+
   local ok, parser = pcall(vim.treesitter.get_string_parser, text, "markdown")
   if not ok then
     return nil, { ("%s: no markdown parser: %s"):format(source, tostring(parser)) }
@@ -164,7 +189,23 @@ function M.parse(text, opts)
     end
 
     local element ---@type fun(node: TSNode): string
+    local in_link = false -- in a link's text, where a URL is only text
     local subs = {} ---@type integer[] the rows of the <sub> tags still open
+
+    ---The text between two bytes. A bare URL there is an error: GitHub makes it a link, which would
+    ---be neither one here nor checked.
+    ---@param from integer
+    ---@param to integer
+    ---@return string
+    local function text_between(from, to)
+      local s = src:sub(from + 1, to)
+      local at = not in_link and s:find("%f[%w]https?://%w")
+      if at then
+        local _, rows = src:sub(1, from + at):gsub("\n", "")
+        fail(row0 + rows, "a bare URL, which the landing page cannot render: write <" .. s:match("^%S+", at) .. ">")
+      end
+      return plain(s)
+    end
 
     ---The node's content: its children, and the text between them.
     ---@param node TSNode
@@ -178,12 +219,12 @@ function M.parse(text, opts)
       for child in node:iter_children() do
         local s, e = start_byte(child), end_byte(child)
         if child:named() and s >= pos and e <= to then
-          out[#out + 1] = plain(src:sub(pos + 1, s))
+          out[#out + 1] = text_between(pos, s)
           out[#out + 1] = element(child)
           pos = e
         end
       end
-      out[#out + 1] = plain(src:sub(pos + 1, to))
+      out[#out + 1] = text_between(pos, to)
       return table.concat(out)
     end
 
@@ -246,8 +287,11 @@ function M.parse(text, opts)
         local label = child_of(node, "link_text")
         local dest = child_of(node, "link_destination")
         local url = dest and src:sub(start_byte(dest) + 1, end_byte(dest)) or ""
-        url = url:match("^<(.*)>$") or url
-        return ('<a href="%s">%s</a>'):format(href(url, node), label and content(label) or "")
+        url = decode((url:match("^<(.*)>$") or url):gsub("\\(%p)", "%1"), row(node))
+        in_link = true
+        local shown = label and content(label) or ""
+        in_link = false
+        return ('<a href="%s">%s</a>'):format(href(url, node), shown)
       elseif kind == "uri_autolink" then
         local url = s:sub(2, -2)
         return ('<a href="%s">%s</a>'):format(href(url, node), esc(url))
@@ -271,8 +315,9 @@ function M.parse(text, opts)
       elseif kind == "hard_line_break" then
         return "<br>\n"
       elseif kind == "shortcut_link" then
-        -- `[text]` with no definition: the text as written, as GitHub shows it.
-        return plain(s)
+        -- `[text]` with no definition: the brackets are text, as GitHub shows it.
+        local label = child_of(node, "link_text")
+        return label and "[" .. content(label) .. "]" or plain(s)
       end
       fail(row(node), ("%s, which the landing page cannot render"):format((kind:gsub("_", " "))))
       return plain(s)
@@ -412,7 +457,7 @@ function M.parse(text, opts)
   local function clip(attrs, row)
     local found = {} ---@type table<string, string>
     local rest = attrs:gsub('([%w-]+)="([^"]*)"', function(k, v)
-      found[k:lower()] = v:gsub("&(#?%w+);", ENTITIES)
+      found[k:lower()] = decode(v, row)
       return ""
     end)
     if not rest:match("^%s*/?%s*$") then
@@ -455,7 +500,7 @@ function M.parse(text, opts)
   local title_row ---@type integer|nil
   local skipping = false
   local details ---@type integer|nil the row of the open <details>
-  local in_summary = false
+  local summary ---@type integer|nil the row of the open <summary>
   local current ---@type (site.ReadmeSection|{ parts: string[], kinds: string[] })|nil
   local ids = {} ---@type table<string, integer>
 
@@ -489,7 +534,7 @@ function M.parse(text, opts)
   ---@param t site.HtmlToken
   html_token = function(t)
     if t.kind == "text" then
-      if not in_summary and t.s:find("%S") then
+      if not summary and t.s:find("%S") then
         fail(t.row, "text in an HTML block, which the landing page cannot render: " .. vim.trim(t.s))
       end
     elseif t.s:sub(2, 2) == "/" and (t.name == "details" or t.name == "summary") then
@@ -497,9 +542,15 @@ function M.parse(text, opts)
         if not details then
           fail(t.row, "</details> with no <details>")
         end
-        details = nil
+        if summary then
+          fail(summary, "a <summary> with no </summary>")
+        end
+        details, summary = nil, nil
       else
-        in_summary = false
+        if not summary then
+          fail(t.row, "</summary> with no <summary>")
+        end
+        summary = nil
       end
     elseif t.name == "details" and t.attrs == "" then
       if details then
@@ -509,7 +560,10 @@ function M.parse(text, opts)
       end
       details = t.row
     elseif t.name == "summary" and t.attrs == "" then
-      in_summary = true
+      if not details then
+        fail(t.row, "a <summary> outside a <details>")
+      end
+      summary = t.row
     elseif t.name == "img" then
       local c = clip(t.attrs or "", t.row)
       if c and not current then
