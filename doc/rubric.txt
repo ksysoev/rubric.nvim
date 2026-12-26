@@ -67,6 +67,10 @@ Add a plugin spec: >lua
 |rubric.setup()|; `{}` keeps the defaults. There is nothing to gain from lazy
 loading: rubric loads its modules on first use by itself.
 
+This spec follows the newest commit. To stay on releases, add
+`version = "*"` to it: lazy.nvim then installs the latest release, and
+updates only to a newer one.
+
 vim.pack ~
 Neovim 0.12 and later has a plugin manager of its own, `vim.pack`. In your
 init.lua: >lua
@@ -74,6 +78,14 @@ init.lua: >lua
 <
 Neovim asks before it installs a plugin for the first time. For options of
 your own, call |rubric.setup()| after that line.
+
+                                                                *rubric-rocks*
+rocks.nvim ~
+rocks.nvim installs rubric from LuaRocks: >vim
+    :Rocks install rubric.nvim
+<
+This installs the latest release: the release tag `vX.Y.Z` is the rock version
+`X.Y.Z`. For options of your own, call |rubric.setup()| in your init.lua.
 
 Check the installation ~
 Restart Neovim and run: >vim

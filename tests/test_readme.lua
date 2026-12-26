@@ -30,13 +30,17 @@ local function all(text, pattern)
   return found
 end
 
-T["has the install snippets of the manual"] = function()
+---Checks that each code block of `lang` in the README's Install is one of the manual's Installation.
+---@param lang string
+---@param count integer how many blocks of `lang` the README's Install has
+---@return string[] snippets the README's blocks
+local function expect_install_snippets(lang, count)
   local install = assert(README:match("\n## Install\n(.-)\n## "))
-  local snippets = all(install, "```lua\n(.-)```")
-  eq(#snippets, 2)
+  local snippets = all(install, "```" .. lang .. "\n(.-)```")
+  eq(#snippets, count)
   local section = assert(MANUAL:match("%*rubric%-installation%*\n(.-)\n====="))
   local shown = {}
-  for _, block in ipairs(all(section, ">lua\n(.-)<\n")) do
+  for _, block in ipairs(all(section, ">" .. lang .. "\n(.-)<\n")) do
     -- The help file indents its code by four columns.
     local code = ("\n" .. block):gsub("\n    ", "\n"):sub(2)
     shown[code] = true
@@ -44,6 +48,15 @@ T["has the install snippets of the manual"] = function()
   for _, snippet in ipairs(snippets) do
     eq({ snippet, shown[snippet] }, { snippet, true })
   end
+  return snippets
+end
+
+T["has the install snippets of the manual"] = function()
+  expect_install_snippets("lua", 2)
+end
+
+T["has the rocks.nvim command of the manual"] = function()
+  eq(expect_install_snippets("vim", 1), { ":Rocks install rubric.nvim\n" })
 end
 
 T["links to pages and anchors the site has"] = function()
