@@ -3,47 +3,187 @@
 ==============================================================================
 CONTENTS                                                     *rubric-contents*
 
-  1. Introduction .......................................... |rubric-introduction|
-  2. Setup ................................................. |rubric-setup|
-  3. Rendering ............................................. |rubric-rendering|
-  4. Editing ............................................... |rubric-editing|
-  5. Configuration ......................................... |rubric-config|
-     Presets ............................................... |rubric-presets|
-  6. Commands .............................................. |rubric-commands|
-  7. Highlight groups ...................................... |rubric-highlights|
-  8. Health ................................................ |rubric-health|
-  9. Log file .............................................. |rubric-log|
-  10. Lua API .............................................. |rubric-api|
+  1. Introduction ...................................... |rubric-introduction|
+  2. Installation ...................................... |rubric-installation|
+      Setup ................................................... |rubric-setup|
+  3. Getting started ................................ |rubric-getting-started|
+  4. Rendering ............................................ |rubric-rendering|
+  5. Code blocks ............................................... |rubric-code|
+  6. Tables .................................................. |rubric-tables|
+  7. Mermaid diagrams ....................................... |rubric-mermaid|
+  8. Editing ................................................ |rubric-editing|
+  9. Configuration ........................................... |rubric-config|
+      Presets ............................................... |rubric-presets|
+  10. Commands ............................................. |rubric-commands|
+  11. Highlight groups ................................... |rubric-highlights|
+  12. Health ................................................. |rubric-health|
+  13. Log file .................................................. |rubric-log|
+  14. Lua API ................................................... |rubric-api|
+  15. Troubleshooting ............................... |rubric-troubleshooting|
 
 ==============================================================================
-1. INTRODUCTION                                 *rubric* *rubric-introduction*
+1. INTRODUCTION                                 *rubric-introduction* *rubric*
 
 rubric.nvim renders Markdown in Neovim, in place: the most complete Markdown
 support, with extensions such as Mermaid diagrams and syntax-highlighted code
 blocks.
 
-This plugin is in early development: it renders headings, lists, checkboxes,
-block quotes, callouts, horizontal rules, code blocks, simple Mermaid
-flowcharts and sequence diagrams, tables, emphasis, inline code, links and
-images so far. See the roadmap:
-https://github.com/ksysoev/rubric.nvim/issues/1
+This plugin is in early development, so expect breaking changes. It renders
+headings, lists, checkboxes, block quotes, callouts, horizontal rules, code
+blocks, simple Mermaid flowcharts and sequence diagrams, tables, emphasis,
+inline code, links and images so far. It also has keys that edit Markdown:
+they toggle checkboxes, continue lists and move through tables
+(|rubric-editing|).
 
-Requires Neovim >= 0.11, with its bundled tree-sitter parsers `markdown` and
-`markdown_inline`. rubric has no plugin dependencies. The default glyphs
-are plain Unicode, which any font shows; the "nerd" preset takes icons of a
-Nerd Font instead (|rubric-presets|).
+New to rubric? Install it (|rubric-installation|), then follow
+|rubric-getting-started|. When something does not look or work as described,
+see |rubric-troubleshooting|.
+
+The source and the issue tracker are at
+https://github.com/ksysoev/rubric.nvim. The license is MIT. To work on rubric
+itself, see CONTRIBUTING.md there.
 
 ==============================================================================
-2. SETUP                                                        *rubric-setup*
+2. INSTALLATION                                          *rubric-installation*
 
+Requirements ~
+• Neovim 0.11 or later, with the tree-sitter parsers `markdown` and
+  `markdown_inline`, which Neovim ships.
+• Any font: the default glyphs are plain Unicode. Only the "nerd" preset
+  needs a Nerd Font (|rubric-presets|).
+rubric has no plugin dependencies. With the "nerd" preset it takes the icons
+of languages from mini.icons or nvim-web-devicons when one of them is
+available (|rubric-language-icons|).
+
+lazy.nvim ~
+Add a plugin spec: >lua
+    {
+      "ksysoev/rubric.nvim",
+      lazy = false,
+      opts = {},
+    }
+<
+`opts` holds your options (|rubric-config|), which lazy.nvim passes to
+|rubric.setup()|; `{}` keeps the defaults. There is nothing to gain from lazy
+loading: rubric loads its modules on first use by itself.
+
+vim.pack ~
+Neovim 0.12 and later has a plugin manager of its own, `vim.pack`. In your
+init.lua: >lua
+    vim.pack.add({ "https://github.com/ksysoev/rubric.nvim" })
+<
+Neovim asks before it installs a plugin for the first time. For options of
+your own, call |rubric.setup()| after that line.
+
+Check the installation ~
+Restart Neovim and run: >vim
+    :checkhealth rubric
+<
+It reports the Neovim version, the parsers and the config (|rubric-health|).
+Then open a Markdown file, or follow |rubric-getting-started|.
+
+                                                                *rubric-setup*
+Setup ~
 Calling setup() is optional: without it the defaults apply (|rubric-config|).
-rubric loads none of its modules at startup; they load on first use. >lua
+Without it rubric loads none of its modules at startup; setup() loads only the
+config, and the rest loads on first use. >lua
     require("rubric").setup({})
 <
-==============================================================================
-                                                           *rubric-activation*
-3. RENDERING                                               *rubric-rendering*
 
+==============================================================================
+3. GETTING STARTED                                    *rubric-getting-started*
+
+A first session with rubric, in a file with a bit of everything. Each step
+links to the section with the details. Install rubric first
+(|rubric-installation|).
+
+Open a Markdown file ~
+Save this as `demo.md`, without the indentation it has here, and open it in
+Neovim: >markdown
+    # Release plan
+
+    Some **bold** text and a [link](https://neovim.io).
+
+    - [ ] write the docs
+    - [x] fix the bugs
+
+    | Task | Days |
+    |---|--:|
+    | Docs | 2 |
+    | Release | 1 |
+
+    ```mermaid
+    flowchart LR
+      A[Write] --> B[Review] --> C[Release]
+    ```
+
+    ```lua
+    print("released")
+    ```
+
+    The end.
+<
+It is rendered when it opens, with no command: the checkboxes are drawn, the
+table has borders, the `mermaid` block is a diagram and the `lua` block has a
+background. The text of the file does not change (|rubric-rendering|).
+
+See the source of a line ~
+The line under the cursor shows its original text: at first that is the
+heading, with its `#`. Move down with `j`: the heading gets its glyph, and each
+line shows its source while the cursor is on it. In a Mermaid block the whole
+block shows its source (|rubric-activation|).
+
+Toggle a checkbox ~
+Go to the line "write the docs" and press <C-Space>: `[ ]` becomes `[x]`.
+Press it again to take the check back. In Visual mode it toggles the selected
+lines (|rubric-checkbox-toggle|). If nothing happens, your terminal may not
+pass the key on (|rubric-troubleshooting-ctrl-space|).
+
+Continue a list ~
+On the line "fix the bugs" press `o`: a new item with an empty checkbox starts
+below it. Type some text and press Enter for one more. Enter on an empty item
+ends the list. Press <Esc> to leave Insert mode (|rubric-list-continuation|).
+
+Move through a table ~
+Put the cursor on "Docs" in the table and press <Tab>: the cursor goes to the
+next cell, and the columns of the source are aligned. <S-Tab> goes back, and
+<Tab> in the last cell adds a row (|rubric-table-navigation|). The table is
+aligned as well when you leave Insert mode in it (|rubric-table-align|).
+
+Open a diagram in its window ~
+Put the cursor in the Mermaid block and run: >vim
+    :Rubric mermaid
+<
+The diagram opens in a floating window, where you can move over it, search it
+and yank it. That helps with diagrams larger than the window. `q` closes it
+(|:Rubric-mermaid|).
+
+Switch rendering off and on ~
+This command shows the current buffer as plain Markdown, and the same command
+renders it again (|:Rubric-toggle|): >vim
+    :Rubric toggle
+<
+Change an option ~
+Make the background of code blocks as wide as their code, not as the window.
+With lazy.nvim, put the option in `opts`: >lua
+    opts = { code = { width = "block" } },
+<
+Otherwise call `setup()` in your init.lua: >lua
+    require("rubric").setup({ code = { width = "block" } })
+<
+You can also try it in the running Neovim: with `:lua` before it, that line
+changes the open buffers at once. Each call starts from the defaults again, so
+your other options are off until you restart Neovim. Every option is in
+|rubric-config|, and the sets of glyphs are in |rubric-presets|.
+
+==============================================================================
+4. RENDERING                                                *rubric-rendering*
+
+What rubric draws, and when. Three elements have a section of their own:
+|rubric-code|, |rubric-tables| and |rubric-mermaid|.
+
+                                                           *rubric-activation*
+Activation ~
 A buffer whose 'filetype' is in |rubric-config-filetypes| is rendered when it
 opens, with no setup() call. |rubric-config-enabled| turns that off, and
 |:Rubric-enable|, |:Rubric-disable| and |:Rubric-toggle| switch one buffer.
@@ -127,13 +267,120 @@ different widths, the line reaches the edge of each. A rule written longer
 than the window is wide still takes the screen lines it wraps to, which are
 blank. See |rubric-config-rules|.
 
-                                                                *rubric-code*
-Code blocks ~
+                                                               *rubric-inline*
+Inline elements ~
+Each of these hides its markers and styles its text. They render inside
+headings and table cells too, and nest: `**bold _and italic_**` takes both
+highlights.
+
+  Markdown                       Shown as ~
+  `*a*`  `_a_`                     a, italic
+  `**a**`  `__a__`                 a, bold
+  `~~a~~`                          a, struck through
+  `` `a` ``                          a, on a background
+  `[text](url)`                    ↗ text
+  `[text][ref]`                    ↗ text, when `[ref]: url` is defined
+  `[text][]`  `[text]`             ↗ text, when `[text]: url` is defined
+  `<http://url>`  `<a@b.c>`        ↗ http://url  ↗ a@b.c
+  `![alt](src)`                    ▨ alt (the image itself is not shown)
+  `![alt][ref]`  `![alt][]`        ▨ alt, when the label is defined
+  `![alt]`                         ▨ alt, when `[alt]: src` is defined
+
+A reference link or image is one only when the buffer defines its label
+(`[ref]: url`; `[text][]` and `[text]` use the text as the label), as in
+CommonMark, whatever the case of its letters; `array[i]` and `m[a][b]` stay
+as written. Footnote references (`[^1]`, `[^1][^2]`) show as written too,
+whatever their definition: a reference whose text or label starts with `^`
+is never a link or an image.
+
+Escaped markers (`\*a\*`), markers inside inline code, and a link or image
+with no text, such as `[](url)`, also stay as written. An element that wraps
+over several lines is rendered on each of them but the cursor line. Neovim
+wraps a long line by its full text, hidden markers and URLs included, so a
+rendered line can wrap before the window's edge.
+
+Each kind has an `enabled` option, and its glyph and highlights are options:
+|rubric-config-emphasis|, |rubric-config-inline_code|, |rubric-config-links|
+and |rubric-config-images|.
+
+Parsers ~
+rubric reads Markdown with the `markdown` and `markdown_inline` tree-sitter
+parsers Neovim ships. When one is missing, buffers stay as they are and one
+warning is shown (and written to the |rubric-log|).
+
+Drawing errors ~
+When an element fails to draw (headings, lists, ...), the rest of the buffer
+is still rendered and one warning is shown, with the full error written to
+the |rubric-log|. An element that keeps failing is reported once per
+session, not on every render. The buffer is drawn in full again once the
+cause is gone.
+
+                                                      *rubric-window-options*
+Window options ~
+A window that shows a rendered buffer gets 'conceallevel' 2 and
+'concealcursor' "v" (window-local). With "v", the other lines of a Visual
+selection stay rendered. Your own values are kept for each window and buffer:
+another buffer shown in the window has them, and they come back when rendering
+is disabled, or, when that happens while the window shows another buffer, once
+it shows this one again. Values that something else (a filetype plugin) has
+set by then stay, and so do those you set while the buffer is not rendered,
+also when they are 2 and "v". A window that opens a rendered buffer no other
+window shows goes back to the values of the window that last showed it. While
+the buffer is rendered the two options are rubric's: when a filetype plugin or
+a FileType autocommand sets them on a later FileType event
+(`:set filetype=markdown`, `:filetype detect`), rubric sets its values again,
+and so does |:Rubric-enable|. Not once the event is over in a special buffer
+('buftype' set) rendered because of its filetype: what the plugin that owns
+such a window sets after the filetype is kept.
+
+A window that shows a rendered buffer without autocommands (|nvim_open_win()|
+with `noautocmd`, as some preview windows are opened, or `:noautocmd buffer`)
+gets the two options right after Neovim first draws it. In a special buffer
+rendered because of its filetype, a window in which one of them was set to
+another value than your global one by then keeps both as they are.
+
+'conceallevel' 2 would also turn on the conceals of Neovim's own tree-sitter
+highlighting of Markdown, which hides the fence lines of code blocks,
+backticks, emphasis markers, the URLs of links and HTML entities. rubric
+turns those conceals off in the buffers it renders, and hides only what it
+renders itself (|rubric-inline|, |rubric-code|): the rest, such as HTML
+entities, shows as written, with its usual colors. That also
+avoids their cost on very large files, where Neovim works out which lines
+are concealed as it draws. Other buffers keep Neovim's conceals, and
+|:Rubric-disable| brings them back. So does a special buffer ('buftype'
+set) rendered because of its filetype, such as the floating window of LSP
+hover, whose text is written for those conceals; |:Rubric-enable| in such a
+buffer turns them off. rubric does not start tree-sitter
+highlighting on a buffer that has none. A highlights query replaced with
+`vim.treesitter.query.set()` is not used in rendered buffers; query files
+on 'runtimepath' are.
+
+The same goes for Neovim's Markdown syntax file, which highlights Markdown
+when tree-sitter highlighting is off (the default in Neovim 0.11) and hides
+emphasis and strikethrough markers, and the fences of the languages in
+`g:markdown_fenced_languages`. rubric loads the syntax of a rendered buffer
+again with `g:markdown_syntax_conceal` at 0 for the moment, and then puts
+the variable back: its value, also an explicit 1, counts for other buffers
+only. The colors stay those of the syntax file. |:Rubric-disable| loads the
+syntax once more, with its conceals. Each time, items added to the buffer with
+`:syntax` by hand, by a `FileType` autocommand or by an ftplugin are lost: put
+them in `after/syntax/markdown.vim` or in a `Syntax` autocommand, which run
+again.
+
+Not covered: the conceals of other plugins, which show as they do with
+`:set conceallevel=2`. That includes a Markdown syntax file that comes before
+Neovim's on 'runtimepath' (a plugin's or your own), and the syntax file of a
+buffer that has tree-sitter highlighting as well (`:setlocal syntax=ON` after
+`vim.treesitter.start()`).
+
+==============================================================================
+5. CODE BLOCKS                                                   *rubric-code*
+
 A fenced code block (a fence of backticks or of `~`, of any length) shows as
 a block: a background band over its lines, its fences hidden, and its
-language as a label on the opening line. The lines of the fences stay, as rows of the
-band: the opening one holds the label, the closing one is empty. All of the
-opening line is hidden with the fence, so text after the language
+language as a label on the opening line. The lines of the fences stay, as
+rows of the band: the opening one holds the label, the closing one is empty.
+All of the opening line is hidden with the fence, so text after the language
 (`lua title="x"`) does not show. A block in a list or in a block quote has
 its band after the indentation and the quote bars. An indented code block
 gets the band too, without the blank lines after it. See
@@ -263,8 +510,102 @@ finds the class among Pandoc attributes. So `c++` is registered as
 buffer, rendered or not; `code.enabled = false` does not take it back, so
 `{.python}` keeps its tree-sitter colors.
 
-                                                              *rubric-mermaid*
-Mermaid diagrams ~
+==============================================================================
+6. TABLES                                                      *rubric-tables*
+
+A pipe table shows as a drawn table: a border around it and between its
+columns, a line under the header in place of the delimiter row, and every
+cell padded so that the columns line up, however the source is aligned. >
+
+    | Name | Qty |             ┌────────────┬─────┐
+    |:--|--:|                  │ Name       │ Qty │
+    | apple | 1 |              ├────────────┼─────┤
+    | watermelon | 120 |       │ apple      │   1 │
+                               │ watermelon │ 120 │
+                               └────────────┴─────┘
+<
+A column takes the alignment of its delimiter cell: `:--` left, `:-:`
+centered, `--:` right; `---` is shown left. The header's text takes the
+`RubricTableHeader` highlight.
+
+A column is as wide as its widest cell as the cell is shown: the markers and
+URLs the inline elements hide are not counted, the glyph of a link or an
+image is, and a wide character (CJK, most emoji) counts as two columns. An
+escaped pipe (`\|`) is part of its cell, and is shown as written. The width
+does not depend on the cursor: the columns stay when the cursor line shows
+its original text. Nor does it depend on the rows the window shows: every
+row of a table is measured, however long the table is. Only when a table is so
+long that parsing it takes more than 'redrawtime' are the cells not parsed
+yet measured as written, markup included, until a later draw.
+
+The cursor line shows its original text, as everywhere; the other rows stay
+drawn. The top and bottom borders are lines of their own, above the header
+and below the last row, so they stay when the cursor is on those rows.
+Neovim cannot show a line above the first line of a buffer until the window
+is scrolled up (CTRL-Y): a table on line 1 seems to lack its top border.
+
+                                                          *rubric-tables-wrap*
+Tables that do not fit the window ~
+A table is left as text when it would not fit a window that has 'wrap' on:
+its rows would wrap, and the borders with them. Neovim wraps a line by all
+of its text, hidden parts included, and by what is added to it; so a table
+is drawn only when its drawn width, and every row's text with the padding
+and glyphs added to it (a row with a long hidden URL; the bar of a quote and
+the bullet of a list item before the row count too), fit the text width of
+the narrowest window that shows the buffer and wraps. A window that shows
+the ends of its lines ('list' with an `eol` in 'listchars') has one column
+less for it. The spaces written around a cell are its padding as far as
+they go, so a table that is aligned in the source needs nothing added. The
+choice is made again when a window is resized, when 'wrap' is set, and when
+the text of a window gets narrower or wider otherwise ('number',
+'signcolumn', 'foldcolumn', 'list'). With 'nowrap' a table is always drawn,
+however wide, and scrolls sideways with the text; Neovim scrolls a line by
+its text, so a row with hidden text left of the window's edge is then shown
+that much further right than the others.
+
+Uneven rows ~
+A row with fewer cells than the table has columns gets empty cells; the
+table has as many columns as its longest row, so the cells of a longer row
+are all shown. Rows may leave out the pipes at their ends: the borders are
+drawn there too. Without a delimiter row there is no table, and the text
+stays as written. So does a table whose rows do not all start at the same
+column, and one with a tab inside the text of a cell: a tab is as wide as its
+place on the screen makes it. (Tabs around the text of a cell are padding, and
+hidden.)
+
+                                                          *rubric-tables-unread*
+Rows tree-sitter cannot read ~
+Some rows tree-sitter cannot read: one of nothing but empty cells after the
+first body row, a body row of dashes such as `| - | - |` (which it takes for
+the delimiter row of a second table), and one with an empty cell written
+without a space (`| a ||`). rubric reads these too, from a copy of the text
+with other characters in their place. The buffer does not change. Neovim's
+own tree-sitter highlighting does not do so: its colors may be off from such
+a row on. A table stays as written when its header has `||` between two texts
+(`| a || b |`), or when a code span in it has `||`: escape these pipes
+(`\|\|`) to keep them in their cell.
+
+Special buffers, lists and quotes ~
+Tables are not drawn in a special buffer ('buftype' set) that is rendered
+because of its filetype, such as the floating windows of LSP hover and of
+diagnostics: those keep Neovim's own conceals (|rubric-window-options|),
+which the cells are not measured with, and are as high as their lines, with
+no room for the border lines. |:Rubric-enable| in such a buffer draws its
+tables.
+
+Tables in block quotes and list items are drawn after the quote's bars and
+the item's indentation; the border lines above and below are indented as
+far as those are shown, and carry no bar. A bullet or checkbox glyph that is
+wider or narrower than the text it stands for moves the first row of a
+table in a list item out of line with the rows under it: such a table is
+left as text. Cell text is never wrapped: a long cell makes a wide column.
+
+The border characters and the highlights are options, and `enabled = false`
+leaves tables as text: |rubric-config-tables|.
+
+==============================================================================
+7. MERMAID DIAGRAMS                                           *rubric-mermaid*
+
 A fenced code block whose language is `mermaid` (in any case) and that holds
 a simple flowchart or a sequence diagram is drawn as a text diagram in place
 of the block: boxes, lines and arrowheads made of box-drawing characters.
@@ -292,6 +633,8 @@ and no image protocol is used. This block: >markdown
           │ End │
           └─────┘
 <
+                                                    *rubric-mermaid-flowchart*
+Flowcharts ~
 Supported in a flowchart so far:
 • the diagram types `flowchart` and `graph`, in the directions `TD` and `TB`
   (top-down, also when no direction is given), `BT`, `LR` and `RL`;
@@ -327,12 +670,12 @@ Supported in a flowchart so far:
 • `&` between nodes: `A & B --> C & D` links each node before the link to
   each after it, also in a chain (`a --> b & c --> d`);
 • subgraphs, nested or not: `subgraph id`, `subgraph id [Title]` (also
-  `id[Title]` and `id["Title"]`), `subgraph "Title"` and `subgraph Title in
-  words` (whose id is its title), each closed by `end`. A node is in the
-  first subgraph to end that names it, as in Mermaid, and so is a subgraph
-  at the top that another one names (`subgraph two` … `one` … `end` puts
-  `one` in `two`). A link to or from the id of a subgraph starts or ends at
-  its frame (see below);
+  `id[Title]` and `id["Title"]`), `subgraph "Title"` and
+  `subgraph Title in words` (whose id is its title), each closed by `end`. A
+  node is in the first subgraph to end that names it, as in Mermaid, and so
+  is a subgraph at the top that another one names (`subgraph two` … `one` …
+  `end` puts `one` in `two`). A link to or from the id of a subgraph starts
+  or ends at its frame (see below);
 • `style`, `classDef`, `class`, `linkStyle` and `click` statements, and the
   `:::class` after a node, are read and left out: their colors and actions
   are not applied, a diagram has rubric's own highlights. As in Mermaid, the
@@ -457,7 +800,8 @@ or another line. This block: >markdown
                └─ No ───►│ Wait │
                          └──────┘
 <
-
+                                                     *rubric-mermaid-sequence*
+Sequence diagrams ~
 A sequence diagram (`sequenceDiagram`) has a box for each participant in a
 row at the top, a lifeline below each box, and the messages, notes and
 blocks from top to bottom in the order of the source. This block: >markdown
@@ -531,9 +875,9 @@ Supported in a sequence diagram so far:
   the sender). An active participant has a thick lifeline (`┃`), from the
   row of the message that activates it to the row of the one that
   deactivates it, or to the end when nothing does;
-• notes: `Note left of A: text`, `Note right of A: text`, `Note over A:
-  text` and `Note over A,B: text`, which spans the lifelines from `A` to
-  `B`. A lifeline ends at a note over it and goes on below it;
+• notes: `Note left of A: text`, `Note right of A: text`,
+  `Note over A: text` and `Note over A,B: text`, which spans the lifelines
+  from `A` to `B`. A lifeline ends at a note over it and goes on below it;
 • blocks: `loop`, `alt` with `else`, `opt`, `par` with `and`, `critical`
   with `option`, and `break`, each with a text or none, closed by `end`,
   nested or not. A block is a frame around the lifelines its items use,
@@ -553,6 +897,7 @@ Supported in a sequence diagram so far:
   the participant they name, which gets its column there when no statement
   named it before; `accTitle` and `accDescr` are read and left out.
 
+Diagram and source ~
 With the cursor anywhere in the block, the whole block shows its source, as
 a code block with a band on every line and its fences. Moving out draws the
 diagram again. The diagram is virtual text: the text of the buffer is not
@@ -565,6 +910,8 @@ indentation and quote bars. A diagram shorter than its block stands on the
 block's shortest lines, and the others take no room on the screen; the line
 with the marker of a list item the block opens always stays.
 
+                                                      *rubric-mermaid-undrawn*
+Diagrams that are not drawn ~
 Anything rubric cannot draw stays a code block (|rubric-code|), with a short
 reason in place of the label on its opening line, whatever `code.label`
 says, for example `mermaid: line 3: invisible links are not supported yet`.
@@ -578,17 +925,20 @@ kinds between the same two nodes, a link between a subgraph and a node or a
 subgraph inside it, an empty subgraph, and a `%%` comment after a statement.
 A link to or from a subgraph whose other end can only be beside the frame is
 not drawn either, as its line would not reach the frame from outside: with
-`a --> x --> b` and `a`, `b` in `S`, `x --> S` gives the reason `mermaid: a
-link to a subgraph would not end at its frame`. In a sequence diagram, that
-goes for `box`, `rect`, `create` and `destroy`, `title`, `par_over`, an
-`accDescr` of several lines, bidirectional arrows (`<<->>`), central
-connections (`A->>()B`, `A()->>B`), participant types (`A@{ ... }`), a
-`deactivate` (or a `-`) for a participant that is not active, an `else`,
-`and` or `option` outside its kind of block, and a block without its `end`.
-A diagram is drawn as a whole or not at all. The reason
-is written to the log (|rubric-log|) once for each text. With
-`code.enabled = false` such a block is left as text.
+`a --> x --> b` and `a`, `b` in `S`, `x --> S` gives the reason
+`mermaid: a link to a subgraph would not end at its frame`.
 
+In a sequence diagram, that goes for `box`, `rect`, `create` and `destroy`,
+`title`, `par_over`, an `accDescr` of several lines, bidirectional arrows
+(`<<->>`), central connections (`A->>()B`, `A()->>B`), participant types
+(`A@{ ... }`), a `deactivate` (or a `-`) for a participant that is not active,
+an `else`, `and` or `option` outside its kind of block, and a block without
+its `end`. A diagram is drawn as a whole or not at all. The reason is written
+to the log (|rubric-log|) once for each text. With `code.enabled = false` such
+a block is left as text.
+
+                                                         *rubric-mermaid-wide*
+Diagrams wider than the window ~
 A diagram wider than a window that wraps its lines would be torn apart, so
 it stays a code block there, without a reason. Neovim wraps a line by all of
 its text, hidden text included: so each row of the diagram must fit the
@@ -603,6 +953,7 @@ and when 'wrap' or an option that takes columns from the text is set
 'statuscolumn', 'list', 'listchars').
 
                                                        *rubric-mermaid-window*
+Seeing all of a large diagram ~
 Parts of a diagram larger than the window cannot be scrolled into view in
 place, because Neovim ties scrolling to the lines of the buffer and to the
 cursor:
@@ -616,6 +967,8 @@ cursor:
 the cursor reaches all of it. It also opens a diagram that stays a code block
 because it is too wide.
 
+                                                       *rubric-mermaid-limits*
+Other limits ~
 In a special buffer rendered because of its filetype (the floating window
 of an LSP hover, whose height was made for its lines) no diagram is drawn
 either, as no table is: the block stays a code block there.
@@ -626,230 +979,42 @@ cell wide. Where they are two ('ambiwidth' set to "double", or a
 a code block with the reason `mermaid: needs single-width box characters`,
 which is logged once.
 
-A diagram of more than 100 nodes or more than 100 edges is not drawn: it
-stays a code block with the reason `mermaid: too large to draw (120 nodes,
-90 edges)`, or `mermaid: too large to draw (more than 100 edges)` for one of
-too many edges, nor one of more than 50 subgraphs (`mermaid: too large to draw
-(60 subgraphs)`). Nor is one whose long links together cross more than 100
-ranks: a link crosses one rank for each dash, dot or equals sign more than
-the shortest link has (`---->` crosses two), and a link with text at least
-one; the reason is then `mermaid: too large to draw (links 120 ranks longer
-than the shortest)`. A diagram is laid out while the editor waits, and one
-much larger than that would take seconds. A sequence diagram is not drawn
-with more than 30 participants or more than 200 messages and notes
-(`mermaid: too large to draw (40 participants, 12 messages and notes)`),
-with more than 50 blocks (`mermaid: too large to draw (60 blocks)`), or with
-blocks nested more than 8 deep (`mermaid: too large to draw (blocks nested 9
-deep)`): its drawing would be hundreds of columns wide or of rows long. Nor
-is one drawn with more than 1000 `activate` and `deactivate` statements
-(`mermaid: too large to draw (1200 activations)`), or whose drawing would be
-more than 1000 rows long (`mermaid: too large to draw (1500 rows)`): every
-line of a text (`<br>`) and every part of a block (`else`, `and`, `option`)
-is a row, and no other limit counts them. The rows are counted before the
-diagram is laid out, a blank row too many here and there, so a drawing of a
-few rows less than 1000 may be left out too. Nor is one drawn that would be
-more than 700 columns wide (`mermaid: too large to draw (900 columns)`): no
-other limit counts the length of a text.
+A diagram that is too large stays a code block, with a reason that tells what
+there is too much of. It is laid out while the editor waits, and one much
+larger than these limits would take seconds, or be hundreds of columns wide
+or of rows long. A flowchart is not drawn with:
+• more than 100 nodes or more than 100 edges:
+  `mermaid: too large to draw (120 nodes, 90 edges)`, or
+  `mermaid: too large to draw (more than 100 edges)` for too many edges;
+• more than 50 subgraphs: `mermaid: too large to draw (60 subgraphs)`;
+• long links that together cross more than 100 ranks. A link crosses one
+  rank for each dash, dot or equals sign more than the shortest link has
+  (`---->` crosses two), and a link with text at least one. The reason is
+  `mermaid: too large to draw (links 120 ranks longer than the shortest)`.
+A sequence diagram is not drawn with:
+• more than 30 participants, or more than 200 messages and notes:
+  `mermaid: too large to draw (40 participants, 12 messages and notes)`;
+• more than 50 blocks: `mermaid: too large to draw (60 blocks)`;
+• blocks nested more than 8 deep:
+  `mermaid: too large to draw (blocks nested 9 deep)`;
+• more than 1000 `activate` and `deactivate` statements:
+  `mermaid: too large to draw (1200 activations)`;
+• a drawing more than 1000 rows long:
+  `mermaid: too large to draw (1500 rows)`. Every line of a text (`<br>`) and
+  every part of a block (`else`, `and`, `option`) is a row, and no other limit
+  counts them. The rows are counted before the diagram is laid out, a blank
+  row too many here and there, so a drawing of a few rows less than 1000 may
+  be left out too;
+• a drawing more than 700 columns wide:
+  `mermaid: too large to draw (900 columns)`. No other limit counts the
+  length of a text.
 
 Drawing is immediate, and a drawn diagram is kept until the text of its
 block changes. See |rubric-config-mermaid|; `:checkhealth rubric` lists the
 supported diagram types.
 
-                                                               *rubric-inline*
-Inline elements ~
-Each of these hides its markers and styles its text. They render inside
-headings and table cells too, and nest: `**bold _and italic_**` takes both
-highlights.
-
-  Markdown                       Shown as ~
-  `*a*`  `_a_`                     a, italic
-  `**a**`  `__a__`                 a, bold
-  `~~a~~`                          a, struck through
-  `` `a` ``                          a, on a background
-  `[text](url)`                    ↗ text
-  `[text][ref]`                    ↗ text, when `[ref]: url` is defined
-  `[text][]`  `[text]`             ↗ text, when `[text]: url` is defined
-  `<http://url>`  `<a@b.c>`        ↗ http://url  ↗ a@b.c
-  `![alt](src)`                    ▨ alt (the image itself is not shown)
-  `![alt][ref]`  `![alt][]`        ▨ alt, when the label is defined
-  `![alt]`                         ▨ alt, when `[alt]: src` is defined
-
-A reference link or image is one only when the buffer defines its label
-(`[ref]: url`; `[text][]` and `[text]` use the text as the label), as in
-CommonMark, whatever the case of its letters; `array[i]` and `m[a][b]` stay
-as written. Footnote references (`[^1]`, `[^1][^2]`) show as written too,
-whatever their definition: a reference whose text or label starts with `^`
-is never a link or an image.
-
-Escaped markers (`\*a\*`), markers inside inline code, and a link or image
-with no text, such as `[](url)`, also stay as written. An element that wraps
-over several lines is rendered on each of them but the cursor line. Neovim
-wraps a long line by its full text, hidden markers and URLs included, so a
-rendered line can wrap before the window's edge.
-
-Each kind has an `enabled` option, and its glyph and highlights are options:
-|rubric-config-emphasis|, |rubric-config-inline_code|, |rubric-config-links|
-and |rubric-config-images|.
-
-                                                               *rubric-tables*
-Tables ~
-A pipe table shows as a drawn table: a border around it and between its
-columns, a line under the header in place of the delimiter row, and every
-cell padded so that the columns line up, however the source is aligned. >
-
-    | Name | Qty |             ┌────────────┬─────┐
-    |:--|--:|                  │ Name       │ Qty │
-    | apple | 1 |              ├────────────┼─────┤
-    | watermelon | 120 |       │ apple      │   1 │
-                               │ watermelon │ 120 │
-                               └────────────┴─────┘
-<
-A column takes the alignment of its delimiter cell: `:--` left, `:-:`
-centered, `--:` right; `---` is shown left. The header's text takes the
-`RubricTableHeader` highlight.
-
-A column is as wide as its widest cell as the cell is shown: the markers and
-URLs the inline elements hide are not counted, the glyph of a link or an
-image is, and a wide character (CJK, most emoji) counts as two columns. An
-escaped pipe (`\|`) is part of its cell, and is shown as written. The width
-does not depend on the cursor: the columns stay when the cursor line shows
-its original text. Nor does it depend on the rows the window shows: every
-row of a table is measured, however long the table is. Only when a table is so
-long that parsing it takes more than 'redrawtime' are the cells not parsed
-yet measured as written, markup included, until a later draw.
-
-The cursor line shows its original text, as everywhere; the other rows stay
-drawn. The top and bottom borders are lines of their own, above the header
-and below the last row, so they stay when the cursor is on those rows.
-Neovim cannot show a line above the first line of a buffer until the window
-is scrolled up (CTRL-Y): a table on line 1 seems to lack its top border.
-
-                                                          *rubric-tables-wrap*
-A table is left as text when it would not fit a window that has 'wrap' on:
-its rows would wrap, and the borders with them. Neovim wraps a line by all
-of its text, hidden parts included, and by what is added to it; so a table
-is drawn only when its drawn width, and every row's text with the padding
-and glyphs added to it (a row with a long hidden URL; the bar of a quote and
-the bullet of a list item before the row count too), fit the text width of
-the narrowest window that shows the buffer and wraps. A window that shows
-the ends of its lines ('list' with an `eol` in 'listchars') has one column
-less for it. The spaces written around a cell are its padding as far as
-they go, so a table that is aligned in the source needs nothing added. The
-choice is made again when a window is resized, when 'wrap' is set, and when
-the text of a window gets narrower or wider otherwise ('number',
-'signcolumn', 'foldcolumn', 'list'). With 'nowrap' a table is always drawn,
-however wide, and scrolls sideways with the text; Neovim scrolls a line by
-its text, so a row with hidden text left of the window's edge is then shown
-that much further right than the others.
-
-A row with fewer cells than the table has columns gets empty cells; the
-table has as many columns as its longest row, so the cells of a longer row
-are all shown. Rows may leave out the pipes at their ends: the borders are
-drawn there too. Without a delimiter row there is no table, and the text
-stays as written. So does a table whose rows do not all start at the same
-column, and one with a tab inside the text of a cell: a tab is as wide as its
-place on the screen makes it. (Tabs around the text of a cell are padding, and
-hidden.)
-
-                                                          *rubric-tables-unread*
-Some rows tree-sitter cannot read: one of nothing but empty cells after the
-first body row, a body row of dashes such as `| - | - |` (which it takes for
-the delimiter row of a second table), and one with an empty cell written
-without a space (`| a ||`). rubric reads these too, from a copy of the text
-with other characters in their place. The buffer does not change. Neovim's
-own tree-sitter highlighting does not do so: its colors may be off from such
-a row on. A table stays as written when its header has `||` between two texts
-(`| a || b |`), or when a code span in it has `||`: escape these pipes
-(`\|\|`) to keep them in their cell.
-
-Tables are not drawn in a special buffer ('buftype' set) that is rendered
-because of its filetype, such as the floating windows of LSP hover and of
-diagnostics: those keep Neovim's own conceals (|rubric-window-options|),
-which the cells are not measured with, and are as high as their lines, with
-no room for the border lines. |:Rubric-enable| in such a buffer draws its
-tables.
-
-Tables in block quotes and list items are drawn after the quote's bars and
-the item's indentation; the border lines above and below are indented as
-far as those are shown, and carry no bar. A bullet or checkbox glyph that is
-wider or narrower than the text it stands for moves the first row of a
-table in a list item out of line with the rows under it: such a table is
-left as text. Cell text is never wrapped: a long cell makes a wide column.
-
-The border characters and the highlights are options, and `enabled = false`
-leaves tables as text: |rubric-config-tables|.
-
-Parsers ~
-rubric reads Markdown with the `markdown` and `markdown_inline` tree-sitter
-parsers Neovim ships. When one is missing, buffers stay as they are and one
-warning is shown (and written to the |rubric-log|).
-
-Drawing errors ~
-When an element fails to draw (headings, lists, ...), the rest of the buffer
-is still rendered and one warning is shown, with the full error written to
-the |rubric-log|. An element that keeps failing is reported once per
-session, not on every render. The buffer is drawn in full again once the
-cause is gone.
-
-                                                      *rubric-window-options*
-Window options ~
-A window that shows a rendered buffer gets 'conceallevel' 2 and
-'concealcursor' "v" (window-local). With "v", the other lines of a Visual
-selection stay rendered. Your own values are kept for each window and buffer:
-they come back when rendering is disabled, or, when that happens while the
-window shows another buffer, once it shows this one again. Values that
-something else (a filetype plugin) has set by then stay, and so do those you
-set while the buffer is not rendered, also when they are 2 and "v". A window
-that opens a rendered buffer no other window shows goes back to the values of
-the window that last showed it. While the buffer is rendered the two options
-are rubric's: when a filetype plugin or a FileType autocommand sets them on a
-later FileType event (`:set filetype=markdown`, `:filetype detect`), rubric
-sets its values again, and so does |:Rubric-enable|. Not once the event is
-over in a special buffer ('buftype' set) rendered because of its filetype:
-what the plugin that owns such a window sets after the filetype is kept.
-
-A window that shows a rendered buffer without autocommands (|nvim_open_win()|
-with `noautocmd`, as some preview windows are opened, or `:noautocmd buffer`)
-gets the two options right after Neovim first draws it. In a special buffer
-rendered because of its filetype, a window in which one of them was set to
-another value than your global one by then keeps both as they are.
-
-'conceallevel' 2 would also turn on the conceals of Neovim's own tree-sitter
-highlighting of Markdown, which hides the fence lines of code blocks,
-backticks, emphasis markers, the URLs of links and HTML entities. rubric
-turns those conceals off in the buffers it renders, and hides only what it
-renders itself (|rubric-inline|, |rubric-code|): the rest, such as HTML
-entities, shows as written, with its usual colors. That also
-avoids their cost on very large files, where Neovim works out which lines
-are concealed as it draws. Other buffers keep Neovim's conceals, and
-|:Rubric-disable| brings them back. So does a special buffer ('buftype'
-set) rendered because of its filetype, such as the floating window of LSP
-hover, whose text is written for those conceals; |:Rubric-enable| in such a
-buffer turns them off. rubric does not start tree-sitter
-highlighting on a buffer that has none. A highlights query replaced with
-`vim.treesitter.query.set()` is not used in rendered buffers; query files
-on 'runtimepath' are.
-
-The same goes for Neovim's Markdown syntax file, which highlights Markdown
-when tree-sitter highlighting is off (the default in Neovim 0.11) and hides
-emphasis and strikethrough markers, and the fences of the languages in
-`g:markdown_fenced_languages`. rubric loads the syntax of a rendered buffer
-again with `g:markdown_syntax_conceal` at 0 for the moment, and then puts
-the variable back: its value, also an explicit 1, counts for other buffers
-only. The colors stay those of the syntax file. |:Rubric-disable| loads the
-syntax once more, with its conceals. Each time, items added to the buffer with
-`:syntax` by hand, by a `FileType` autocommand or by an ftplugin are lost: put
-them in `after/syntax/markdown.vim` or in a `Syntax` autocommand, which run
-again.
-
-Not covered: the conceals of other plugins, which show as they do with
-`:set conceallevel=2`. That includes a Markdown syntax file that comes before
-Neovim's on 'runtimepath' (a plugin's or your own), and the syntax file of a
-buffer that has tree-sitter highlighting as well (`:setlocal syntax=ON` after
-`vim.treesitter.start()`).
-
 ==============================================================================
-4. EDITING                                                    *rubric-editing*
+8. EDITING                                                    *rubric-editing*
 
 rubric has helpers that edit Markdown. They work in the buffers rubric
 renders, and only there; their commands work in any buffer. The checkbox
@@ -959,12 +1124,12 @@ The rules:
   (|rubric-checkbox-toggle|): `[A] Smith` is text.
 • `o` and `O` after CTRL-O in Insert mode work as in Normal mode.
 
-Everywhere else the keys do what they do without rubric: on a line that is
-in no list item and no quote, on a line of a heading, a table, HTML or math
-below the marker of an item, in a fenced code block, on a thematic break (`- - -`), in a buffer
-that is not modifiable, and in a prompt buffer. So does Enter in Replace mode,
-after CTRL-X and with the cursor before the text of the line, and so do `o`
-and `O` with a count or on a closed fold.
+Everywhere else the keys do what they do without rubric: on a line that is in
+no list item and no quote, on a line of a heading, a table, HTML or math below
+the marker of an item, in a fenced code block, on a thematic break (`- - -`),
+in a buffer that is not modifiable, and in a prompt buffer. So does Enter in
+Replace mode, after CTRL-X and with the cursor before the text of the line,
+and so do `o` and `O` with a count or on a closed fold.
 
 Enter leaves a selected entry of the popup menu alone: it accepts the entry,
 or does what your completion plugin mapped it to. With no entry selected
@@ -1100,6 +1265,7 @@ moves to the next cell in a table too, and goes on in the jump list
 (|CTRL-I|) everywhere else.
 
                                                      *rubric-table-completion*
+Table keys and completion plugins ~
 Completion and snippet plugins often map <Tab> in Insert mode. Their mapping
 wins over the navigation, in a table too:
 • A global mapping of the key runs while a completion menu is open or a
@@ -1189,7 +1355,7 @@ option (|rubric-config-keymaps|) changes a key or turns it off: >lua
 |:Rubric-checkbox| toggles from the command line.
 
 ==============================================================================
-5. CONFIGURATION                                               *rubric-config*
+9. CONFIGURATION                                               *rubric-config*
 
 Pass a table to |rubric.setup()|. Each call starts from the defaults again.
 `enabled` and `filetypes` apply to the buffers already open too, except one
@@ -1329,9 +1495,13 @@ element at once:
   They show only in a terminal or a GUI whose font is a Nerd Font; with
   another font they show as boxes or as blanks.
 
-The glyphs of each preset. Those of headings, callouts, links and images
-have a space after them, which the table leaves out. The "nerd" preset also
-sets `code.label_icon` to `true` (|rubric-language-icons|).
+The glyphs of each preset. Those of headings, callouts, links and images have
+a space after them, which the table leaves out. Each is an option:
+`headings.h1.glyph`, `bullets.glyphs` (a list), `checkboxes.unchecked.glyph`,
+`checkboxes.checked.glyph`, `checkboxes.custom["-"].glyph`,
+`callouts.note.glyph`, `links.glyph`, `images.glyph`, `quotes.glyph` and
+`rules.glyph`. The "nerd" preset also sets `code.label_icon` to `true`
+(|rubric-language-icons|).
 
   Element             unicode  nerd  Nerd Font icon ~
   heading, level 1    ◉        󰲡     U+F0CA1 nf-md-numeric_1_circle_outline
@@ -1633,7 +1803,7 @@ keymaps ~
       own, in Normal mode (|:Rubric-mermaid|). Default `false`.
 
 ==============================================================================
-6. COMMANDS                                                  *rubric-commands*
+10. COMMANDS                                                 *rubric-commands*
 
                                                                      *:Rubric*
 :Rubric {subcommand} [args]
@@ -1698,7 +1868,7 @@ keymaps ~
     Show rubric's version (|rubric.version()|).
 
 ==============================================================================
-7. HIGHLIGHT GROUPS                                        *rubric-highlights*
+11. HIGHLIGHT GROUPS                                       *rubric-highlights*
 
 Every color is a highlight group linked to a standard group by default, so
 colorschemes apply. Override one with |nvim_set_hl()| or `:highlight`.
@@ -1758,7 +1928,7 @@ is defined without attributes, so the text in a box looks like the text of
 the buffer.
 
 ==============================================================================
-8. HEALTH                                                      *rubric-health*
+12. HEALTH                                                     *rubric-health*
 
 `:checkhealth rubric` checks the Neovim version, the tree-sitter parsers and
 the config, reports whether the regex syntax fallback for code blocks
@@ -1771,18 +1941,138 @@ diagrams are rendered (|rubric-config-mermaid|) and lists the supported
 diagram types.
 
 ==============================================================================
-9. LOG FILE                                                       *rubric-log*
+13. LOG FILE                                                      *rubric-log*
 
 rubric logs to `stdpath("log")/rubric.log`, at the level of
 |rubric-config-log_level|, or of `$RUBRIC_LOG_LEVEL` when it is set.
 
 ==============================================================================
-10. LUA API                                                       *rubric-api*
+14. LUA API                                                       *rubric-api*
 
 rubric.setup({opts})                                          *rubric.setup()*
     Configure rubric (|rubric-config|). Returns true, or nil and the error.
 
 rubric.version()                                            *rubric.version()*
     The version rubric was installed from, or "dev" for a git checkout.
+
+==============================================================================
+15. TROUBLESHOOTING                                   *rubric-troubleshooting*
+
+First steps ~
+• Run `:checkhealth rubric` (|rubric-health|). It checks the Neovim version,
+  the parsers and your config, and shows the preset and the icon plugin.
+• Read the log file (|rubric-log|). It has the warnings and errors, such as
+  why a diagram is not drawn.
+• Add the options below to the `opts` or the `setup()` call you have. A second
+  `setup()` call starts from the defaults and resets your other options.
+
+                                              *rubric-troubleshooting-nothing*
+Nothing is rendered ~
+Cause: the buffer's 'filetype' is not in the `filetypes` option, `enabled` is
+`false`, the buffer was switched off, or a parser is missing.
+Fix: run `:Rubric enable` in the buffer. When that renders it, check
+`:set filetype?` and your options; when it does not, run
+`:checkhealth rubric`.
+Details: |rubric-activation|, |rubric-config-filetypes|.
+
+                                               *rubric-troubleshooting-glyphs*
+Glyphs show as boxes or question marks ~
+Cause: the font of your terminal or GUI does not have them. The icons of the
+"nerd" preset are only in a Nerd Font.
+Fix: install a Nerd Font (version 3) and select it in the terminal, or go back
+to the plain Unicode glyphs with `preset = "unicode"`. When a single glyph of
+that preset is missing in your font, set another one in the option of its
+element.
+Details: |rubric-presets|.
+
+                                              *rubric-troubleshooting-mermaid*
+A Mermaid block stays a code block ~
+Cause and fix, by what the opening line of the block shows when the cursor is
+outside the block:
+• A reason, such as `mermaid: line 3: invisible links are not supported yet`:
+  rubric cannot draw this diagram. Change what the reason names. With
+  `mermaid: needs single-width box characters`, set 'ambiwidth' to "single",
+  or remove the |setcellwidths()| call that widens these characters.
+• No reason, at most the label `mermaid`: the diagram does not fit a window
+  that wraps its lines. Widen the window, use `:set nowrap`, or open the diagram
+  with `:Rubric mermaid`. Or the diagrams are turned off, with
+  `mermaid.enabled = false`.
+With the cursor in the block it always shows its source.
+Details: |rubric-mermaid-undrawn|, |rubric-mermaid-wide|,
+|rubric-mermaid-limits|.
+
+                                                *rubric-troubleshooting-table*
+A table stays as text ~
+Cause: most often it does not fit a window that wraps its lines. Neovim counts
+the hidden text of a row too, such as a long URL.
+Fix: widen the window or use `:set nowrap`.
+Other causes: `tables.enabled` is `false`, or a border character is not one
+column wide, as with 'ambiwidth' set to "double".
+Details: |rubric-tables-wrap|, which is followed by the other tables that are
+left as text, and |rubric-config-tables|.
+
+                                                 *rubric-troubleshooting-code*
+A code block has no colors ~
+Cause and fix:
+• The fence names no language, or one Neovim has neither a parser nor a syntax
+  file for: the block has no label either. Write the language after the fence
+  (such as `lua`), or map its name to a parser in `code.aliases`.
+• The block has its label: the language has a parser, but tree-sitter
+  highlighting is off in the buffer. Neovim 0.11 does not start it for
+  Markdown by default, and rubric does not start it either. Start it in your
+  init.lua: >lua
+    vim.api.nvim_create_autocmd("FileType", {
+      pattern = "markdown",
+      callback = function(args)
+        vim.treesitter.start(args.buf)
+      end,
+    })
+<
+• The language has no parser, and syntax highlighting is off (`:syntax off`)
+  or `code.syntax_fallback` is `false`. Turn them on, or install the parser.
+  After `:syntax on` the colors come with the next drawing: move the cursor,
+  or use `:edit`.
+Details: |rubric-code|, |rubric-code-syntax|, |rubric-code-aliases|.
+
+                                           *rubric-troubleshooting-ctrl-space*
+<C-Space> does nothing ~
+Cause: some terminals, tmux setups and operating systems keep Ctrl-Space for
+themselves. To see whether it reaches Neovim, press CTRL-V and then Ctrl-Space
+in Insert mode: `<C-Space>` or `^@` is inserted when it does.
+Fix: choose another key: >lua
+    require("rubric").setup({ keymaps = { checkbox = "<leader>x" } })
+<
+`:Rubric checkbox` works without a key. When the key does arrive, check that
+the cursor is on the first line of a list item, that the buffer is rendered,
+and that no other plugin has the key: `:verbose nmap <C-Space>`.
+Details: |rubric-checkbox-toggle|, |rubric-keymaps|.
+
+                                                 *rubric-troubleshooting-keys*
+Tab or Enter does not do what rubric says ~
+Cause: another plugin has mapped the key, often for completion, snippets or
+pairs. A mapping of the buffer is used instead of rubric's, and in a table a
+global mapping of <Tab> comes first while a menu is open or a snippet is
+active. To see which mapping the key has in the buffer: >vim
+    :verbose imap <Tab>
+    :verbose nmap <Tab>
+    :verbose imap <CR>
+<
+Fix, one of:
+• Give the table navigation keys of its own: >lua
+    require("rubric").setup({
+      keymaps = { table_next = "<C-l>", table_prev = "<C-h>" },
+    })
+<
+• Have the other mapping end with `<Plug>(rubric-table-next)` or
+  `<Plug>(rubric-list-enter)`. |rubric-table-completion| and
+  |rubric-list-continuation| have an example of each.
+• Turn the other plugin's key off in Markdown buffers.
+Outside tables, lists and quotes, and in fenced code blocks, the keys do what
+they do without rubric.
+Details: |rubric-table-completion|, |rubric-list-continuation|.
+
+Reporting a bug ~
+Open an issue at https://github.com/ksysoev/rubric.nvim/issues with the output
+of `:checkhealth rubric` and a short Markdown text that shows the problem.
 
  vim:tw=78:ts=8:noet:ft=help:norl:
