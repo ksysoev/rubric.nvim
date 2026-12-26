@@ -767,6 +767,16 @@ T["README: fails on"] = MiniTest.new_set({
       { "README.md:13: a link reference definition, which the landing page cannot render" },
     },
     {
+      "a reference link, defined in a part left out",
+      "a [Foo] b\n\n<!-- landing: skip -->\n\n[foo]: https://x.org/\n\n<!-- landing: end -->",
+      { "README.md:13: a reference link, which the landing page cannot render: [Foo]" },
+    },
+    {
+      "a link with brackets in its text",
+      "[a [b]](c.md)",
+      { "README.md:13: a link with brackets in its text, which the landing page cannot render" },
+    },
+    {
       "a bare URL",
       "a\nsee https://x.org/b c",
       { "README.md:14: a bare URL, which the landing page cannot render: write <https://x.org/b>" },

@@ -164,9 +164,17 @@ function M.parse(text, opts)
   local root = parser:parse()[1]:root()
 
   ---@param node TSNode
+  ---@param src? string the text the node is of (default the README)
   ---@return string
-  local function node_text(node)
-    return vim.treesitter.get_node_text(node, text)
+  local function node_text(node, src)
+    return vim.treesitter.get_node_text(node, src or text)
+  end
+
+  -- The labels with a definition, the README's own parts included: `[label]` is a link then.
+  local defined = {} ---@type table<string, boolean>
+  local definitions = vim.treesitter.query.parse("markdown", "(link_reference_definition (link_label) @label)")
+  for _, node in definitions:iter_captures(root, text) do
+    defined[vim.trim(node_text(node):sub(2, -2)):lower()] = true
   end
 
   ---An inline run's HTML: `src` is the text of an `inline` node that starts at row `row0`.
@@ -317,6 +325,11 @@ function M.parse(text, opts)
       elseif kind == "shortcut_link" then
         -- `[text]` with no definition: the brackets are text, as GitHub shows it.
         local label = child_of(node, "link_text")
+        if label and defined[vim.trim(node_text(label, src)):lower()] then
+          fail(row(node), "a reference link, which the landing page cannot render: " .. s)
+        elseif src:sub(end_byte(node) + 1):find("^[^%[%]\n]*%]%(") then
+          fail(row(node), "a link with brackets in its text, which the landing page cannot render")
+        end
         return label and "[" .. content(label) .. "]" or plain(s)
       end
       fail(row(node), ("%s, which the landing page cannot render"):format((kind:gsub("_", " "))))
