@@ -55,14 +55,21 @@ function M.error_line(context, err)
   return ("%s: %s"):format(context, line)
 end
 
----The number of screen columns `text`, a part of a buffer line, takes: vim.fn.strdisplaywidth(),
----which goes by the current buffer's 'tabstop', for text that may hold a NUL byte. Neovim turns a
----Lua string with one into a Blob, which strdisplaywidth() rejects (E976). In a buffer line it
----keeps the NUL as a line break, and shows either as `^@`.
+---The number of screen columns `text`, a part of a buffer line, takes. It is the same in every
+---window, but for text with a control character: that is left to vim.fn.strdisplaywidth(), which
+---knows the width of a tab (by the current buffer's 'tabstop') but goes by the current window. In a
+---text wider than the window it counts 'showbreak', and the column left free where a wide
+---character does not fit at the edge.
+---The text may hold a NUL byte. Neovim turns a Lua string with one into a Blob, which
+---strdisplaywidth() rejects (E976). In a buffer line it keeps the NUL as a line break, and shows
+---either as `^@`.
 ---@param text string
 ---@param col? integer the screen column `text` starts at, which the width of a tab in it goes by (default: 0)
 ---@return integer
 function M.display_width(text, col)
+  if not text:find("%c") then
+    return vim.api.nvim_strwidth(text)
+  end
   return vim.fn.strdisplaywidth((text:gsub("%z", "\n")), col or 0)
 end
 

@@ -493,7 +493,7 @@ function M.render(ctx)
   if vim.api.nvim_get_current_buf() == ctx.buf then
     draw(ctx)
   else
-    -- The widths are measured with strdisplaywidth(), which takes 'tabstop' from the current
+    -- The width of a tab is measured with strdisplaywidth(), which takes 'tabstop' from the current
     -- buffer: a buffer drawn while another one is current is measured as itself.
     vim.api.nvim_buf_call(ctx.buf, function()
       draw(ctx)
