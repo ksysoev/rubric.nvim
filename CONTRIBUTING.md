@@ -134,6 +134,12 @@ The clips are [VHS](https://github.com/charmbracelet/vhs) tapes in `demo/`: a ta
 the screen.
 
 - `hero`: a Markdown page turns from raw text into rendered text, and the cursor walks down through its elements.
+- `mermaid`: a flowchart and a sequence diagram drawn in place; the flowchart shows its source under the cursor, a line
+  added there adds a node, and `:Rubric mermaid` opens the sequence diagram in a window of its own.
+- `lists`: Ctrl-Space toggles a checkbox, then several in a Visual selection; Enter and `o` continue a bullet, a numbered
+  and a task item, and the numbers after a new item are updated.
+- `tables`: text typed into a cell makes the table uneven and leaving Insert mode aligns it; Tab and Shift-Tab move
+  between the cells, and Tab in the last cell adds a row.
 
 ```sh
 mise run demo        # renders every clip into demo/out/<clip>.gif (git-ignored)
@@ -159,6 +165,8 @@ document in `demo/<clip>/`: the task and the workflow render every tape there is
   that never appears fails the task, which names the clip and leaves no GIF. So wait for each feature's rendered form
   (its glyph, its frame), which the raw Markdown does not match, or a broken feature gives a wrong clip. Use `Sleep`
   for the viewer's reading time only.
+- Let the viewer see which key was pressed: Ctrl-Space, Enter and Tab leave no trace on the screen, so the clip's
+  document names them.
 - Keep it under 30 seconds and at 1280x720, and the file small: people load it with a page.
 
 The GIFs are not committed. The `Site` workflow renders them with `mise run demo:ci`, which is `mise run demo` with `vhs`
