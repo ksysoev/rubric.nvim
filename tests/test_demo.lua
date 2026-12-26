@@ -1,6 +1,6 @@
 -- The demo's scripts: what stops `mise run demo` (demo/render.sh), and that no older GIF survives a
 -- failed take. They run in a copy of demo/ with stubs for vhs and the other tools, so nothing is
--- rendered or downloaded.
+-- rendered or downloaded. And what the real tapes have in common: their look and their files.
 
 local MiniTest = require("mini.test")
 
@@ -148,6 +148,29 @@ T["nvim.sh gives the editor directories of its own"] = function()
   end
   eq(count, 6)
   contains(output, "/demo/init.lua page.md")
+end
+
+-- The lines of a real tape that start with a word.
+local function tape_lines(path, word)
+  return vim.tbl_filter(function(line)
+    return vim.startswith(line, word .. " ")
+  end, vim.fn.readfile(path))
+end
+
+T["every tape has the hero clip's settings, its own GIF and a document of its own"] = function()
+  local settings = tape_lines(root .. "/demo/hero.tape", "Set")
+  local clips = {}
+  for _, path in ipairs(vim.fn.glob(root .. "/demo/*.tape", true, true)) do
+    local clip = vim.fn.fnamemodify(path, ":t:r")
+    clips[#clips + 1] = clip
+    eq({ clip, tape_lines(path, "Set") }, { clip, settings })
+    eq(tape_lines(path, "Output"), { ("Output demo/out/%s.gif"):format(clip) })
+    local text = table.concat(vim.fn.readfile(path), "\n")
+    local document = text:match("demo/nvim%.sh (demo/" .. clip .. "/[%w-]+%.md)")
+    eq({ clip, document ~= nil and vim.uv.fs_stat(root .. "/" .. document) ~= nil }, { clip, true })
+  end
+  table.sort(clips)
+  eq(clips, { "hero", "lists", "mermaid", "tables" })
 end
 
 return T
