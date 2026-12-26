@@ -1,6 +1,6 @@
 -- The repository's tooling stays in step: CI's lint Neovim is the one scripts/selene_std.lua
 -- generates selene's std with (its PIN), the tests run on it too, and it builds the site
--- and renders the demo clips.
+-- and renders the demo clips. The Site and Release workflows keep to their security rules.
 
 local MiniTest = require("mini.test")
 
@@ -62,15 +62,21 @@ T["the Site workflow runs on changes of the manual, the README, the plugin and t
   end
 end
 
-T["the Site workflow: pinned actions, no permissions but the jobs' own, no cache"] = function()
-  local workflow = read(".github/workflows/site.yml")
+-- Expects every action of a workflow to be pinned by commit, with its version in a comment.
+-- Returns their number.
+local function expect_pinned(workflow)
   local actions = 0
   for uses in workflow:gmatch("uses: ([^\n]+)") do
     actions = actions + 1
     local pinned = uses:match("^[%w_/.-]+@%x+ # v%d+%.%d+%.%d+$") ~= nil and #uses:match("@(%x+)") == 40
     eq({ uses, pinned }, { uses, true })
   end
-  eq(actions, 10)
+  return actions
+end
+
+T["the Site workflow: pinned actions, no permissions but the jobs' own, no cache"] = function()
+  local workflow = read(".github/workflows/site.yml")
+  eq(expect_pinned(workflow), 10)
   eq(workflow:find("\npermissions: {}\n", 1, true) ~= nil, true)
   -- Only the deploy job, which runs on main only, writes to Pages.
   eq(job(workflow, "build"):find(": write", 1, true), nil)
@@ -83,6 +89,65 @@ T["the Site workflow: pinned actions, no permissions but the jobs' own, no cache
   for _, name in ipairs({ "render", "build" }) do
     eq({ name, job(workflow, name):find("\n          cache: false\n", 1, true) ~= nil }, { name, true })
   end
+end
+
+T["the Release workflow: pinned actions, no permissions but the jobs' own, no cache"] = function()
+  local workflow = read(".github/workflows/release.yml")
+  eq(expect_pinned(workflow), 5)
+  eq(workflow:find("\npermissions: {}\n", 1, true) ~= nil, true)
+  eq(workflow:find("\ncache-mode: none\n", 1, true) ~= nil, true)
+  eq(select(2, workflow:gsub("cache%-mode:", "")), 1)
+  -- Only Publish, which creates the GitHub Release, writes.
+  for _, name in ipairs({ "check", "luarocks", "rock" }) do
+    eq({ name, job(workflow, name):find(": write", 1, true) }, { name, nil })
+  end
+  eq(job(workflow, "publish"):find("\n      contents: write ", 1, true) ~= nil, true)
+end
+
+T["the Release workflow: only the job that uploads the rock reads the secret"] = function()
+  local workflow = read(".github/workflows/release.yml")
+  local luarocks = job(workflow, "luarocks")
+  eq(select(2, workflow:gsub("secrets[.%[]", "")), 1)
+  eq(select(2, workflow:gsub("\n%s+environment:", "")), 1)
+  eq(luarocks:find("\n          LUX_API_KEY: ${{ secrets.LUX_API_KEY }}\n", 1, true) ~= nil, true)
+  eq(luarocks:find("\n    environment: luarocks\n", 1, true) ~= nil, true)
+  -- After the gate, and for a release only.
+  eq(luarocks:find("\n    needs: check\n    if: needs.check.outputs.kind == 'release'\n", 1, true) ~= nil, true)
+end
+
+T["the Release workflow tests the rock it uploads"] = function()
+  local workflow = read(".github/workflows/release.yml")
+  -- The inputs of the action that builds the rock, but the version, which a pull request has not.
+  local function inputs(name)
+    local text = job(workflow, name):match("luarocks%-tag%-release@.-\n        with:\n(.*)$")
+    local lines = {}
+    for line in text:gmatch("(          [^\n]+)") do
+      if not line:find("^%s*#") and not line:find("^%s*version:") then
+        lines[#lines + 1] = line
+      end
+    end
+    return lines
+  end
+  eq(inputs("rock"), inputs("luarocks"))
+  eq(inputs("rock")[1], "          name: rubric.nvim")
+  for _, path in ipairs({
+    ".github/extra.rockspec",
+    "scripts/release.sh",
+    "lua/**",
+    "plugin/**",
+    "doc/**",
+    "queries/**",
+  }) do
+    eq({ path, workflow:find("\n      - " .. path .. "\n", 1, true) ~= nil }, { path, true })
+  end
+end
+
+T["CI: a newer push cancels a pull request's run, never one of main"] = function()
+  local workflow = read(".github/workflows/ci.yml")
+  local concurrency = "\nconcurrency:\n"
+    .. "  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}\n"
+    .. "  cancel-in-progress: ${{ github.event_name == 'pull_request' }}\n"
+  eq(workflow:find(concurrency, 1, true) ~= nil, true)
 end
 
 return T

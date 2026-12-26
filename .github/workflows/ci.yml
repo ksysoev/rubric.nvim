@@ -10,9 +10,12 @@ on:
     # `labeled`: adding `ci:full` runs the full matrix.
     types: [opened, synchronize, reopened, labeled]
 
+# A newer push cancels a pull request's run. A push to main has a group of its own (the run id), so its
+# run is never cancelled: a release needs the CI result of its commit (release.yml). A group shared by
+# main's runs would not do, even with cancel-in-progress off: a newer run cancels one still waiting.
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
