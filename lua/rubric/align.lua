@@ -101,7 +101,7 @@ local function lay_out(tbl, row, line, widths)
     local left, right = 0, width
     -- An empty cell has no text to place: its column is all padding.
     if text ~= "" then
-      left, right = tables.padding(tbl.aligns[column], width - vim.fn.strdisplaywidth(text))
+      left, right = tables.padding(tbl.aligns[column], width - require("rubric.util").display_width(text))
     end
     gap = gap .. " " .. (" "):rep(left)
     -- An empty cell is part of the gap between the texts around it.

@@ -53,7 +53,8 @@ local function error_note(msg)
   return { { msg = "[rubric] " .. msg, level = vim.log.levels.ERROR } }
 end
 
--- The screen columns of the separators of `line`: every `|` that is not escaped.
+-- The columns of the separators of `line`, every `|` that is not escaped, by the width of the text
+-- alone: strdisplaywidth() goes by the window it is called in.
 local function pipe_columns(line)
   local columns = {}
   local from = 1
@@ -63,7 +64,7 @@ local function pipe_columns(line)
       return columns
     end
     if line:sub(at - 1, at - 1) ~= "\\" then
-      columns[#columns + 1] = vim.fn.strdisplaywidth(line:sub(1, at - 1))
+      columns[#columns + 1] = vim.api.nvim_strwidth(line:sub(1, at - 1))
     end
     from = at + 1
   end
@@ -581,6 +582,29 @@ T["format"]["measures cells by their display width"] = function()
     "|-----------------------------|----------------------------|",
     "| d                           | ![img](a.png) and [b][ref] |",
   })
+end
+
+T["format"]["does not depend on the window when a cell is wider than it"] = function()
+  local cases = {
+    -- 'showbreak' takes columns on every screen line the cell goes on to.
+    { cell = ("w"):rep(200), showbreak = ">>> ", last_pipe = 207 },
+    -- A wide character that does not fit at the window's edge leaves a column free.
+    { cell = ("a漢"):rep(60), showbreak = "", last_pipe = 187 },
+  }
+  child.o.columns = 80
+  child.o.wrap = true
+  for _, case in ipairs(cases) do
+    child.o.showbreak = case.showbreak
+    open({ "| a | b |", "|---|---|", "| " .. case.cell .. " | c |", "| d | e |" })
+    align_all()
+    local columns = {}
+    for index, line in ipairs(lines()) do
+      columns[index] = pipe_columns(line)
+    end
+    local wanted = { 0, case.last_pipe - 4, case.last_pipe }
+    eq(columns, { wanted, wanted, wanted, wanted })
+  end
+  eq(helpers.notifications(child), {})
 end
 
 T["format"]["aligns the fixtures, and aligning again changes nothing"] = function()

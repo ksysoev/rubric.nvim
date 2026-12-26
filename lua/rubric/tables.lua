@@ -538,7 +538,7 @@ end
 ---@return integer[]
 function M.widths(tbl, measure)
   measure = measure or function(_, cell)
-    return vim.fn.strdisplaywidth(cell.text)
+    return require("rubric.util").display_width(cell.text)
   end
   local widths = {}
   for column = 1, tbl.columns do

@@ -55,18 +55,6 @@ local function shown_on(recorder)
   return shown
 end
 
----The screen columns `text` takes, whatever the current window: strdisplaywidth() adds 'showbreak'
----to a text wider than the window. Text with control characters is still left to it (a tab, and
----its width with 'list'): see `lasting` of a Size.
----@param text string
----@return integer
-local function text_width(text)
-  if text:find("%c") then
-    return require("rubric.util").display_width(text)
-  end
-  return vim.api.nvim_strwidth(text)
-end
-
 ---The screen columns `cell` takes as it is shown: its text without what is hidden, with the
 ---glyphs added to it.
 ---@param line string the text of the cell's row
@@ -75,7 +63,7 @@ end
 ---@return integer
 local function displayed_width(line, cell, shown)
   if not shown or cell.col == cell.end_col then
-    return text_width(cell.text)
+    return require("rubric.util").display_width(cell.text)
   end
   local width = 0
   ---@type table<integer, boolean> by byte column
@@ -99,7 +87,7 @@ local function displayed_width(line, cell, shown)
       from = col + 1
     end
   end
-  width = width + text_width(table.concat(visible))
+  width = width + require("rubric.util").display_width(table.concat(visible))
   for _, glyph in ipairs(shown.glyphs) do
     if glyph.col >= cell.col and glyph.col < cell.end_col then
       width = width + glyph.width
@@ -158,7 +146,7 @@ local function size_of(row, line, shown)
   local size = {
     row = row,
     indent = displayed_width(line, before_row, shown),
-    flow = text_width(line) + (shown and shown.added or 0),
+    flow = require("rubric.util").display_width(line) + (shown and shown.added or 0),
     widths = {},
     before = {},
     after = {},
@@ -368,7 +356,7 @@ end
 ---@alias rubric.elements.tables.Sizes table<string, table<string, rubric.elements.tables.Size>>
 
 ---What is kept of a buffer's tables. All is dropped when the options change, or what
----strdisplaywidth() goes by. When the text changes the tables are read again, with the sizes the
+---the width of text depends on. When the text changes the tables are read again, with the sizes the
 ---rows had at the last text the tables were drawn for: older ones are dropped, so no more is kept
 ---than two texts have rows.
 ---@class rubric.elements.tables.Kept
@@ -794,7 +782,7 @@ function M.render(ctx)
   if vim.api.nvim_get_current_buf() == ctx.buf then
     draw(ctx)
   else
-    -- The widths are measured with strdisplaywidth(), which takes 'tabstop' from the current
+    -- The width of a tab is measured with strdisplaywidth(), which takes 'tabstop' from the current
     -- buffer: a buffer drawn while another one is current is measured as itself.
     vim.api.nvim_buf_call(ctx.buf, function()
       draw(ctx)
