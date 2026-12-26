@@ -2,8 +2,9 @@
 # walks down through it: headings, a task list, a callout, a table, a Lua code block and a Mermaid
 # diagram. Each line it rests on shows its source. Run through demo/render.sh (mise run demo hero).
 #
-# The waits look for text only the rendered page has (the frame of a table, of a diagram), so a take
-# where an element is not rendered fails. The sleeps are the viewer's reading time.
+# Each element is waited for in its rendered form (its glyph, its frame), so a take where one is not
+# rendered fails, and then in its source, with the cursor on it. The sleeps are the viewer's reading
+# time.
 
 Output demo/out/hero.gif
 
@@ -36,7 +37,10 @@ Sleep 1500ms
 Type ":Rubric enable"
 Sleep 300ms
 Enter
+Wait+Screen@5s /󰲣 Release 2[.]0/
 Wait+Screen@5s /󰄵 Vector tiles/
+Wait+Screen@5s /┃ 󰀪 Warning/
+Wait+Screen@5s /│ Alps +│ 420 MB │/
 Sleep 2s
 
 # The heading, the task list and the callout: each line shows its source while the cursor is on it.
@@ -57,6 +61,8 @@ Sleep 1500ms
 
 # The code block, then the diagram below it.
 Down@100ms 17
+# The code block's label, in place of its fence.
+Wait+Screen@5s /[^ `] lua/
 Wait+Screen@5s /│ Pick region ├/
 Sleep 2500ms
 # Into the diagram: the block shows its source, and is drawn again when the cursor leaves it.

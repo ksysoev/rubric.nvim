@@ -156,8 +156,9 @@ GIF. To add one, add `demo/<clip>.tape` with `Output demo/out/<clip>.gif` and th
 document in `demo/<clip>/`: the task and the workflow render every tape there is. In a tape:
 
 - After each step, wait for the text it brings to the screen (`Wait+Screen@5s /regex/`), not for a guessed time. A text
-  that never appears fails the task, which names the clip and leaves no GIF, so a broken feature never gives a wrong
-  clip. Use `Sleep` for the viewer's reading time only.
+  that never appears fails the task, which names the clip and leaves no GIF. So wait for each feature's rendered form
+  (its glyph, its frame), which the raw Markdown does not match, or a broken feature gives a wrong clip. Use `Sleep`
+  for the viewer's reading time only.
 - Keep it under 30 seconds and at 1280x720, and the file small: people load it with a page.
 
 The GIFs are not committed. The `Site` workflow renders them with `mise run demo:ci`, which is `mise run demo` with `vhs`
