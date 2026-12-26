@@ -1,7 +1,8 @@
 ---@brief Write many rows of a buffer as one change. A few edits are made one by one; more than that
 --- are made as one edit for each block of rows, which spares the syntax trees of the buffer, and the
 --- marks, extmarks and signs in these rows are put back. The cursors of the windows are kept.
---- The table aligner (lua/rubric/align.lua) writes with it.
+--- The table aligner (lua/rubric/align.lua) and the numbering of lists (lua/rubric/continue.lua) write
+--- with it.
 
 local M = {}
 

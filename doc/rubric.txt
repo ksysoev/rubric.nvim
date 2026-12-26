@@ -936,6 +936,12 @@ The rules:
   spaces or a tab before them they mostly fit already, and stay as they are.
   The lines after a new item are in that item, and are indented the same way.
 • A continuation and the text typed after it are one undo step.
+• Marks stay on their line, and the signs and highlights of other plugins on
+  their text. When more than 50 lines after the new item change, they are
+  written as a whole to be fast. Undoing that removes the signs of
+  |sign_place()| in these lines, and redoing it moves or removes extmarks and
+  signs. A plugin that updates them when the text changes sets them again. An
+  extmark there with several highlight groups keeps the last one only.
 • `.` after `o` or `O` starts a new item again, with the text typed in the
   last one. The marker and the number are those of the line it is used on.
   Where the keys do what they do without rubric, and in a buffer that rubric
