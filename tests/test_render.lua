@@ -875,8 +875,9 @@ end
 
 T["distant windows"]["are all drawn when the text of one changes while the other one is parsed"] = function()
   open_distant_windows()
-  -- No event tells of the edit, so no other render draws the new text.
+  -- No event tells of the edit, and the draw after it is far off: no other render draws the new text.
   child.o.eventignore = "all"
+  child.lua([[require("rubric.attach").DEBOUNCE_MS = 60000]])
   note_parses([[
     if ranges ~= "blocks" and ranges[#ranges][2] == 1000 and not _G.edited then
       _G.edited = true
