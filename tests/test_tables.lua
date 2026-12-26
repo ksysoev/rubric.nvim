@@ -1302,6 +1302,56 @@ T["distant windows"]["are drawn when one takes too long to parse after a table o
   expect_no_errors()
 end
 
+T["distant windows"]["are drawn from trees of their own text when a table's parse stops in a cell"] = function()
+  -- A table on the rows 400 to 699: its first cell, out of the window at the end, is long.
+  local rows = { "| " .. ("*a* `b` "):rep(200) .. " | b |", "|---|---|" }
+  for index = 3, 300 do
+    rows[index] = "| xx **bold** | 1 |"
+  end
+  -- The first parse of that cell is suspended in it, past 'redrawtime', once, in the draw of
+  -- draw_distant_windows().
+  child.o.redrawtime = 500
+  child.lua([[
+    local LanguageTree = require("vim.treesitter.languagetree")
+    local parse_regions = LanguageTree._parse_regions
+    LanguageTree._parse_regions = function(self, range, state)
+      local last = type(range) == "table" and (type(range[1]) == "table" and range[#range] or range)
+      if vim.o.eventignore == "all" and self:lang() == "markdown_inline" and last and last[2] == 700 then
+        LanguageTree._parse_regions = parse_regions
+        -- The text before the table is parsed: the cell is next.
+        state.timeout = nil
+        parse_regions(self, { 0, 400 }, state)
+        vim.uv.sleep(vim.o.redrawtime + 100)
+        -- 1 us: Neovim 0.11 counts in ms, 0.12 in ns.
+        state.timeout = vim.fn.has("nvim-0.12") == 1 and 1000 or 0.001
+        _G.stopped = true
+      end
+      return parse_regions(self, range, state)
+    end
+    -- The rows the trees of the last drawn range start on: that of the window at the end.
+    local inline = require("rubric.elements.inline")
+    local render = inline.render
+    inline.render = function(ctx)
+      if not ctx.marks then
+        _G.tree_rows = vim.tbl_map(function(root)
+          return (root:start())
+        end, ctx.inline)
+      end
+      return render(ctx)
+    end
+  ]])
+  local windows = draw_distant_windows(vim.list_extend(text_lines(400), rows))
+  eq(#windows, 2)
+  eq(child.lua_get("_G.stopped"), true)
+  local tree_rows = child.lua_get("_G.tree_rows")
+  eq(#tree_rows > 0, true)
+  eq(math.min(unpack(tree_rows)) >= windows[2][1], true)
+  for row = windows[2][1], 698 do
+    eq(vim.list_contains(marks(row), "5-13 RubricBold"), true)
+  end
+  expect_no_errors()
+end
+
 T["options"]["parse only the rows near the window with tables off"] = function()
   child.lua([[
     local LanguageTree = require("vim.treesitter.languagetree")

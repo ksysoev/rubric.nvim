@@ -662,6 +662,20 @@ local function parse(parser, ranges, is_wanted, on_parsed)
   run_from(1)
 end
 
+---Drop what is left of a parse of inline elements that timed out, before other rows are parsed.
+---Tree-sitter goes on with a parse it stopped in, whatever text it is given next: a row would get a
+---tree with nodes of the cell or paragraph where the time ran out. The trees made so far stay.
+---@param parser vim.treesitter.LanguageTree
+local function drop_stopped(parser)
+  local inline_parser = parser:children().markdown_inline --[[@as table?]]
+  if inline_parser then
+    -- `_parser` is private.
+    pcall(function()
+      inline_parser._parser:reset()
+    end)
+  end
+end
+
 ---Drop rubric's own parser of `buf`: its buffer is unloaded, which detaches the parser.
 ---@param buf integer
 function M.forget(buf)
@@ -853,6 +867,7 @@ function M.render(buf, is_current, on_done, keeps_conceals)
       end
       -- E.g. a table too long to parse within 'redrawtime': draw it with what is parsed of it.
       -- The next draw goes on from there.
+      drop_stopped(parser)
       parse_ranges(ranges, function(ranges_err)
         if ranges_err then
           done()
