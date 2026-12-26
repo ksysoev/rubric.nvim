@@ -85,7 +85,8 @@ Then open a Markdown file, or follow |rubric-getting-started|.
                                                                 *rubric-setup*
 Setup ~
 Calling setup() is optional: without it the defaults apply (|rubric-config|).
-rubric loads none of its modules at startup; they load on first use. >lua
+Without it rubric loads none of its modules at startup; setup() loads only the
+config, and the rest loads on first use. >lua
     require("rubric").setup({})
 <
 
@@ -1962,6 +1963,8 @@ First steps ~
   the parsers and your config, and shows the preset and the icon plugin.
 • Read the log file (|rubric-log|). It has the warnings and errors, such as
   why a diagram is not drawn.
+• Add the options below to the `opts` or the `setup()` call you have. A second
+  `setup()` call starts from the defaults and resets your other options.
 
                                               *rubric-troubleshooting-nothing*
 Nothing is rendered ~
