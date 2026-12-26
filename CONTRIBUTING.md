@@ -100,6 +100,34 @@ shows rubric's highlights only. A reference of a renamed or removed case is not 
 The `ci:full` label on a pull request runs the full test matrix instead: v0.11.7, v0.12.6, stable and nightly, on
 Linux and macOS. Adding the label starts a run. A nightly failure is reported but does not fail the run.
 
+## The site
+
+The manual on the web, https://ksysoev.github.io/rubric.nvim/, is generated from `doc/rubric.txt`: one page per
+numbered section and a start page that lists them. To change the site's text, change the help file.
+
+```sh
+mise run site   # builds into .site/ (git-ignored): open .site/index.html
+```
+
+`scripts/site.lua` reads and writes, and the modules in `scripts/site/` do the work: `vimdoc.lua` parses the help file,
+`tags.lua` resolves the links, `html.lua` writes the pages and `search.lua` the search index. `tests/test_site.lua`
+tests them, and builds the real manual.
+
+The build fails, naming the lines, and writes nothing on:
+
+- a `|tag|` or `'option'` that neither the manual nor Neovim's help has. Neovim's tags come from the runtime of the
+  Neovim that builds, and link to neovim.io;
+- a duplicate tag or anchor;
+- a code span not closed on its line: keep the text between two backticks on one line.
+
+A page shows the text without its `|` and backticks, as `:help` does. So pad the columns of a table by what is shown,
+not by what is typed.
+
+The `Site` workflow (`.github/workflows/site.yml`) builds the site on pull requests that change the help file, the
+generator, the tools' pins or the workflow, and deploys nothing. On pushes to `main` that change them, and on a manual
+run on `main`, it also deploys to GitHub Pages. Its actions are pinned by commit SHA and it uses no cache, which a
+pull request's run could poison for `main`.
+
 ## Tooling internals
 
 ### selene's Neovim std
@@ -112,8 +140,8 @@ The generated std depends on the Neovim version only, so the script refuses anot
 `PIN` equals the Neovim of CI's lint job, and `tests/test_tooling.lua` checks that they, and the default test matrix,
 agree. To bump the pinned Neovim:
 
-1. Change `PIN` in `scripts/selene_std.lua`, the lint job's `version` in `.github/workflows/ci.yml`, and the matching
-   entry of the test matrix (both the default and the `ci:full` lists).
+1. Change `PIN` in `scripts/selene_std.lua`, the lint job's `version` in `.github/workflows/ci.yml`, the build job's in
+   `.github/workflows/site.yml`, and the matching entry of the test matrix (both the default and the `ci:full` lists).
 2. Run `mise run std` with that Neovim (`RUBRIC_NVIM_BIN` when it is not your `nvim`), then `mise run lint` and fix
    what the new std reports.
 

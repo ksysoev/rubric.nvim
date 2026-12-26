@@ -425,7 +425,7 @@ Highlight groups, each linked to a standard group by default, so colorschemes ap
 - `RubricLink`, `RubricImage`: `@markup.link.label`.
 - `RubricTableBorder`: `@punctuation.special`. `RubricTableHeader`: `@markup.heading`.
 
-See `:help rubric` for the details.
+See `:help rubric` for the details, or read the manual on the web: https://ksysoev.github.io/rubric.nvim/.
 
 ## Development
 
