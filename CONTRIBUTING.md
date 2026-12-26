@@ -102,31 +102,54 @@ Linux and macOS. Adding the label starts a run. A nightly failure is reported bu
 
 ## The site
 
-The manual on the web, https://ksysoev.github.io/rubric.nvim/, is generated from `doc/rubric.txt`: one page per
-numbered section and a start page that lists them. To change the site's text, change the help file.
+The manual on the web, https://ksysoev.github.io/rubric.nvim/, is generated from `doc/rubric.txt`, one page per
+numbered section. Its start page, the landing page, is generated from `README.md`. To change the site's text, change
+the help file or the README.
 
 ```sh
 mise run site   # builds into .site/ (git-ignored): open .site/index.html
 ```
 
 `scripts/site.lua` reads and writes, and the modules in `scripts/site/` do the work: `vimdoc.lua` parses the help file,
-`tags.lua` resolves the links, `html.lua` writes the pages and `search.lua` the search index. `tests/test_site.lua`
-tests them, and builds the real manual.
+`tags.lua` resolves the links, `html.lua` writes the pages and `search.lua` the search index; `readme.lua` parses the
+README and `landing.lua` lays out the landing page. `tests/test_site.lua` tests them, and builds the real site.
 
 The build fails, naming the lines, and writes nothing on:
 
 - a `|tag|` or `'option'` that neither the manual nor Neovim's help has. Neovim's tags come from the runtime of the
   Neovim that builds, and link to neovim.io;
 - a duplicate tag or anchor;
-- a code span not closed on its line: keep the text between two backticks on one line.
+- a code span not closed on its line: keep the text between two backticks on one line;
+- in the README: a link to a page or anchor the site does not have, a missing tagline or hero clip, or something the
+  landing page cannot render, such as a table, a block quote or an HTML tag it does not know.
 
 A page shows the text without its `|` and backticks, as `:help` does. So pad the columns of a table by what is shown,
 not by what is typed.
 
-The `Site` workflow (`.github/workflows/site.yml`) runs on pull requests that change the help file, the generator, the
-plugin's code, the demo, the tools' pins or the workflow. It builds the site, renders the [demo clips](#demo-clips) and
-deploys nothing. On pushes to `main` that change them, and on a manual run on `main`, it also deploys both to GitHub
-Pages. Its actions are pinned by commit SHA and it uses no cache, which a pull request's run could poison for `main`.
+The `Site` workflow (`.github/workflows/site.yml`) runs on pull requests that change the help file, the README, the
+generator, the plugin's code, the demo, the tools' pins or the workflow. It builds the site, renders the [demo
+clips](#demo-clips) and deploys nothing. On pushes to `main` that change them, and on a manual run on `main`, it also
+deploys both to GitHub Pages. Its actions are pinned by commit SHA and it uses no cache, which a pull request's run
+could poison for `main`.
+
+### The landing page
+
+The landing page shows the README in the README's order: the title, the tagline (the bold line), the introduction, the
+hero clip (the first `<img>`) with its caption (the `<sub>` line), a block per `###` feature with the clip of its
+`<details>`, and the `##` sections. The buttons, the list of the manual's sections and the footer are its own, in
+`scripts/site/landing.lua`; the Install button needs a `## Install` section. A link to the online manual becomes a
+relative link, and one to a file of the repository goes to GitHub. Write a bare URL as `<https://...>`.
+
+To leave a part of the README out of it, such as the badges or the pointer to this guide, put it between two comments,
+each with a blank line around it:
+
+```markdown
+<!-- landing: skip -->
+
+Only on GitHub.
+
+<!-- landing: end -->
+```
 
 ## Demo clips
 

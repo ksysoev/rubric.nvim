@@ -140,8 +140,8 @@ per chapter, with search: https://ksysoev.github.io/rubric.nvim/
 
 To work on rubric itself, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
-<!-- landing: end -->
-
 ## License
 
 [MIT](LICENSE)
+
+<!-- landing: end -->

@@ -54,9 +54,9 @@ T["the Site workflow deploys the clips, and only when all are rendered"] = funct
   eq(job(workflow, "deploy"):find("\n    needs: build\n", 1, true) ~= nil, true)
 end
 
-T["the Site workflow runs on changes of the plugin and the demo"] = function()
+T["the Site workflow runs on changes of the manual, the README, the plugin and the demo"] = function()
   local workflow = read(".github/workflows/site.yml")
-  for _, path in ipairs({ "lua/**", "plugin/**", "queries/**", "demo/**" }) do
+  for _, path in ipairs({ "doc/rubric.txt", "README.md", "lua/**", "plugin/**", "queries/**", "demo/**" }) do
     -- Once for pull requests, once for pushes.
     eq({ path, select(2, workflow:gsub("\n      %- " .. vim.pesc(path) .. "\n", "\n")) }, { path, 2 })
   end
