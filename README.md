@@ -4,8 +4,7 @@ Render Markdown in Neovim, in place: the most complete Markdown support, with ex
 syntax-highlighted code blocks.
 
 > Early development: it renders headings, lists, checkboxes, block quotes, callouts, horizontal rules, code blocks,
-> simple Mermaid flowcharts and sequence diagrams, tables, emphasis, inline code, links and images so far. The design
-> and roadmap are in [issue #1](https://github.com/ksysoev/rubric.nvim/issues/1).
+> simple Mermaid flowcharts and sequence diagrams, tables, emphasis, inline code, links and images so far.
 
 Requires Neovim 0.11 or later, with its bundled `markdown` and `markdown_inline` tree-sitter parsers.
 
