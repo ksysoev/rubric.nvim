@@ -27,10 +27,15 @@ local function manual_tags()
   return read_tags(dir .. "/tags")
 end
 
+-- The root node of the manual, and the text it was parsed from.
+local function parse()
+  local text = table.concat(vim.fn.readfile(MANUAL), "\n") .. "\n"
+  return vim.treesitter.get_string_parser(text, "vimdoc"):parse()[1]:root(), text
+end
+
 -- The nodes of `kind` in the manual, as { line, text }.
 local function nodes(kind)
-  local text = table.concat(vim.fn.readfile(MANUAL), "\n") .. "\n"
-  local root = vim.treesitter.get_string_parser(text, "vimdoc"):parse()[1]:root()
+  local root, text = parse()
   local query = vim.treesitter.query.parse("vimdoc", ("(%s) @node"):format(kind))
   local found = {}
   for _, node in query:iter_captures(root, text) do
@@ -133,6 +138,35 @@ T["closes every code span on its line"] = function()
     end
   end
   eq(open, {})
+end
+
+T["has no syntax error"] = function()
+  eq(nodes("ERROR"), {})
+  -- A node the parser had to make up is an error too, but not an ERROR node.
+  local root = parse()
+  eq(root:has_error(), false)
+end
+
+-- Neovim hides the `<` that ends a code block only when nothing, or a space, follows it. Text in the
+-- first column ends the block without one.
+T["has no text right after the < that ends a code block"] = function()
+  local lines = vim.fn.readfile(MANUAL)
+  local keys = {}
+  for _, key in ipairs(nodes("keycode")) do
+    if vim.startswith(lines[key[1]], key[2]) then
+      keys[key[1]] = true
+    end
+  end
+  local stray = {}
+  for _, block in ipairs(nodes("codeblock")) do
+    local _, rows = block[2]:gsub("\n", "")
+    local last = block[1] + rows
+    local line = lines[last]
+    if line and line:match("^<%S") and not keys[last] then
+      stray[#stray + 1] = { last, line }
+    end
+  end
+  eq(stray, {})
 end
 
 T["shows the defaults of the config"] = function()
