@@ -1007,6 +1007,31 @@ T["stopped parse"]["of a render that another one replaced leaves that one its ow
   eq(rows_with_marks_of_other_text(), {})
 end
 
+T["stopped parse"]["of a long paragraph goes on at the next draw of the same rows"] = function()
+  local path = child.lua_get("vim.fn.tempname() .. '.md'")
+  child.fn.writefile({ LONG_TEXT:rep(4), "", "end" }, path)
+  child.o.wrap = false
+  helpers.edit(child, path)
+  child.cmd("Rubric disable")
+  child.o.eventignore = "all"
+  child.cmd("normal! G")
+  child.lua([[
+    local render, buf = require("rubric.render"), vim.api.nvim_get_current_buf()
+    render.forget(buf)
+    render.root(buf)
+  ]])
+  -- Each draw ends after one step of the parse, a few milliseconds.
+  child.o.redrawtime = 1
+  draw_and_wait()
+  eq(helpers.mark_rows(child), {})
+  local draws = 1
+  while #helpers.mark_rows(child) == 0 and draws < 300 do
+    draw_and_wait()
+    draws = draws + 1
+  end
+  eq(helpers.mark_rows(child), { 0 })
+end
+
 T["stopped parse"]["of the blocks goes on at the next draw"] = function()
   -- One long block, and few inline elements: only the parse of the blocks takes long.
   local lines = { "some **bold** text", "", "```" }

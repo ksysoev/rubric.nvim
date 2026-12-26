@@ -583,10 +583,15 @@ local renders = 0
 ---Whether LanguageTree:parse() takes a list of ranges. Neovim 0.11 takes only one.
 local PARSES_LISTS = vim.fn.has("nvim-0.12") == 1
 
----Drop what is left of a parse of inline elements that ended with an error, a timeout most often.
----Tree-sitter goes on with a parse it stopped in, whatever text it is given next: a row would get a
----tree with nodes of the cell or paragraph where the time ran out. The trees made so far stay, and so
----does a stopped parse of the blocks: it is of the same text, and the next one goes on from there.
+---The ranges of the last parse of inline elements of a parser when it ended with an error, a timeout
+---most often: tree-sitter may have stopped in the middle of a cell or paragraph of them.
+---@type table<vim.treesitter.LanguageTree, { [1]: integer, [2]: integer }[]>
+local stopped = setmetatable({}, { __mode = "k" })
+
+---Drop what is left of a stopped parse of inline elements, before other rows are parsed. Tree-sitter
+---goes on with a parse it stopped in, whatever text it is given next: a row would get a tree with
+---nodes of the cell or paragraph where the time ran out. The trees made so far stay, and so does a
+---stopped parse of the blocks: it is of the same text, and the next one goes on from there.
 ---@param parser vim.treesitter.LanguageTree
 local function drop_stopped(parser)
   local inline_parser = parser:children().markdown_inline --[[@as table?]]
@@ -609,9 +614,8 @@ end
 local function parse(parser, ranges, is_wanted, on_parsed)
   local function ended(err)
     parsing[parser] = nil
-    if err then
-      -- Whoever parses next may ask for other rows.
-      drop_stopped(parser)
+    if ranges then
+      stopped[parser] = err and ranges or nil
     end
     on_parsed(err)
     local start = waiting[parser]
@@ -635,6 +639,11 @@ local function parse(parser, ranges, is_wanted, on_parsed)
   end
 
   parsing[parser] = true
+  -- The same rows again go on where the time ran out: a paragraph may take longer than 'redrawtime'.
+  -- (Neovim itself resets the parser at an edit.)
+  if ranges and stopped[parser] and not vim.deep_equal(stopped[parser], ranges) then
+    drop_stopped(parser)
+  end
   if not ranges or #ranges == 1 then
     run(ranges and ranges[1], ended)
     return
