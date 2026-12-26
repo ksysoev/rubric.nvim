@@ -618,7 +618,7 @@ and no image protocol is used. This block: >markdown
       B --> D[End]
       C --> D
     ```
-<shows as: >
+shows as: >
          ┌───────┐
          │ Start │
          └───┬───┘
@@ -700,7 +700,7 @@ This block: >markdown
       C === E
       D -.- E
     ```
-<shows as: >
+shows as: >
            ┌─────┐
            │  A  │
            └┬─┬─┬┘
@@ -714,7 +714,7 @@ This block: >markdown
            ┌┴─┴─┴┐
            │  E  │
            └─────┘
-<and `A <--> B o--o C x==x D` from left to right as: >
+and `A <--> B o--o C x==x D` from left to right as: >
     ┌───┐   ┌───┐   ┌───┐   ┌───┐
     │ A │◄─►│ B │○─○│ C │×━×│ D │
     └───┘   └───┘   └───┘   └───┘
@@ -737,7 +737,7 @@ fit before them. This block: >markdown
       end
       S --> D[Ship]
     ```
-<shows as: >
+shows as: >
        ┌───────┐
        │ Start │
        └───┬───┘
@@ -760,7 +760,7 @@ fit before them. This block: >markdown
         ┌──────┐
         │ Ship │
         └──────┘
-<and from left to right, with `A --> S`, as: >
+and from left to right, with `A --> S`, as: >
                 ┌─ Build ────────────────┐
                 │                        │
     ┌───────┐   │ ┌─────────┐   ┌──────┐ │   ┌──────┐
@@ -779,7 +779,7 @@ or another line. This block: >markdown
       A{Ready?} -->|Yes| B[Ship]
       A -- No --> C[Wait]
     ```
-<shows as: >
+shows as: >
         ╱────────╲
         < Ready? >
         ╲───┬────╱
@@ -791,7 +791,7 @@ or another line. This block: >markdown
     ┌──────┐   ┌──────┐
     │ Ship │   │ Wait │
     └──────┘   └──────┘
-<and from left to right as: >
+and from left to right as: >
                          ┌──────┐
                ┌─ Yes ──►│ Ship │
     ╱────────╲ │         └──────┘
@@ -822,7 +822,7 @@ blocks from top to bottom in the order of the source. This block: >markdown
         S--x-U: Try again
       end
     ```
-<shows as: >
+shows as: >
     ╭──────╮    ┌──────┐  ┌──────┐
     │ User │    │ Shop │  │ Bank │
     ╰──┬───╯    └──┬───┘  └──┬───┘
