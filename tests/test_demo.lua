@@ -22,22 +22,27 @@ local function stub(name, body)
   vim.fn.setfperm(path, "rwxr-xr-x")
 end
 
--- Run a script of the copy: its exit code and its output, stdout and stderr.
-local function run(...)
+-- Run a script of the copy with more environment variables: its exit code and its output, stdout and
+-- stderr.
+local function run_with(env, ...)
   local result = vim
     .system({ "sh", ... }, {
       cwd = dir,
       text = true,
       clear_env = true,
-      env = {
+      env = vim.tbl_extend("force", {
         PATH = dir .. "/bin:/usr/bin:/bin",
         HOME = dir .. "/home",
         RUBRIC_NVIM_BIN = vim.v.progpath,
         VIMRUNTIME = vim.env.VIMRUNTIME,
-      },
+      }, env),
     })
     :wait(20000)
   return result.code, result.stdout .. result.stderr
+end
+
+local function run(...)
+  return run_with({}, ...)
 end
 
 local function has_gif(clip)
@@ -121,6 +126,15 @@ T["a tape that writes no GIF fails"] = function()
   eq(code, 1)
   contains(output, "demo: hero: vhs wrote no demo/out/hero.gif")
   eq(has_gif("hero"), false)
+end
+
+T["render.sh starts the nvim command itself when its binary's path does not last (an AppImage)"] = function()
+  stub("appimage", "printf /tmp/.mount_gone/usr/bin/nvim")
+  stub("vhs", 'echo "nvim: $RUBRIC_DEMO_NVIM"; echo new > demo/out/hero.gif')
+  local appimage = dir .. "/bin/appimage"
+  local code, output = run_with({ RUBRIC_NVIM_BIN = appimage }, "demo/render.sh", "hero")
+  eq(code, 0)
+  contains(output, "nvim: " .. appimage .. "\n")
 end
 
 T["nvim.sh gives the editor directories of its own"] = function()

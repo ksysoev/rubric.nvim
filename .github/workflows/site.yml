@@ -88,8 +88,10 @@ jobs:
 
   build:
     name: Build
-    # No deploy without every clip.
+    # No deploy without every clip: when one fails, this job is skipped, and Deploy with it. A pull
+    # request still gets its site checked.
     needs: render
+    if: ${{ !cancelled() && (github.event_name == 'pull_request' || needs.render.result == 'success') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

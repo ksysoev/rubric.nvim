@@ -47,6 +47,9 @@ T["the Site workflow deploys the clips, and only when all are rendered"] = funct
   eq(render:find("\n          name: demo-gifs\n          path: demo/out/*.gif\n", 1, true) ~= nil, true)
   local build = job(workflow, "build")
   eq(build:find("\n    needs: render\n", 1, true) ~= nil, true)
+  -- A failed render skips the build, and so the deploy, but on a pull request, which deploys nothing.
+  local rendered = "!cancelled() && (github.event_name == 'pull_request' || needs.render.result == 'success')"
+  eq(build:find("\n    if: ${{ " .. rendered .. " }}\n", 1, true) ~= nil, true)
   eq(build:find("\n          name: demo-gifs\n          path: .site/demo\n", 1, true) ~= nil, true)
   eq(job(workflow, "deploy"):find("\n    needs: build\n", 1, true) ~= nil, true)
 end

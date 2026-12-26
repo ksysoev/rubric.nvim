@@ -45,7 +45,8 @@ sh demo/deps.sh font-check
 mkdir -p .tests/demo
 RUBRIC_DEMO_NVIM=$(NVIM_LOG_FILE="$repo/.tests/demo/nvim.log" \
   "$nvim" --clean --headless +'lua io.stdout:write(vim.v.progpath)' +qa)
-[ -n "$RUBRIC_DEMO_NVIM" ] || die "could not read the path of $nvim"
+# An AppImage's binary is gone with its process: start the AppImage itself.
+[ -x "$RUBRIC_DEMO_NVIM" ] || RUBRIC_DEMO_NVIM=$(command -v "$nvim")
 export RUBRIC_DEMO_NVIM
 sh demo/deps.sh plugins "$repo/.tests/demo/pack/demo/opt"
 
