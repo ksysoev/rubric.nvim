@@ -174,6 +174,8 @@ end
 
 T["window"]["is as large as the diagram, with a screenshot"] = function()
   child.o.lines = 20
+  -- No ruler: Neovim 0.13 puts it a cell further to the right.
+  child.o.ruler = false
   helpers.edit(child, TD)
   child.cmd("normal! 4G")
   child.cmd("Rubric mermaid")
