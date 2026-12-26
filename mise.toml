@@ -6,6 +6,9 @@
 #   mise run test [file...]             -- run the mini.test specs (all, or the given files)
 #   mise run test:screenshots [file...] -- run them and rewrite their reference screenshots
 #   mise run site      -- build the documentation site from doc/rubric.txt into .site/
+#   mise run demo [clip...]             -- render the demo clips (all, or the ones named) into demo/out/
+#   mise run demo:font -- install the font the demo clips are rendered with
+#   mise run demo:ci   -- render the clips with vhs and ttyd pinned (the Site workflow; Linux only)
 # Neovim itself is not pinned here: the tasks use the `nvim` on PATH, or $RUBRIC_NVIM_BIN.
 # (Not $NVIM: inside a Neovim terminal it holds the parent's socket path.)
 
@@ -53,3 +56,20 @@ description = "Build the documentation site (GitHub Pages) from doc/rubric.txt i
 # Links to Neovim's help come from the tags of this nvim's runtime ($VIMRUNTIME/doc/tags). A link
 # with no target, a duplicate anchor or an unclosed code span fails the build.
 run = "${RUBRIC_NVIM_BIN:-nvim} --clean -l scripts/site.lua .site"
+
+[tasks.demo]
+description = "Render the demo clips (demo/*.tape) into demo/out/: all, or the ones named"
+# Needs vhs (`brew install vhs`: brings ttyd and ffmpeg) and the font (`mise run demo:font`, once).
+run = "sh demo/render.sh"
+
+[tasks."demo:ci"]
+description = "Render the demo clips with the pinned vhs and ttyd (the Site workflow, Linux only)"
+# vhs and ttyd are tools of this task only: `mise install` and the other tasks install neither. ttyd's
+# releases have no macOS build: there, use `mise run demo` with brew's vhs. It still needs nvim, git,
+# ffmpeg, the font and a Chrome or Chromium, which VHS draws the terminal in.
+tools = { "aqua:charmbracelet/vhs" = "0.12.1", "aqua:tsl0922/ttyd" = "1.7.7" }
+run = "sh demo/render.sh"
+
+[tasks."demo:font"]
+description = "Install the demo clips' font (JetBrainsMono Nerd Font, pinned in demo/deps.sh)"
+run = "sh demo/deps.sh font"

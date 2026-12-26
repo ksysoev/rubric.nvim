@@ -1,5 +1,6 @@
 -- The repository's tooling stays in step: CI's lint Neovim is the one scripts/selene_std.lua
--- generates selene's std with (its PIN), the tests run on it too, and it builds the site.
+-- generates selene's std with (its PIN), the tests run on it too, and it builds the site
+-- and renders the demo clips.
 
 local MiniTest = require("mini.test")
 
@@ -31,9 +32,34 @@ T["CI's lint Neovim is the selene std PIN"] = function()
   eq(vim.json.decode(default_nvim), { "v0.11.7", "v" .. pin })
 end
 
-T["the Site workflow builds with the same Neovim"] = function()
+T["the Site workflow builds and renders with the same Neovim"] = function()
   local pin = read("scripts/selene_std.lua"):match('\nlocal PIN = "([^"]+)"')
-  eq(job(read(".github/workflows/site.yml"), "build"):match("\n%s+version: v(%S+)"), pin)
+  local workflow = read(".github/workflows/site.yml")
+  eq(job(workflow, "build"):match("\n%s+version: v(%S+)"), pin)
+  eq(job(workflow, "render"):match("\n%s+version: v(%S+)"), pin)
+end
+
+T["the Site workflow deploys the clips, and only when all are rendered"] = function()
+  local workflow = read(".github/workflows/site.yml")
+  local render = job(workflow, "render")
+  eq(render:find("\n      - run: mise run demo:ci\n", 1, true) ~= nil, true)
+  eq(render:find("continue-on-error", 1, true), nil)
+  eq(render:find("\n          name: demo-gifs\n          path: demo/out/*.gif\n", 1, true) ~= nil, true)
+  local build = job(workflow, "build")
+  eq(build:find("\n    needs: render\n", 1, true) ~= nil, true)
+  -- A failed render skips the build, and so the deploy, but on a pull request, which deploys nothing.
+  local rendered = "!cancelled() && (github.event_name == 'pull_request' || needs.render.result == 'success')"
+  eq(build:find("\n    if: ${{ " .. rendered .. " }}\n", 1, true) ~= nil, true)
+  eq(build:find("\n          name: demo-gifs\n          path: .site/demo\n", 1, true) ~= nil, true)
+  eq(job(workflow, "deploy"):find("\n    needs: build\n", 1, true) ~= nil, true)
+end
+
+T["the Site workflow runs on changes of the plugin and the demo"] = function()
+  local workflow = read(".github/workflows/site.yml")
+  for _, path in ipairs({ "lua/**", "plugin/**", "queries/**", "demo/**" }) do
+    -- Once for pull requests, once for pushes.
+    eq({ path, select(2, workflow:gsub("\n      %- " .. vim.pesc(path) .. "\n", "\n")) }, { path, 2 })
+  end
 end
 
 T["the Site workflow: pinned actions, no permissions but the jobs' own, no cache"] = function()
@@ -44,16 +70,19 @@ T["the Site workflow: pinned actions, no permissions but the jobs' own, no cache
     local pinned = uses:match("^[%w_/.-]+@%x+ # v%d+%.%d+%.%d+$") ~= nil and #uses:match("@(%x+)") == 40
     eq({ uses, pinned }, { uses, true })
   end
-  eq(actions, 5)
+  eq(actions, 10)
   eq(workflow:find("\npermissions: {}\n", 1, true) ~= nil, true)
   -- Only the deploy job, which runs on main only, writes to Pages.
   eq(job(workflow, "build"):find(": write", 1, true), nil)
+  eq(job(workflow, "render"):find(": write", 1, true), nil)
   local deploy = job(workflow, "deploy")
   eq(deploy:find("\n      pages: write", 1, true) ~= nil, true)
   local on_main = "\n    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'\n"
   eq(deploy:find(on_main, 1, true) ~= nil, true)
   eq(workflow:find("actions/cache", 1, true), nil)
-  eq(workflow:find("\n          cache: false\n", 1, true) ~= nil, true)
+  for _, name in ipairs({ "render", "build" }) do
+    eq({ name, job(workflow, name):find("\n          cache: false\n", 1, true) ~= nil }, { name, true })
+  end
 end
 
 return T

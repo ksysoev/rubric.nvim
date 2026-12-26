@@ -123,10 +123,49 @@ The build fails, naming the lines, and writes nothing on:
 A page shows the text without its `|` and backticks, as `:help` does. So pad the columns of a table by what is shown,
 not by what is typed.
 
-The `Site` workflow (`.github/workflows/site.yml`) builds the site on pull requests that change the help file, the
-generator, the tools' pins or the workflow, and deploys nothing. On pushes to `main` that change them, and on a manual
-run on `main`, it also deploys to GitHub Pages. Its actions are pinned by commit SHA and it uses no cache, which a
-pull request's run could poison for `main`.
+The `Site` workflow (`.github/workflows/site.yml`) runs on pull requests that change the help file, the generator, the
+plugin's code, the demo, the tools' pins or the workflow. It builds the site, renders the [demo clips](#demo-clips) and
+deploys nothing. On pushes to `main` that change them, and on a manual run on `main`, it also deploys both to GitHub
+Pages. Its actions are pinned by commit SHA and it uses no cache, which a pull request's run could poison for `main`.
+
+## Demo clips
+
+The clips are [VHS](https://github.com/charmbracelet/vhs) tapes in `demo/`: a tape types into a real Neovim and records
+the screen.
+
+- `hero`: a Markdown page turns from raw text into rendered text, and the cursor walks down through its elements.
+
+```sh
+mise run demo        # renders every clip into demo/out/<clip>.gif (git-ignored)
+mise run demo hero   # only the clips named
+```
+
+It needs, besides Neovim and git:
+
+- `vhs`, `ttyd` and `ffmpeg`: on macOS `brew install vhs` brings all three;
+- the font, JetBrainsMono Nerd Font: `mise run demo:font` once. It goes into `~/Library/Fonts` on macOS and
+  `$XDG_DATA_HOME/fonts` (by default `~/.local/share/fonts`) on Linux.
+
+A missing one stops the task with its name. The editor of the clips has a config of its own, `demo/init.lua`: this
+checkout of rubric with the `nerd` preset, Tokyo Night, lualine and nvim-web-devicons. `demo/nvim.sh` starts it with its
+config, data, state and cache directories in `.tests/demo/`, so a render neither reads nor changes your own Neovim
+setup. The plugins' commits and the font's release and checksum are pinned in `demo/deps.sh`.
+
+To change a clip, edit its tape and its document (`demo/hero.tape`, `demo/hero/trail-map.md`), render it and watch the
+GIF. To add one, add `demo/<clip>.tape` with `Output demo/out/<clip>.gif` and the settings of `demo/hero.tape`, and a
+document in `demo/<clip>/`: the task and the workflow render every tape there is. In a tape:
+
+- After each step, wait for the text it brings to the screen (`Wait+Screen@5s /regex/`), not for a guessed time. A text
+  that never appears fails the task, which names the clip and leaves no GIF. So wait for each feature's rendered form
+  (its glyph, its frame), which the raw Markdown does not match, or a broken feature gives a wrong clip. Use `Sleep`
+  for the viewer's reading time only.
+- Keep it under 30 seconds and at 1280x720, and the file small: people load it with a page.
+
+The GIFs are not committed. The `Site` workflow renders them with `mise run demo:ci`, which is `mise run demo` with `vhs`
+and `ttyd` pinned (Linux only). A pull request has them as the artifact `demo-gifs` of its run: download it and look at
+them when your change alters what they show. On `main` they are published with the site, at
+`https://ksysoev.github.io/rubric.nvim/demo/<clip>.gif`. When a clip fails to render, nothing is deployed and the site
+keeps its last good version. `mise run site` alone does not render them.
 
 ## Tooling internals
 
@@ -140,8 +179,8 @@ The generated std depends on the Neovim version only, so the script refuses anot
 `PIN` equals the Neovim of CI's lint job, and `tests/test_tooling.lua` checks that they, and the default test matrix,
 agree. To bump the pinned Neovim:
 
-1. Change `PIN` in `scripts/selene_std.lua`, the lint job's `version` in `.github/workflows/ci.yml`, the build job's in
-   `.github/workflows/site.yml`, and the matching entry of the test matrix (both the default and the `ci:full` lists).
+1. Change `PIN` in `scripts/selene_std.lua`, the lint job's `version` in `.github/workflows/ci.yml`, the render and
+   build jobs' in `.github/workflows/site.yml`, and the matching entry of the test matrix (both the default and the `ci:full` lists).
 2. Run `mise run std` with that Neovim (`RUBRIC_NVIM_BIN` when it is not your `nvim`), then `mise run lint` and fix
    what the new std reports.
 
