@@ -110,6 +110,8 @@ jobs:
         with:
           persist-credentials: false
       # The rock rubric.nvim <version>: lua/ as its modules, Neovim's runtime directories copied into it.
+      # The pin covers this action only: it calls luarocks/gh-actions-lua and lumen-oss/gh-actions-lux by
+      # version tag, and they see the key too.
       - uses: lumen-oss/luarocks-tag-release@76259a47c0daced6bce0d432ef6874fe33a1c930 # v9.21.0
         env:
           LUX_API_KEY: ${{ secrets.LUX_API_KEY }}

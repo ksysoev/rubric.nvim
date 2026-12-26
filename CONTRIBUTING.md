@@ -141,6 +141,8 @@ and `lua/rubric/version.lua` reads the install path). `.github/workflows/release
 - **A published rock cannot be replaced.** Fix a mistake with the next patch version. Don't move the tag.
 - **The secret** `LUX_API_KEY`, a luarocks.org API key of the rock's owner, is in the GitHub environment `luarocks`,
   which allows only `v*` tags. Only the job LuaRocks, which uploads the rock, uses that environment.
+  The workflow's actions are pinned by commit, but luarocks-tag-release itself calls two actions by version tag
+  (`luarocks/gh-actions-lua`, `lumen-oss/gh-actions-lux`): if one of them is compromised, replace the key.
 - **The rock's description** is `.github/extra.rockspec`. luarocks.org fills the module's page from the first upload
   only: a later change reaches https://luarocks.org/modules/ksysoev/rubric.nvim by hand, pasted into the module's Edit
   form.
