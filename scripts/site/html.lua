@@ -1,4 +1,4 @@
--- The site's pages as HTML: the index (the manual's sections) and one page per section, each
+-- The site's pages as HTML: the index (the landing page, landing.lua) and one page per section, each
 -- with the header (title, search box), the sidebar (every section, the current one marked) and
 -- previous/next links. Every link is relative, so the site works in any folder and from
 -- file://. Pure: the model and the tag index in, strings out.
@@ -6,11 +6,13 @@
 local here = debug.getinfo(1, "S").source:sub(2):match("^(.*)/[^/]*$") or "."
 ---@type site.Tags
 local tags = dofile(here .. "/tags.lua")
+---@type site.Landing
+local landing = dofile(here .. "/landing.lua")
 
 ---@class site.Html
 local M = {}
 
-M.REPO = "https://github.com/ksysoev/rubric.nvim"
+M.REPO = landing.REPO
 
 ---@param s string
 ---@return string
@@ -184,6 +186,8 @@ end
 ---@field sections site.Section[]
 ---@field main string the main content's HTML
 ---@field sidebar boolean
+---@field footer? string the footer's HTML; by default where the page comes from
+---@field class? string a class of the layout, e.g. "landing"
 
 ---A whole page: head, header with the search box (hidden until search.js shows it), the
 ---sidebar, the content and the footer.
@@ -220,13 +224,13 @@ function M.page(o)
     '<ul id="search-results" role="listbox" hidden></ul>',
     "</div>",
     "</header>",
-    ('<div class="layout%s">'):format(o.sidebar and "" or " single"),
+    ('<div class="layout%s%s">'):format(o.sidebar and "" or " single", o.class and " " .. o.class or ""),
     nav .. "<main>",
     o.main,
     "</main>",
     "</div>",
     '<footer class="bottom">',
-    ('Generated from <code>doc/rubric.txt</code> · <a href="%s">rubric.nvim on GitHub</a>'):format(M.REPO),
+    o.footer or ('Generated from <code>doc/rubric.txt</code> · <a href="%s">rubric.nvim on GitHub</a>'):format(M.REPO),
     "</footer>",
     "</body>",
     "</html>",
@@ -234,31 +238,27 @@ function M.page(o)
   }, "\n")
 end
 
----The index page: the title, the tagline, the repository and the list of the sections, with the
+---The index page: the landing page (scripts/site/landing.lua) of the README's content, with the
 ---anchors of the tags before the manual's first section.
 ---@param doc site.Doc
----@return string
-function M.index(doc)
-  local anchors = {}
-  for _, t in ipairs(doc.index_tags) do
-    anchors[#anchors + 1] = ('<span id="%s"></span>'):format(esc(tags.encode(t.name)))
-  end
-  local contents = {}
-  for _, s in ipairs(doc.sections) do
-    contents[#contents + 1] = ('<li value="%d"><a href="%s">%s</a></li>'):format(s.number, esc(s.slug), esc(s.title))
+---@param resolve fun(name: string, page: string): string|nil
+---@param readme site.Readme
+---@return string|nil html
+---@return string|nil err
+function M.index(doc, resolve, readme)
+  local main, err = landing.main(doc, readme, function(name)
+    return resolve(name, "index.html")
+  end)
+  if not main then
+    return nil, err
   end
   return M.page({
     title = "rubric.nvim: " .. doc.tagline,
     sections = doc.sections,
-    main = table.concat({
-      table.concat(anchors),
-      "<h1>rubric.nvim</h1>",
-      ('<p class="tagline">%s</p>'):format(esc(doc.tagline)),
-      ('<p><a href="%s">rubric.nvim on GitHub</a></p>'):format(esc(M.REPO)),
-      "<h2>Manual</h2>",
-      ('<ol class="contents">\n%s\n</ol>'):format(table.concat(contents, "\n")),
-    }, "\n"),
+    main = main,
     sidebar = false,
+    footer = landing.footer(doc),
+    class = "landing",
   })
 end
 

@@ -414,6 +414,140 @@ pre.text a.tag {
   color: var(--muted);
 }
 
+/* The landing page: wider than the manual's column. */
+
+.landing main {
+  max-width: 72rem;
+}
+
+.landing h2 {
+  border-top: 0;
+  padding-top: 0;
+}
+
+.intro {
+  padding: 1.5rem 0 0.5rem;
+  text-align: center;
+}
+
+.intro h1 {
+  font-size: 2.6rem;
+  margin: 0.5rem 0;
+}
+
+.intro .tagline {
+  max-width: 38rem;
+  margin: 0 auto 1rem;
+}
+
+.intro p {
+  max-width: 44rem;
+  margin-right: auto;
+  margin-left: auto;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.6rem;
+  margin-top: 1.25rem;
+}
+
+.button {
+  display: inline-block;
+  padding: 0.5rem 1.1rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: var(--fg);
+  font-weight: 600;
+}
+
+.button:hover {
+  border-color: var(--accent);
+  text-decoration: none;
+}
+
+.button.primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--bg);
+}
+
+.feature {
+  margin: 3rem 0 0;
+}
+
+.feature figure {
+  margin: 0 0 1rem;
+}
+
+/* The width and height attributes give the box its shape before the clip loads. */
+.feature img {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  height: auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--code-bg);
+}
+
+.feature.hero {
+  max-width: 58rem;
+  margin: 2rem auto 0;
+}
+
+/* A clip beside its text; on narrower screens above it. */
+@media (min-width: 64rem) {
+  .feature.clip {
+    display: grid;
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+    gap: 2rem;
+    align-items: center;
+  }
+
+  .feature.clip figure {
+    margin: 0;
+  }
+}
+
+.feature .text {
+  max-width: 46rem;
+}
+
+.feature h2,
+.more-features h2,
+.part h2,
+.read-on h2 {
+  margin-top: 0;
+}
+
+.demo-caption {
+  margin: 0.6rem 0 0;
+  color: var(--muted);
+  font-size: 0.92rem;
+}
+
+/* The README's sections after its features: Requirements, Install, Quick start. */
+.more-features,
+.part,
+.read-on {
+  margin-top: 3rem;
+  padding-top: 1.5rem;
+  border-top: 1px solid var(--line);
+  max-width: 46rem;
+}
+
+.part,
+.feature {
+  scroll-margin-top: 4rem;
+}
+
+.bottom p {
+  margin: 0.3rem 0;
+}
+
 /* Narrow screens: the sections above the content, the indent halved. */
 
 @media (max-width: 48rem) {
@@ -467,5 +601,13 @@ pre.text a.tag {
   pre {
     padding: 0.6rem 0.75rem;
     font-size: 0.8rem;
+  }
+
+  .intro h1 {
+    font-size: 2rem;
+  }
+
+  .feature {
+    margin-top: 2rem;
   }
 }

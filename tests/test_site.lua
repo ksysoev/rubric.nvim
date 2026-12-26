@@ -1,6 +1,7 @@
--- scripts/site.lua and scripts/site/: the documentation site built from doc/rubric.txt. The pure
--- modules on small help texts (each vimdoc element's HTML, the section split, tag resolution,
--- the link check, the search index, the page shell), then the script on the real manual.
+-- scripts/site.lua and scripts/site/: the documentation site built from doc/rubric.txt and
+-- README.md. The pure modules on small help texts (each vimdoc element's HTML, the section split, tag resolution,
+-- the link check, the search index, the page shell) and small READMEs (each element's HTML, each
+-- error, the landing page), then the script on the real manual and README.
 local MiniTest = require("mini.test")
 local eq = MiniTest.expect.equality
 
@@ -12,6 +13,10 @@ local tags = dofile("scripts/site/tags.lua")
 local html = dofile("scripts/site/html.lua")
 ---@type site.Search
 local search = dofile("scripts/site/search.lua")
+---@type site.ReadmeParser
+local readme_parser = dofile("scripts/site/readme.lua")
+---@type site.Landing
+local landing = dofile("scripts/site/landing.lua")
 
 local T = MiniTest.new_set()
 
@@ -39,6 +44,12 @@ local function help(sections)
   end
   return table.concat(lines, "\n") .. "\n"
 end
+
+-- A section body with the tags the landing page and its README link to.
+local LANDING_BODY = table.concat({
+  right("Start", "*rubric-getting-started*"),
+  right("Links", "*rubric-review* *rubric-tools* *:Rubric-x*"),
+}, "\n")
 
 -- Neovim's tags for the cases: tag → help file.
 local NVIM = {
@@ -522,30 +533,421 @@ local function has(text, fragment)
   eq({ fragment, text:find(fragment, 1, true) ~= nil }, { fragment, true })
 end
 
----Run scripts/site.lua into `out` (default a new directory), on `help_file` when given.
+---Run scripts/site.lua into `out` (default a new directory), on `help_file` and `readme` when given.
 ---@param help_file? string
 ---@param out? string
+---@param readme? string
 ---@return vim.SystemCompleted result
 ---@return string out the output directory
-local function run_script(help_file, out)
+local function run_script(help_file, out, readme)
   out = out or tmp_dir() .. "/site"
-  local result = vim
-    .system({ vim.v.progpath, "--clean", "-l", "scripts/site.lua", out, help_file }, { text = true })
-    :wait(60000)
-  return result, out
+  local cmd = { vim.v.progpath, "--clean", "-l", "scripts/site.lua", out, help_file or "doc/rubric.txt", readme }
+  return vim.system(cmd, { text = true }):wait(60000), out
 end
 
-T["index page"] = function()
-  local doc = vimdoc.parse(help({ { "A", "rubric-a", "a" }, { "Lua & more", "rubric-b", "b" } }))
-  local page = html.index(doc)
-  has(page, "<title>rubric.nvim: A test manual</title>")
-  has(page, '<h1>rubric.nvim</h1>\n<p class="tagline">A test manual</p>')
-  has(page, '<a href="https://github.com/ksysoev/rubric.nvim">rubric.nvim on GitHub</a>')
-  has(page, '<li value="1"><a href="a.html">A</a></li>\n<li value="2"><a href="b.html">Lua &amp; more</a></li>')
-  -- The anchors of the tags before the first section.
+-- The README's start for the cases: title, tagline, hero, caption and intro (lines 1 to 9), then a
+-- section `## S` at line 11 whose body starts at line 13.
+local README_HEAD = table.concat({
+  "# rubric.nvim",
+  "",
+  "**The *tagline*.**",
+  "",
+  '<img width="1280" height="720" alt="The hero" src="https://ksysoev.github.io/rubric.nvim/demo/hero.gif" />',
+  "",
+  "<sub>The caption.</sub>",
+  "",
+  "The intro.",
+}, "\n")
+
+---Parse a README of README_HEAD and a section `## S` with `body`.
+---@param body string
+---@param opts? site.ReadmeOpts
+---@return site.Readme|nil
+---@return string[]|nil errors
+local function readme_of(body, opts)
+  return readme_parser.parse(README_HEAD .. "\n\n## S\n\n" .. body .. "\n", opts)
+end
+
+T["README element"] = MiniTest.new_set({
+  parametrize = {
+    { "a paragraph, rows joined", "One line\nand the next.", "<p>One line\nand the next.</p>" },
+    { "two paragraphs", "One.\n\nTwo.", "<p>One.</p>\n<p>Two.</p>" },
+    { "HTML escaped", [[a < b & "c" > d]], "<p>a &lt; b &amp; &quot;c&quot; &gt; d</p>" },
+    { "emphasis", "*a* _b_ **c** __d__", "<p><em>a</em> <em>b</em> <strong>c</strong> <strong>d</strong></p>" },
+    { "nested emphasis", "**a *b* c**", "<p><strong>a <em>b</em> c</strong></p>" },
+    { "inline code, escaped", "`a <b> & c`", "<p><code>a &lt;b&gt; &amp; c</code></p>" },
+    { "inline code with a backtick", "`` a`b ``", "<p><code>a`b</code></p>" },
+    { "inline code wrapped", "`a\nb`", "<p><code>a b</code></p>" },
+    { "a link", "[a `b`](https://x.org/a?b=1&c)", '<p><a href="https://x.org/a?b=1&amp;c">a <code>b</code></a></p>' },
+    { "an autolink", "<https://x.org/>", '<p><a href="https://x.org/">https://x.org/</a></p>' },
+    { "a backslash escape", [[\*a\* \<b\>]], "<p>*a* &lt;b&gt;</p>" },
+    { "an entity", "a &amp; b &#8212; c", "<p>a &amp; b &#8212; c</p>" },
+    { "brackets with no link", "a [b] c", "<p>a [b] c</p>" },
+    { "a hard line break", "a\\\nb", "<p>a<br>\nb</p>" },
+    { "<sub>", "<sub>a</sub>", "<p><sub>a</sub></p>" },
+    { "a strikethrough", "a ~~b~~ c", "<p>a <del>b</del> c</p>" },
+    { "two dollar signs, as written", "$5 and $6", "<p>$5 and $6</p>" },
+    {
+      "markdown between two dollar signs",
+      "$5 and [a `b`](https://x.org/) $6",
+      '<p>$5 and <a href="https://x.org/">a <code>b</code></a> $6</p>',
+    },
+    { "a link in angle brackets", "[a](<https://x.org/b c>)", '<p><a href="https://x.org/b c">a</a></p>' },
+    {
+      "a fenced code block in a list item",
+      "1. a\n\n   ```lua\n   local x\n     y()\n   ```\n2. b",
+      '<ol>\n<li>a\n<pre class="code"><code class="language-lua">local x\n  y()</code></pre></li>\n<li>b</li>\n</ol>',
+    },
+    { "a bullet list", "- a\n- b", "<ul>\n<li>a</li>\n<li>b</li>\n</ul>" },
+    { "a list item wrapped", "- a\n  b\n- c", "<ul>\n<li>a\nb</li>\n<li>c</li>\n</ul>" },
+    { "an ordered list", "1. a\n2. b", "<ol>\n<li>a</li>\n<li>b</li>\n</ol>" },
+    { "an ordered list from 3", "3. a\n4. b", '<ol start="3">\n<li>a</li>\n<li>b</li>\n</ol>' },
+    { "a nested list", "- a\n  - b", "<ul>\n<li>a\n<ul>\n<li>b</li>\n</ul></li>\n</ul>" },
+    {
+      "a list item of two paragraphs",
+      "- a\n\n  b\n- c",
+      "<ul>\n<li><p>a</p>\n<p>b</p></li>\n<li>c</li>\n</ul>",
+    },
+    {
+      "a fenced code block, escaped",
+      '```lua\nlocal a = "<x>"\n  b()\n```',
+      '<pre class="code"><code class="language-lua">local a = &quot;&lt;x&gt;&quot;\n  b()</code></pre>',
+    },
+    { "a fenced code block without a language", "```\na\n```", '<pre class="code"><code>a</code></pre>' },
+    {
+      "the README's own parts left out",
+      "a\n\n<!-- landing: skip -->\n\n> A note.\n\n<b>x</b>\n\n<!-- landing: end -->\n\nb",
+      "<p>a</p>\n<p>b</p>",
+    },
+    { "a comment left out", "a\n\n<!-- a note for the README's editors -->\n\nb", "<p>a</p>\n<p>b</p>" },
+  },
+})
+
+T["README element"]["renders"] = function(_, body, expected)
+  local readme, errors = readme_of(body)
+  eq(errors, nil)
+  eq(assert(readme).sections[1].html, expected)
+end
+
+T["README: the model"] = function()
+  local text = README_HEAD
+    .. "\n\n<!-- landing: skip -->\n\n[![CI](https://x.org/ci.svg)](https://x.org/ci)\n\n<!-- landing: end -->"
+    .. "\n\nMore intro.\n\n## Features\n\n### Walk the `tour`\n\nWalk it."
+    .. '\n\n<details><summary>Watch the demo</summary>\n\n<img width="640" height="360" alt="A &amp; clip" src="https://x.org/a.gif" />'
+    .. "\n\n</details>\n\n### And more\n\n- a\n- b\n\n## Quick start\n\n1. a\n\n<!-- landing: skip -->\n\n## Documentation\n\nb\n"
+  local readme, errors = readme_parser.parse(text)
+  eq(errors, nil)
+  ---@cast readme site.Readme
+  eq(readme.title, "rubric.nvim")
+  eq(readme.tagline, "The <em>tagline</em>.")
+  eq(readme.caption, "The caption.")
+  eq(readme.intro, { "<p>The intro.</p>", "<p>More intro.</p>" })
+  eq(readme.hero, {
+    src = "https://ksysoev.github.io/rubric.nvim/demo/hero.gif",
+    alt = "The hero",
+    width = 1280,
+    height = 720,
+    line = 5,
+  })
+  local sections = vim.tbl_map(function(s)
+    return { s.level, s.title, s.id, s.line, s.list, s.clip and s.clip.src or false }
+  end, readme.sections)
+  eq(sections, {
+    { 2, "Features", "features", 19, false, false },
+    { 3, "Walk the <code>tour</code>", "walk-the-tour", 21, false, "https://x.org/a.gif" },
+    { 3, "And more", "and-more", 31, true, false },
+    { 2, "Quick start", "quick-start", 36, true, false },
+  })
+  eq(readme.sections[2].html, "<p>Walk it.</p>")
+  eq(readme.sections[2].clip, { src = "https://x.org/a.gif", alt = "A & clip", width = 640, height = 360, line = 27 })
+end
+
+T["README: fails on"] = MiniTest.new_set({
+  parametrize = {
+    { "a block quote", "a\n\n> b", { "README.md:15: a block quote, which the landing page cannot render" } },
+    { "a table", "| a |\n| - |\n| b |", { "README.md:13: a table, which the landing page cannot render" } },
+    { "a thematic break", "a\n\n---", { "README.md:15: a thematic break, which the landing page cannot render" } },
+    {
+      "an indented code block",
+      "    a",
+      { "README.md:13: an indented code block, which the landing page cannot render" },
+    },
+    { "an image", "a ![b](c.png)", { "README.md:13: image, which the landing page cannot render" } },
+    {
+      "a link with a title",
+      '[a](b "c")',
+      { "README.md:13: a link with a title, which the landing page cannot render" },
+    },
+    {
+      "an unknown inline tag",
+      "a\nb <b>c</b>",
+      {
+        "README.md:14: an HTML tag the landing page cannot render: <b>",
+        "README.md:14: an HTML tag the landing page cannot render: </b>",
+      },
+    },
+    {
+      "an unknown HTML block",
+      "<div>\na\n</div>",
+      {
+        "README.md:13: an HTML tag the landing page cannot render: <div>",
+        "README.md:14: text in an HTML block, which the landing page cannot render: a",
+        "README.md:15: an HTML tag the landing page cannot render: </div>",
+      },
+    },
+    { "a <sub> not closed", "a <sub>b</sub> <sub>c", { "README.md:13: a <sub> with no </sub>" } },
+    { "a </sub> with no <sub>", "a </sub>", { "README.md:13: a </sub> with no <sub>" } },
+    {
+      "an <img> not on the web",
+      '<details>\n\n<img width="1" height="1" alt="a" src="demo/a.gif" />\n\n</details>',
+      { "README.md:15: an <img> whose src is not an https:// URL, which the site cannot show: demo/a.gif" },
+    },
+    {
+      "a level 4 heading",
+      "#### a",
+      { "README.md:13: a level 4 heading, which the landing page cannot render: ## and ### only" },
+    },
+    {
+      "a clip outside a <details>",
+      '<img width="1" height="1" alt="a" src="https://x.org/b.gif" />',
+      {
+        "README.md:13: a clip outside a <details>: the landing page shows a section's clip from its <details>",
+      },
+    },
+    {
+      "two clips in a section",
+      table.concat({
+        "<details><summary>a</summary>",
+        "",
+        '<img width="1" height="1" alt="a" src="https://x.org/b.gif" />',
+        '<img width="1" height="1" alt="a" src="https://x.org/c.gif" />',
+        "",
+        "</details>",
+      }, "\n"),
+      { "README.md:16: a second clip in a section: its clip is the one at line 15" },
+    },
+    {
+      "an <img> without its height",
+      '<details>\n\n<img width="1" alt="a" src="https://x.org/b.gif" />\n\n</details>',
+      {
+        "README.md:15: an <img> without src, alt, width and height",
+      },
+    },
+    {
+      "an <img> with another attribute",
+      '<details>\n\n<img width="1" height="1" alt="a" src="https://x.org/b.gif" class="c" />\n\n</details>',
+      {
+        "README.md:15: an <img> with class, which the landing page cannot render",
+      },
+    },
+    {
+      "a <details> not closed",
+      "<details>\n\na",
+      {
+        "README.md:13: a <details> with no </details>",
+        "README.md:15: a paragraph inside a <details>: a section's <details> holds its clip only",
+      },
+    },
+    {
+      "an unknown marker",
+      "<!-- landing: hide -->",
+      { "README.md:13: an unknown landing page marker <!-- landing: hide -->" },
+    },
+    {
+      "an end with no skip",
+      "<!-- landing: end -->",
+      {
+        "README.md:13: <!-- landing: end --> with no <!-- landing: skip --> before it",
+      },
+    },
+    { "two sections with one id", "a\n\n## s", { 'README.md:15: a second section with the id "s", also at line 11' } },
+  },
+})
+
+T["README: fails on"]["it, naming the line"] = function(_, body, expected)
+  local readme, errors = readme_of(body)
+  eq(readme, nil)
+  eq(errors, expected)
+end
+
+T["README: fails without"] = MiniTest.new_set({
+  parametrize = {
+    { "a title", README_HEAD:gsub("^# rubric.nvim\n", "", 1), "README.md:1: no title: a # heading" },
+    { "a tagline", README_HEAD:gsub("%*%*The %*tagline%*%.%*%*\n", "", 1), "README.md:1: no tagline" },
+    { "a hero clip", README_HEAD:gsub("<img [^\n]*\n", "", 1), "README.md:1: no hero clip" },
+  },
+})
+
+T["README: fails without"]["it"] = function(_, head, err)
+  local readme, errors = readme_parser.parse(head .. "\n\n## S\n\na\n")
+  eq(readme, nil)
+  errors = assert(errors, "no errors")
+  eq({ errors[1], errors[1]:find(err, 1, true) == 1 }, { errors[1], true })
+end
+
+T["README: a link it cannot rewrite fails, naming the line"] = function()
+  local readme, errors = readme_of("a\n\nb [c](https://x.org/c) and <https://x.org/d>\n- [e](https://x.org/e)", {
+    link = function(url)
+      if url == "https://x.org/c" then
+        return "c.html"
+      end
+      return nil, "no page for " .. url
+    end,
+  })
+  eq(readme, nil)
+  eq(errors, { "README.md:15: no page for https://x.org/d", "README.md:16: no page for https://x.org/e" })
+end
+
+---@param body string the first section's body
+---@return site.Doc doc
+---@return site.Index index
+local function landing_doc(body)
+  local doc, index = build(help({ { "A", "rubric-a", body }, { "B", "rubric-b", "b" } }))
+  return doc, index
+end
+
+T["landing link"] = MiniTest.new_set({
+  parametrize = {
+    { "a page of the site", "https://ksysoev.github.io/rubric.nvim/a.html", "a.html" },
+    { "a page's anchor", "https://ksysoev.github.io/rubric.nvim/a.html#rubric-review", "a.html#rubric-review" },
+    { "a heading's anchor", "https://ksysoev.github.io/rubric.nvim/a.html#_options", "a.html#_options" },
+    { "the site", "https://ksysoev.github.io/rubric.nvim/", "index.html" },
+    { "the site, no slash", "https://ksysoev.github.io/rubric.nvim", "index.html" },
+    {
+      "a page with a query",
+      "https://ksysoev.github.io/rubric.nvim/a.html?x=1#rubric-review",
+      "a.html?x=1#rubric-review",
+    },
+    { "an anchor as written", "https://ksysoev.github.io/rubric.nvim/a.html#:Rubric-x", "a.html#%3ARubric-x" },
+    { "a file of the repo, from /", "/LICENSE", "https://github.com/ksysoev/rubric.nvim/blob/main/LICENSE" },
+    { "an index tag", "https://ksysoev.github.io/rubric.nvim/#t-contents", "index.html#t-contents" },
+    { "a file of the repo", "CONTRIBUTING.md", "https://github.com/ksysoev/rubric.nvim/blob/main/CONTRIBUTING.md" },
+    {
+      "a file of the repo, from ./",
+      "./doc/rubric.txt",
+      "https://github.com/ksysoev/rubric.nvim/blob/main/doc/rubric.txt",
+    },
+    { "another site", "https://x.org/a#b", "https://x.org/a#b" },
+    { "mailto", "mailto:a@b.c", "mailto:a@b.c" },
+    { "a page the site does not have", "https://ksysoev.github.io/rubric.nvim/c.html", false, "no page c.html" },
+    {
+      "an anchor the page does not have",
+      "https://ksysoev.github.io/rubric.nvim/a.html#nope",
+      false,
+      "no anchor #nope on a.html",
+    },
+    { "a clip as a link", "https://ksysoev.github.io/rubric.nvim/demo/a.gif", false, "no page demo/a.gif" },
+    { "an anchor of the README", "#install", false, "a link to #install in the README" },
+  },
+})
+
+T["landing link"]["goes"] = function(_, url, href, err)
+  local _, index = landing_doc(LANDING_BODY .. "\nOptions ~\nText.")
+  local got, why = landing.link(url, index)
+  eq(got or false, href)
+  eq({ why, why == nil and err == nil or (why or ""):find(err or "", 1, true) ~= nil }, { why, true })
+end
+
+-- A README with each kind of section: features with a clip and without, And more, the sections after.
+local LANDING_README = README_HEAD
+  .. "\n\n## Features\n\n### Walk\n\nWalk it. [More](https://ksysoev.github.io/rubric.nvim/a.html#rubric-review)"
+  .. "\n\n### Review\n\nReview it.\n\n<details><summary>Watch the demo</summary>"
+  .. '\n\n<img width="1280" height="720" alt="Review" src="https://ksysoev.github.io/rubric.nvim/demo/review.gif" />'
+  .. "\n\n</details>\n\n### And more\n\n- `show`\n\n## Requirements\n\n- Neovim\n\n## Install\n\n```vim\n:Rocks install rubric.nvim\n```"
+  .. "\n\n## Quick start\n\n1. `:Rubric`\n"
+
+---@param text string the README
+---@param body? string|false the manual's first section (default LANDING_BODY)
+---@return string|nil page
+---@return string|nil err
+local function landing_page(text, body)
+  local doc, index = landing_doc(body or LANDING_BODY)
+  local readme = assert(readme_parser.parse(text, {
+    link = function(url)
+      return landing.link(url, index)
+    end,
+  }))
+  return html.index(doc, function(name, page)
+    return tags.resolve(index, name, page)
+  end, readme)
+end
+
+T["landing page"] = function()
+  local page = assert(landing_page(LANDING_README))
+  -- The intro, the hero, the features, the sections after them and the manual's, in order.
+  eq(all(page, '<section class="([^"]+)"'), {
+    "intro",
+    "feature hero",
+    "feature",
+    "feature clip",
+    "more-features",
+    "part requirements",
+    "part install",
+    "part quick-start",
+    "read-on",
+  })
+  eq(
+    all(page, "<h2>([^<]+)</h2>"),
+    { "Walk", "Review", "And more", "Requirements", "Install", "Quick start", "Read on" }
+  )
+  eq(
+    page:find("<h1>rubric.nvim</h1>\n" .. '<p class="tagline">The <em>tagline</em>.</p>\n<p>The intro.</p>', 1, true)
+      ~= nil,
+    true
+  )
+  -- The hero first and fetched first, the caption under it; a feature's clip beside its text,
+  -- lazy-loaded; each with its alt text and size.
+  eq(all(page, "<img [^>]*>"), {
+    '<img src="https://ksysoev.github.io/rubric.nvim/demo/hero.gif" alt="The hero" width="1280" height="720"'
+      .. ' fetchpriority="high" decoding="async">',
+    '<img src="https://ksysoev.github.io/rubric.nvim/demo/review.gif" alt="Review" width="1280" height="720"'
+      .. ' loading="lazy" decoding="async">',
+  })
+  eq(page:find('<figcaption class="demo-caption">The caption.</figcaption></figure>', 1, true) ~= nil, true)
+  eq(page:find('<section class="feature" id="walk">\n<div class="text">', 1, true) ~= nil, true)
+  eq(page:find('<section class="feature clip" id="review">\n<figure><img ', 1, true) ~= nil, true)
+  -- The README's code block, the Install button's target, the link to the site made relative.
+  eq(page:find('<code class="language-vim">:Rocks install rubric.nvim</code>', 1, true) ~= nil, true)
+  eq(page:find('<section class="part install" id="install">', 1, true) ~= nil, true)
+  eq(page:find('<a class="button" href="#install">Install</a>', 1, true) ~= nil, true)
+  eq(page:find('<a href="a.html#rubric-review">More</a>', 1, true) ~= nil, true)
+  -- Links: Getting started, the manual's first section, each section, the repo.
+  eq(all(page, 'class="button primary" href="([^"]+)"'), { "a.html#rubric-getting-started" })
+  eq(page:find('<a class="button" href="a.html">Read the manual</a>', 1, true) ~= nil, true)
+  eq(all(page, '<li value="%d"><a href="([%w.]+)">'), { "a.html", "b.html" })
+  eq(page:find('href="' .. landing.LICENSE .. '"', 1, true) ~= nil, true)
+  eq(page:find("early development", 1, true) ~= nil, true)
+  eq(all(page, '(href="/)'), {})
+  eq(all(page, '(src="/)'), {})
+  -- The anchors of the tags before the first section stay on the index.
   eq(all(page, '<span id="([%w.-]+)"></span>'), { "t.txt", "t-contents" })
-  -- No sidebar: the page is the list of the sections.
-  eq(page:find('class="toc"', 1, true), nil)
+end
+
+T["landing page: a ## section's clip is shown beside its text"] = function()
+  local clip = '\n\n<details><summary>Watch</summary>\n\n<img width="2" height="1" alt="Needs" src="https://x.org/n.gif" />'
+    .. "\n\n</details>\n"
+  local page = assert(landing_page((LANDING_README:gsub("\n%- Neovim\n", "\n- Neovim" .. clip, 1))))
+  local section = assert(page:match('<section class="feature clip" id="requirements">\n(.-)</section>'))
+  eq(section:find('^<figure><img src="https://x.org/n.gif" alt="Needs" width="2" height="1" loading="lazy"'), 1)
+  eq(section:find("<h2>Requirements</h2>", 1, true) ~= nil, true)
+end
+
+T["landing page: fails without"] = MiniTest.new_set({
+  parametrize = {
+    { "the README's Install", (LANDING_README:gsub("## Install", "## Setup", 1)), false, "no section ## Install" },
+    {
+      "the Getting started tag",
+      LANDING_README,
+      LANDING_BODY:gsub("%*rubric%-getting%-started%*", "", 1),
+      "*rubric-getting-started*",
+    },
+  },
+})
+
+T["landing page: fails without"]["it"] = function(_, text, body, err)
+  local page, got = landing_page(text, body)
+  eq(page, nil)
+  eq({ got, (got or ""):find(err, 1, true) ~= nil }, { got, true })
 end
 
 T["the script on the real manual"] = MiniTest.new_set()
@@ -699,14 +1101,116 @@ T["the script on the real manual"]["the search finds a command and an option's t
   eq(first("config-tab"), { "rubric-config-tables", "config.html#rubric-config-tables" })
 end
 
+T["the landing page of the real README"] = MiniTest.new_set()
+
+T["the landing page of the real README"]["has its parts in order, each clip in its feature"] = function()
+  local page = read(site() .. "/index.html")
+  eq(all(page, '<section class="([^"]+)"'), {
+    "intro",
+    "feature hero",
+    "feature",
+    "feature clip",
+    "feature clip",
+    "feature clip",
+    "more-features",
+    "part requirements",
+    "part install",
+    "part quick-start",
+    "read-on",
+  })
+  eq(all(page, "<h2>([^<]+)</h2>"), {
+    "Rendering",
+    "Mermaid diagrams",
+    "Lists and checkboxes",
+    "Tables",
+    "And more",
+    "Requirements",
+    "Install",
+    "Quick start",
+    "Read on",
+  })
+  local clips = {}
+  for _, img in ipairs(all(page, "<img [^>]+>")) do
+    has(img, ' width="1280" height="720" ')
+    clips[#clips + 1] = { img:match('src="' .. vim.pesc(landing.DEMO_URL) .. '([%w-]+)%.gif"'), img:match("lazy") }
+  end
+  eq(clips, { { "hero" }, { "mermaid", "lazy" }, { "lists", "lazy" }, { "tables", "lazy" } })
+  eq(all(page, 'class="button[^"]*" href="([^"]+)"'), {
+    "getting-started.html#rubric-getting-started",
+    "introduction.html",
+    "#install",
+    landing.REPO,
+  })
+end
+
+T["the landing page of the real README"]["leaves out the parts for GitHub"] = function()
+  local page = read(site() .. "/index.html")
+  local gone = { "shields.io", "badge.svg", "Early development", "CONTRIBUTING", ">Documentation<", ">License<" }
+  for _, text in ipairs(gone) do
+    eq({ text, page:find(text, 1, true) }, { text, nil })
+  end
+  -- The status is in the footer only.
+  eq(#all(page, "early development"), 1)
+  has(assert(page:match("<footer.*")), "early development")
+end
+
+T["the landing page of the real README"]["no page mentions duet"] = function()
+  for _, file in ipairs(vim.fn.glob(site() .. "/*", false, true)) do
+    eq({ file, read(file):lower():find("duet", 1, true) }, { file, nil })
+  end
+end
+
+T["the landing page of the real README"]["follows a changed sentence"] = function()
+  local file = tmp_dir() .. "/README.md"
+  local readme, changed = read("README.md"):gsub("Tables show with borders", "Tables have borders", 1)
+  eq(changed, 1)
+  write(file, readme)
+  local result, out = run_script(nil, nil, file)
+  eq({ result.code, result.stderr }, { 0, "" })
+  has(read(site() .. "/index.html"), "<p>Tables show with borders")
+  has(read(out .. "/index.html"), "<p>Tables have borders")
+end
+
+---LANDING_README with no links to the site: for a help file of other sections.
+local PLAIN_README = LANDING_README:gsub("%(https://ksysoev%.github%.io/[^)]*%)", "(https://x.org/)")
+
+T["the script fails on a README it cannot render, naming the lines, writing nothing"] = function()
+  local dir = tmp_dir()
+  local help_file, file = dir .. "/t.txt", dir .. "/README.md"
+  write(help_file, help({ { "A", "rubric-a", LANDING_BODY .. "\nSee |nope|." } }))
+  -- The link is at line 15, the quote after the last line.
+  write(file, LANDING_README:gsub("a%.html#rubric%-review", "a.html#nope", 1) .. "\n> A quote.\n")
+  local result, out = run_script(help_file, nil, file)
+  eq(result.code, 1)
+  local errors = vim.split(vim.trim(result.stderr), "\n")
+  local quote_line = select(2, LANDING_README:gsub("\n", "")) + 2
+  eq(errors[1]:find(help_file .. ":%d+: no target for |nope|$") ~= nil, true)
+  eq(vim.list_slice(errors, 2), {
+    ("%s:15: no anchor #nope on a.html for the link %sa.html#nope"):format(file, landing.SITE_URL),
+    ("%s:%d: a block quote, which the landing page cannot render"):format(file, quote_line),
+    "site: 3 error(s), nothing written",
+  })
+  eq(vim.fn.isdirectory(out), 0)
+end
+
+T["the script fails without the section the Install button goes to, writing nothing"] = function()
+  local file = tmp_dir() .. "/README.md"
+  write(file, (read("README.md"):gsub("\n## Install\n", "\n## Setup\n", 1)))
+  local result, out = run_script(nil, nil, file)
+  eq(result.code, 1)
+  has(result.stderr, "no section ## Install")
+  eq(vim.fn.isdirectory(out), 0)
+end
+
 T["the script removes the pages an earlier build had, and nothing else"] = function()
   local dir = tmp_dir()
-  write(dir .. "/t.txt", help({ { "A", "rubric-a", "Text." } }))
+  write(dir .. "/t.txt", help({ { "A", "rubric-a", LANDING_BODY } }))
+  write(dir .. "/README.md", PLAIN_README)
   local out = dir .. "/site"
   write(out .. "/old.html", "<p>a section since renamed</p>")
   write(out .. "/a.html", "<p>stale</p>")
   write(out .. "/notes.txt", "kept")
-  local result = run_script(dir .. "/t.txt", out)
+  local result = run_script(dir .. "/t.txt", out, dir .. "/README.md")
   eq({ result.code, result.stderr }, { 0, "" })
   eq(vim.fn.filereadable(out .. "/old.html"), 0)
   eq(read(out .. "/notes.txt"), "kept")
@@ -718,7 +1222,8 @@ T["the script fails on a bad help file, naming the lines, writing nothing"] = fu
   local dir = tmp_dir()
   local file = dir .. "/bad.txt"
   write(file, help({ { "A", "rubric-a", "See |nope|.\n*rubric-a* again.\nRun `:Rubric\nenable` now." } }))
-  local result, out = run_script(file)
+  write(dir .. "/README.md", PLAIN_README)
+  local result, out = run_script(file, nil, dir .. "/README.md")
   eq(result.code, 1)
   eq(vim.split(vim.trim(result.stderr), "\n"), {
     file .. ":11: no target for |nope|",

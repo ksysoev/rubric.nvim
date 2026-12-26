@@ -5,7 +5,7 @@
 #   mise run std       -- regenerate selene's Neovim std (nvim.yml) on a bump of the pinned Neovim
 #   mise run test [file...]             -- run the mini.test specs (all, or the given files)
 #   mise run test:screenshots [file...] -- run them and rewrite their reference screenshots
-#   mise run site      -- build the documentation site from doc/rubric.txt into .site/
+#   mise run site      -- build the documentation site from doc/rubric.txt and README.md into .site/
 #   mise run demo [clip...]             -- render the demo clips (all, or the ones named) into demo/out/
 #   mise run demo:font -- install the font the demo clips are rendered with
 #   mise run demo:ci   -- render the clips with vhs and ttyd pinned (the Site workflow; Linux only)
@@ -52,9 +52,10 @@ env = { RUBRIC_UPDATE_SCREENSHOTS = "1" }
 run = "scripts/test.sh"
 
 [tasks.site]
-description = "Build the documentation site (GitHub Pages) from doc/rubric.txt into .site/"
+description = "Build the documentation site (GitHub Pages) from doc/rubric.txt and README.md into .site/"
 # Links to Neovim's help come from the tags of this nvim's runtime ($VIMRUNTIME/doc/tags). A link
-# with no target, a duplicate anchor or an unclosed code span fails the build.
+# with no target, a duplicate anchor, an unclosed code span or a README part the landing page cannot
+# show fails the build.
 run = "${RUBRIC_NVIM_BIN:-nvim} --clean -l scripts/site.lua .site"
 
 [tasks.demo]
