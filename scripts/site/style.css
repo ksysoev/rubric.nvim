@@ -440,6 +440,10 @@ pre.text a.tag {
     gap: 0.15rem 0.25rem;
   }
 
+  .toc li + li {
+    margin-top: 0;
+  }
+
   .toc a {
     padding: 0.1rem 0.45rem;
   }

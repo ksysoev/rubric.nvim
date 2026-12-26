@@ -29,9 +29,10 @@ on:
 permissions: {}
 
 # One deploy at a time, and a running one is never cancelled: a newer run waits behind it (of the
-# runs waiting, GitHub keeps the newest). A newer push cancels a pull request's build.
+# runs waiting, GitHub keeps the newest). Runs that do not deploy have a group per ref, so they never
+# take a waiting deploy's place. A newer push cancels a pull request's build.
 concurrency:
-  group: ${{ github.event_name == 'pull_request' && format('site-{0}', github.ref) || 'pages' }}
+  group: ${{ github.ref == 'refs/heads/main' && 'pages' || format('site-{0}', github.ref) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:

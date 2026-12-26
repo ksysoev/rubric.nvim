@@ -48,6 +48,7 @@
 ---@field tagline string the first line's text after its tag
 ---@field errors site.Problem[] e.g. a code span not closed on its row, in line order
 ---@field index_tags site.Tag[] the tags before the first numbered section (the index page's)
+---@field index_links site.Run[] the links there (CONTENTS), for the link check
 ---@field sections site.Section[]
 
 ---@class site.Vimdoc
@@ -234,7 +235,8 @@ local function row_infos(root, text, nrows, has_prefix)
         lang = lang and trim(vim.treesitter.get_node_text(lang, text)) or nil,
         rows = rows,
       }
-      if ec == 0 and infos[er] then
+      -- A row at the margin ends the block too, without a `<`.
+      if ec == 0 and infos[er] and lines[er + 1]:sub(1, 1) == "<" then
         infos[er].code_end = true
       end
       return
@@ -444,6 +446,25 @@ local function flush(b)
   end
 end
 
+---Make a signature a term when the next row is a term with a tag of its own: stacked signatures
+---(`:Rubric table next`, `:Rubric table prev`) share the description below the last one.
+---@param blocks site.Block[]
+local function stacked_terms(blocks)
+  for i = #blocks - 2, 1, -1 do
+    local b, tag, term = blocks[i], blocks[i + 1], blocks[i + 2]
+    if
+      b.kind == "para"
+      and tag.kind == "tags"
+      and term.kind == "term"
+      and b.indent == term.indent
+      and tag.line == b.line + #b.rows
+      and term.line == tag.line
+    then
+      b.kind = "term"
+    end
+  end
+end
+
 ---The rows of a code block, without the common indent and the blank rows around them.
 ---@param lines string[]
 ---@param rows integer[]
@@ -614,7 +635,7 @@ function M.parse(text, opts)
   local infos, problems = row_infos(tree:root(), source, #lines, has_prefix)
 
   ---@type site.Doc
-  local doc = { tagline = "", index_tags = {}, sections = {}, errors = problems }
+  local doc = { tagline = "", index_tags = {}, index_links = {}, sections = {}, errors = problems }
   -- The CONTENTS entries: a section's tag → its label ("Lua API").
   local labels = {} ---@type table<string, string>
   local slugs = {} ---@type table<string, boolean>
@@ -656,7 +677,8 @@ function M.parse(text, opts)
       for _, sp in ipairs(info.specials) do
         if sp.k == "tag" then
           doc.index_tags[#doc.index_tags + 1] = { name = sp.s, line = r + 1 }
-        elseif sp.k == "link" then
+        elseif sp.k == "link" or sp.k == "option" then
+          doc.index_links[#doc.index_links + 1] = { k = sp.k, s = sp.s, line = r + 1 }
           local label = lines[r + 1]:match("^%s*%d+%.%s+(.-)%s*%.%.")
           if label then
             labels[sp.s] = label
@@ -671,6 +693,9 @@ function M.parse(text, opts)
   end
   if b then
     flush(b)
+  end
+  for _, section in ipairs(doc.sections) do
+    stacked_terms(section.blocks)
   end
   return doc
 end

@@ -189,10 +189,13 @@ local function each_run(runs, fn)
   end
 end
 
----Call `fn` with every run of the manual's sections and the page it is on.
+---Call `fn` with every run of the manual's sections, and the links before them, and the page it is on.
 ---@param doc site.Doc
 ---@param fn fun(run: site.Run, page: string)
 function M.each_run(doc, fn)
+  for _, run in ipairs(doc.index_links) do
+    fn(run, "index.html")
+  end
   for _, section in ipairs(doc.sections) do
     local function on(run)
       fn(run, section.slug)

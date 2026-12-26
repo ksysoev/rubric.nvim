@@ -185,6 +185,21 @@ T["vimdoc element"] = MiniTest.new_set({
       },
     },
     {
+      "text at the margin that ends a code block without a <",
+      "Example: >lua\n    x()\nText after it.",
+      { '<code class="language-lua">x()</code></pre>\n<p>Text after it.</p>' },
+    },
+    {
+      "stacked signatures, each with a tag, all terms",
+      right(":Foo next", "*:Foo-next*") .. "\n" .. right(":Foo prev", "*:Foo-prev*") .. "\n    Moves.",
+      { '<p class="term">:Foo next</p>', '<p class="term">:Foo prev</p>' },
+    },
+    {
+      "a paragraph before a signature stays one",
+      "Text.\n\n" .. right(":Foo", "*:Foo*") .. "\n    Does foo.",
+      { "<p>Text.</p>", '<p class="term">:Foo</p>' },
+    },
+    {
       "text right after the < that ends a code block",
       "This: >\n    a\n<shows as: >\n    b\n<",
       { "<p>shows as:</p>" },
@@ -358,6 +373,12 @@ T["link check"] = MiniTest.new_set({
 T["link check"]["finds"] = function(_, body, expected, first)
   local _, _, errors = build(help({ { "A", "rubric-a", body } }))
   eq(first and { errors[1] } or errors, expected)
+end
+
+T["link check"]["covers CONTENTS"] = function()
+  local text = help({ { "A", "rubric-a", "Text." } }):gsub("|rubric%-a|", "|rubric-aa|", 1)
+  local _, _, errors = build(text)
+  eq(errors, { "t.txt:6: no target for |rubric-aa|" })
 end
 
 T["search index"] = function()
