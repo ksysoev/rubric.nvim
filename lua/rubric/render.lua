@@ -583,6 +583,21 @@ local renders = 0
 ---Whether LanguageTree:parse() takes a list of ranges. Neovim 0.11 takes only one.
 local PARSES_LISTS = vim.fn.has("nvim-0.12") == 1
 
+---Drop what is left of a parse of inline elements that ended with an error, a timeout most often.
+---Tree-sitter goes on with a parse it stopped in, whatever text it is given next: a row would get a
+---tree with nodes of the cell or paragraph where the time ran out. The trees made so far stay, and so
+---does a stopped parse of the blocks: it is of the same text, and the next one goes on from there.
+---@param parser vim.treesitter.LanguageTree
+local function drop_stopped(parser)
+  local inline_parser = parser:children().markdown_inline --[[@as table?]]
+  if inline_parser then
+    -- `_parser` is private.
+    pcall(function()
+      inline_parser._parser:reset()
+    end)
+  end
+end
+
 ---Parse `ranges` with `parser`, asynchronously, and call `on_parsed`; then start the render() that waits
 ---for the parser, unless `on_parsed` goes on parsing. Not to be called while the parser parses.
 ---Several ranges are parsed one after another where Neovim takes only one: the parser parses until the
@@ -594,6 +609,10 @@ local PARSES_LISTS = vim.fn.has("nvim-0.12") == 1
 local function parse(parser, ranges, is_wanted, on_parsed)
   local function ended(err)
     parsing[parser] = nil
+    if err then
+      -- Whoever parses next may ask for other rows.
+      drop_stopped(parser)
+    end
     on_parsed(err)
     local start = waiting[parser]
     if start and not parsing[parser] then
@@ -660,20 +679,6 @@ local function parse(parser, ranges, is_wanted, on_parsed)
     end)
   end
   run_from(1)
-end
-
----Drop what is left of a parse of inline elements that timed out, before other rows are parsed.
----Tree-sitter goes on with a parse it stopped in, whatever text it is given next: a row would get a
----tree with nodes of the cell or paragraph where the time ran out. The trees made so far stay.
----@param parser vim.treesitter.LanguageTree
-local function drop_stopped(parser)
-  local inline_parser = parser:children().markdown_inline --[[@as table?]]
-  if inline_parser then
-    -- `_parser` is private.
-    pcall(function()
-      inline_parser._parser:reset()
-    end)
-  end
 end
 
 ---Drop rubric's own parser of `buf`: its buffer is unloaded, which detaches the parser.
@@ -867,7 +872,6 @@ function M.render(buf, is_current, on_done, keeps_conceals)
       end
       -- E.g. a table too long to parse within 'redrawtime': draw it with what is parsed of it.
       -- The next draw goes on from there.
-      drop_stopped(parser)
       parse_ranges(ranges, function(ranges_err)
         if ranges_err then
           done()
