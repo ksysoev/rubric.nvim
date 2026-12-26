@@ -1675,7 +1675,7 @@ T["layout"]["tells the kinds of the cells apart, for their highlights"] = functi
   eq(chunks[8], { { "└────────────┘", "node" } })
 end
 
-T["layout"]["draws the example of the README and of the help"] = function()
+T["layout"]["draws the example of the help"] = function()
   expect_drawing({
     "sequenceDiagram",
     "  actor U as User",
