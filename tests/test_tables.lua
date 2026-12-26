@@ -1185,6 +1185,173 @@ T["cache"]["draws after any edit what it draws from the start"] = function()
   expect_no_errors()
 end
 
+T["distant windows"] = MiniTest.new_set()
+
+-- Open `lines` in two windows, the current one at the end and the other one at the top, and draw them
+-- with nothing parsed or measured before. Returns the row ranges of the windows, and those of the
+-- parses of inline elements asked for. A parse of more than `limit` rows at once fails, as past
+-- 'redrawtime'.
+local function draw_distant_windows(lines, limit)
+  child.o.wrap = false
+  local path = child.lua_get("vim.fn.tempname() .. '.md'")
+  child.fn.writefile(lines, path)
+  helpers.edit(child, path)
+  child.cmd("split")
+  child.cmd("normal! G")
+  child.cmd("Rubric disable")
+  child.lua(
+    [[
+      local limit = ...
+      require("rubric.render").forget(vim.api.nvim_get_current_buf())
+      local LanguageTree = require("vim.treesitter.languagetree")
+      local parse = LanguageTree.parse
+      _G.asked = {}
+      LanguageTree.parse = function(self, range, on_parse)
+        local ranges = on_parse and range and (type(range[1]) == "table" and range or { range }) or {}
+        vim.list_extend(_G.asked, ranges)
+        for _, rows in ipairs(ranges) do
+          if rows[2] - rows[1] > limit then
+            return on_parse("TIMEOUT")
+          end
+        end
+        return parse(self, range, on_parse)
+      end
+    ]],
+    { limit or math.huge }
+  )
+  -- Only the render below draws.
+  child.o.eventignore = "all"
+  draw_and_wait()
+  return child.lua_get([[require("rubric.render").ranges(vim.api.nvim_get_current_buf())]]), child.lua_get("_G.asked")
+end
+
+-- `count` lines of text, each a paragraph's.
+local function text_lines(count)
+  local lines = {}
+  for index = 1, count do
+    lines[index] = index % 2 == 1 and "some **bold** text" or ""
+  end
+  return lines
+end
+
+-- Text, and a table on the rows 400 to 699 that reaches out of a window at its end. The link of row 419,
+-- out of that window, is 31 columns wide as written and one as shown. Row 689 has one letter.
+local function text_and_table()
+  local rows = { "| Name | Qty |", "|---|---|" }
+  for index = 3, 300 do
+    rows[index] = ("| n%d | %d |"):format(index, index)
+  end
+  rows[20] = "| [n](https://example.com/a/page) | 0 |"
+  rows[290] = "| n | 1 |"
+  return vim.list_extend(text_lines(400), rows)
+end
+
+T["distant windows"]["have a long table that reaches out of one of them measured whole"] = function()
+  local windows, asked = draw_distant_windows(text_and_table())
+  eq(#windows, 2)
+  eq(windows[2][1] > 400, true)
+  eq(asked, { windows[1], { 400, 700 } })
+  -- `n` is padded to `Name`, not to the link as written.
+  eq(texts(689)[1], "3 text [   ]")
+  eq(#marks(0) > 0, true)
+  expect_no_errors()
+end
+
+T["distant windows"]["have a long table that joins them parsed once"] = function()
+  local windows, asked = draw_distant_windows(long_table())
+  eq(#windows, 2)
+  eq(asked, { { 0, 300 } })
+  eq(texts(3)[1], "4 text [  ]")
+  expect_no_errors()
+end
+
+T["distant windows"]["are drawn when a table that reaches out of one takes too long to parse"] = function()
+  local windows, asked = draw_distant_windows(text_and_table(), 250)
+  eq(#windows, 2)
+  eq(vim.list_contains(vim.tbl_map(vim.inspect, asked), vim.inspect({ 400, 700 })), true)
+  eq({ asked[#asked - 1], asked[#asked] }, windows)
+  eq(#marks(0) > 0, true)
+  -- The link counts as written.
+  eq(texts(689)[1], ("3 text [%s]"):format((" "):rep(#"[n](https://example.com/a/page)" - 1)))
+  expect_no_errors()
+end
+
+T["distant windows"]["are drawn when one takes too long to parse after a table of the other one"] = function()
+  -- The first parse of inline elements that reaches the last row stops past 'redrawtime', once, in the
+  -- draw of draw_distant_windows().
+  child.o.redrawtime = 500
+  child.lua([[
+    local LanguageTree = require("vim.treesitter.languagetree")
+    local parse_regions = LanguageTree._parse_regions
+    LanguageTree._parse_regions = function(self, range, state)
+      local last = type(range) == "table" and (type(range[1]) == "table" and range[#range] or range)
+      if vim.o.eventignore == "all" and self:lang() == "markdown_inline" and last and last[2] == 700 then
+        LanguageTree._parse_regions = parse_regions
+        _G.stopped = true
+        vim.uv.sleep(vim.o.redrawtime + 100)
+        coroutine.yield(self:trees(), false)
+      end
+      return parse_regions(self, range, state)
+    end
+  ]])
+  local windows = draw_distant_windows(vim.list_extend(long_table(), text_lines(400)))
+  eq(#windows, 2)
+  eq(child.lua_get("_G.stopped"), true)
+  eq(#marks(3) > 0, true)
+  eq(#marks(690) > 0, true)
+  expect_no_errors()
+end
+
+T["distant windows"]["are drawn from trees of their own text when a table's parse stops in a cell"] = function()
+  -- A table on the rows 400 to 699: its first cell, out of the window at the end, is long.
+  local rows = { "| " .. ("*a* `b` "):rep(200) .. " | b |", "|---|---|" }
+  for index = 3, 300 do
+    rows[index] = "| xx **bold** | 1 |"
+  end
+  -- The first parse of that cell is suspended in it, past 'redrawtime', once, in the draw of
+  -- draw_distant_windows().
+  child.o.redrawtime = 500
+  child.lua([[
+    local LanguageTree = require("vim.treesitter.languagetree")
+    local parse_regions = LanguageTree._parse_regions
+    LanguageTree._parse_regions = function(self, range, state)
+      local last = type(range) == "table" and (type(range[1]) == "table" and range[#range] or range)
+      if vim.o.eventignore == "all" and self:lang() == "markdown_inline" and last and last[2] == 700 then
+        LanguageTree._parse_regions = parse_regions
+        -- The text before the table is parsed: the cell is next.
+        state.timeout = nil
+        parse_regions(self, { 0, 400 }, state)
+        vim.uv.sleep(vim.o.redrawtime + 100)
+        -- 1 us: Neovim 0.11 counts in ms, 0.12 in ns.
+        state.timeout = vim.fn.has("nvim-0.12") == 1 and 1000 or 0.001
+        _G.stopped = true
+      end
+      return parse_regions(self, range, state)
+    end
+    -- The rows the trees of the last drawn range start on: that of the window at the end.
+    local inline = require("rubric.elements.inline")
+    local render = inline.render
+    inline.render = function(ctx)
+      if not ctx.marks then
+        _G.tree_rows = vim.tbl_map(function(root)
+          return (root:start())
+        end, ctx.inline)
+      end
+      return render(ctx)
+    end
+  ]])
+  local windows = draw_distant_windows(vim.list_extend(text_lines(400), rows))
+  eq(#windows, 2)
+  eq(child.lua_get("_G.stopped"), true)
+  local tree_rows = child.lua_get("_G.tree_rows")
+  eq(#tree_rows > 0, true)
+  eq(math.min(unpack(tree_rows)) >= windows[2][1], true)
+  for row = windows[2][1], 698 do
+    eq(vim.list_contains(marks(row), "5-13 RubricBold"), true)
+  end
+  expect_no_errors()
+end
+
 T["options"]["parse only the rows near the window with tables off"] = function()
   child.lua([[
     local LanguageTree = require("vim.treesitter.languagetree")
