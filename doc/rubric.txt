@@ -53,7 +53,7 @@ Requirements ~
   needs a Nerd Font (|rubric-presets|).
 rubric has no plugin dependencies. With the "nerd" preset it takes the icons
 of languages from mini.icons or nvim-web-devicons when one of them is
-installed (|rubric-language-icons|).
+available (|rubric-language-icons|).
 
 lazy.nvim ~
 Add a plugin spec: >lua
@@ -97,7 +97,8 @@ links to the section with the details. Install rubric first
 (|rubric-installation|).
 
 Open a Markdown file ~
-Save this as `demo.md` and open it in Neovim: >markdown
+Save this as `demo.md`, without the indentation it has here, and open it in
+Neovim: >markdown
     # Release plan
 
     Some **bold** text and a [link](https://neovim.io).
@@ -115,11 +116,15 @@ Save this as `demo.md` and open it in Neovim: >markdown
       A[Write] --> B[Review] --> C[Release]
     ```
 
+    ```lua
+    print("released")
+    ```
+
     The end.
 <
 It is rendered when it opens, with no command: the checkboxes are drawn, the
-table has borders and the `mermaid` block is a diagram. The text of the file
-does not change (|rubric-rendering|).
+table has borders, the `mermaid` block is a diagram and the `lua` block has a
+background. The text of the file does not change (|rubric-rendering|).
 
 See the source of a line ~
 The line under the cursor shows its original text: at first that is the
@@ -166,8 +171,9 @@ Otherwise call `setup()` in your init.lua: >lua
     require("rubric").setup({ code = { width = "block" } })
 <
 You can also try it in the running Neovim: with `:lua` before it, that line
-changes the open buffers at once. Every option is in |rubric-config|, and the
-sets of glyphs are in |rubric-presets|.
+changes the open buffers at once. Each call starts from the defaults again, so
+your other options are off until you restart Neovim. Every option is in
+|rubric-config|, and the sets of glyphs are in |rubric-presets|.
 
 ==============================================================================
 4. RENDERING                                                *rubric-rendering*
@@ -1954,8 +1960,8 @@ rubric.version()                                            *rubric.version()*
 First steps ~
 • Run `:checkhealth rubric` (|rubric-health|). It checks the Neovim version,
   the parsers and your config, and shows the preset and the icon plugin.
-• Read the log file (|rubric-log|). For more detail, start Neovim with
-  `RUBRIC_LOG_LEVEL=debug` in its environment.
+• Read the log file (|rubric-log|). It has the warnings and errors, such as
+  why a diagram is not drawn.
 
                                               *rubric-troubleshooting-nothing*
 Nothing is rendered ~
@@ -1982,20 +1988,25 @@ Cause and fix, by what the opening line of the block shows when the cursor is
 outside the block:
 • A reason, such as `mermaid: line 3: invisible links are not supported yet`:
   rubric cannot draw this diagram. Change what the reason names. With
-  `mermaid: needs single-width box characters`, set 'ambiwidth' to "single".
-• No reason: the diagram does not fit a window that wraps its lines. Widen the
-  window, use `:set nowrap`, or open the diagram with `:Rubric mermaid`. Or
-  the diagrams are turned off, with `mermaid.enabled = false`.
+  `mermaid: needs single-width box characters`, set 'ambiwidth' to "single",
+  or remove the |setcellwidths()| call that widens these characters.
+• No reason, at most the label `mermaid`: the diagram does not fit a window
+  that wraps its lines. Widen the window, use `:set nowrap`, or open the diagram
+  with `:Rubric mermaid`. Or the diagrams are turned off, with
+  `mermaid.enabled = false`.
 With the cursor in the block it always shows its source.
-Details: |rubric-mermaid-undrawn|, |rubric-mermaid-wide|.
+Details: |rubric-mermaid-undrawn|, |rubric-mermaid-wide|,
+|rubric-mermaid-limits|.
 
                                                 *rubric-troubleshooting-table*
 A table stays as text ~
 Cause: most often it does not fit a window that wraps its lines. Neovim counts
 the hidden text of a row too, such as a long URL.
 Fix: widen the window or use `:set nowrap`.
+Other causes: `tables.enabled` is `false`, or a border character is not one
+column wide, as with 'ambiwidth' set to "double".
 Details: |rubric-tables-wrap|, which is followed by the other tables that are
-left as text.
+left as text, and |rubric-config-tables|.
 
                                                  *rubric-troubleshooting-code*
 A code block has no colors ~
@@ -2003,24 +2014,28 @@ Cause and fix:
 • The fence names no language, or one Neovim has neither a parser nor a syntax
   file for: the block has no label either. Write the language after the fence
   (such as `lua`), or map its name to a parser in `code.aliases`.
-• The language has a parser, but tree-sitter highlighting is off in the
-  buffer. Neovim 0.11 does not start it for Markdown by default, and rubric
-  does not start it either. Start it in your init.lua: >lua
+• The block has its label: the language has a parser, but tree-sitter
+  highlighting is off in the buffer. Neovim 0.11 does not start it for
+  Markdown by default, and rubric does not start it either. Start it in your
+  init.lua: >lua
     vim.api.nvim_create_autocmd("FileType", {
       pattern = "markdown",
       callback = function(args)
         vim.treesitter.start(args.buf)
       end,
     })
-<• The language has no parser, and syntax highlighting is off (`:syntax off`)
+<
+• The language has no parser, and syntax highlighting is off (`:syntax off`)
   or `code.syntax_fallback` is `false`. Turn them on, or install the parser.
+  After `:syntax on` the colors come with the next drawing: move the cursor,
+  or use `:edit`.
 Details: |rubric-code|, |rubric-code-syntax|, |rubric-code-aliases|.
 
                                            *rubric-troubleshooting-ctrl-space*
 <C-Space> does nothing ~
 Cause: some terminals, tmux setups and operating systems keep Ctrl-Space for
 themselves. To see whether it reaches Neovim, press CTRL-V and then Ctrl-Space
-in Insert mode: nothing is inserted when it does not.
+in Insert mode: `<C-Space>` or `^@` is inserted when it does.
 Fix: choose another key: >lua
     require("rubric").setup({ keymaps = { checkbox = "<leader>x" } })
 <
@@ -2036,6 +2051,7 @@ pairs. A mapping of the buffer is used instead of rubric's, and in a table a
 global mapping of <Tab> comes first while a menu is open or a snippet is
 active. To see which mapping the key has in the buffer: >vim
     :verbose imap <Tab>
+    :verbose nmap <Tab>
     :verbose imap <CR>
 <
 Fix, one of:
@@ -2043,8 +2059,10 @@ Fix, one of:
     require("rubric").setup({
       keymaps = { table_next = "<C-l>", table_prev = "<C-h>" },
     })
-<• Have the other mapping end with `<Plug>(rubric-table-next)` or
-  `<Plug>(rubric-list-enter)`. The sections below have an example of each.
+<
+• Have the other mapping end with `<Plug>(rubric-table-next)` or
+  `<Plug>(rubric-list-enter)`. |rubric-table-completion| and
+  |rubric-list-continuation| have an example of each.
 • Turn the other plugin's key off in Markdown buffers.
 Outside tables, lists and quotes, and in fenced code blocks, the keys do what
 they do without rubric.
