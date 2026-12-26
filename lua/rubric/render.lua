@@ -141,18 +141,10 @@ function Context:line(row)
   return vim.api.nvim_buf_get_lines(self.buf, row, row + 1, false)[1] or ""
 end
 
----The row ranges to draw in `buf`: each window's visible range with MARGIN around it, sorted
----and merged. Empty when no window shows the buffer.
----@param buf integer
----@return { [1]: integer, [2]: integer }[] 0-based, end exclusive
-function M.ranges(buf)
-  local count = vim.api.nvim_buf_line_count(buf)
-  local ranges = {}
-  for _, win in ipairs(vim.fn.win_findbuf(buf)) do
-    local top = vim.fn.line("w0", win) - 1
-    local bot = vim.fn.line("w$", win)
-    ranges[#ranges + 1] = { math.max(0, top - M.MARGIN), math.min(count, bot + M.MARGIN) }
-  end
+---The rows of `ranges`, sorted and with those that overlap or touch joined.
+---@param ranges { [1]: integer, [2]: integer }[] sorted in place
+---@return { [1]: integer, [2]: integer }[]
+local function merge(ranges)
   table.sort(ranges, function(a, b)
     return a[1] < b[1]
   end)
@@ -166,6 +158,21 @@ function M.ranges(buf)
     end
   end
   return merged
+end
+
+---The row ranges to draw in `buf`: each window's visible range with MARGIN around it, sorted
+---and merged. Empty when no window shows the buffer.
+---@param buf integer
+---@return { [1]: integer, [2]: integer }[] 0-based, end exclusive
+function M.ranges(buf)
+  local count = vim.api.nvim_buf_line_count(buf)
+  local ranges = {}
+  for _, win in ipairs(vim.fn.win_findbuf(buf)) do
+    local top = vim.fn.line("w0", win) - 1
+    local bot = vim.fn.line("w$", win)
+    ranges[#ranges + 1] = { math.max(0, top - M.MARGIN), math.min(count, bot + M.MARGIN) }
+  end
+  return merge(ranges)
 end
 
 ---The row the current window's cursor is on, when that window shows `buf`.
@@ -573,12 +580,18 @@ end
 local last_render = {}
 local renders = 0
 
----Parse `rows` with `parser`, asynchronously, and call `on_parsed`; then start the render() that waits
+---Whether LanguageTree:parse() takes a list of ranges. Neovim 0.11 takes only one.
+local PARSES_LISTS = vim.fn.has("nvim-0.12") == 1
+
+---Parse `ranges` with `parser`, asynchronously, and call `on_parsed`; then start the render() that waits
 ---for the parser, unless `on_parsed` goes on parsing. Not to be called while the parser parses.
+---Several ranges are parsed one after another where Neovim takes only one: the parser parses until the
+---last of them ends. An error ends them all.
 ---@param parser vim.treesitter.LanguageTree
----@param rows { [1]: integer, [2]: integer }|nil 0-based, end exclusive; nil: only the blocks
----@param on_parsed fun(err: any) `err` is nil when the rows are parsed; must not throw
-local function parse(parser, rows, on_parsed)
+---@param ranges { [1]: integer, [2]: integer }[]|nil 0-based, end exclusive, sorted, one at least; nil: only the blocks
+---@param is_wanted fun(): boolean whether to go on with the next range
+---@param on_parsed fun(err: any) `err` is nil when the ranges are parsed, or not wanted any more; must not throw
+local function parse(parser, ranges, is_wanted, on_parsed)
   local function ended(err)
     parsing[parser] = nil
     on_parsed(err)
@@ -590,13 +603,56 @@ local function parse(parser, rows, on_parsed)
       vim.schedule(start)
     end
   end
-  parsing[parser] = true
-  local ok, parse_err = pcall(parser.parse, parser, rows, function(err, trees)
-    ended(not trees and (err or "no tree") or err)
-  end)
-  if not ok then
-    ended(parse_err)
+
+  ---@param rows any what LanguageTree:parse() takes
+  ---@param on_done fun(err: any)
+  local function run(rows, on_done)
+    local ok, parse_err = pcall(parser.parse, parser, rows, function(err, trees)
+      on_done(not trees and (err or "no tree") or err)
+    end)
+    if not ok then
+      ended(parse_err)
+    end
   end
+
+  parsing[parser] = true
+  if not ranges or #ranges == 1 then
+    run(ranges and ranges[1], ended)
+    return
+  end
+  if PARSES_LISTS then
+    run(ranges, ended)
+    return
+  end
+
+  local source = parser:source()
+  ---The `changedtick` of the text; nil for a parser of a string, which never changes.
+  local function tick()
+    return type(source) == "number" and vim.api.nvim_buf_get_changedtick(source) or nil
+  end
+  local first_tick
+  local function run_from(index)
+    run(ranges[index], function(err)
+      if err or not is_wanted() then
+        ended(err)
+        return
+      end
+      if index == 1 then
+        first_tick = tick()
+      elseif tick() ~= first_tick then
+        -- Neovim starts only the range it parses again after an edit: the ones before may have lost
+        -- their trees.
+        run_from(1)
+        return
+      end
+      if index == #ranges then
+        ended()
+      else
+        run_from(index + 1)
+      end
+    end)
+  end
+  run_from(1)
 end
 
 ---Drop rubric's own parser of `buf`: its buffer is unloaded, which detaches the parser.
@@ -617,28 +673,37 @@ local function warn_parse_error(buf, err)
   end
 end
 
----The rows to parse to draw `ranges`: from the first range to the last one.
----@param ranges { [1]: integer, [2]: integer }[] one at least
----@return { [1]: integer, [2]: integer } 0-based, end exclusive
-local function span(ranges)
-  return { ranges[1][1], ranges[#ranges][2] }
-end
-
----The rows to parse to draw `ranges` with every table in them measured: span(), and the rows not
----measured yet of the tables that reach into a range.
+---The rows to parse to draw `ranges` with every table in them measured: each range, and the rows not
+---measured yet of the tables that reach into it.
 ---@param buf integer
 ---@param root TSNode root of the `markdown` tree
----@param ranges { [1]: integer, [2]: integer }[] one at least
+---@param ranges { [1]: integer, [2]: integer }[]
 ---@param keeps_conceals boolean|nil passed on to the tables element, which decides whether tables are drawn
----@return { [1]: integer, [2]: integer } 0-based, end exclusive
-local function span_with_tables(buf, root, ranges, keeps_conceals)
-  local rows = span(ranges)
+---@return { [1]: integer, [2]: integer }[] 0-based, end exclusive, sorted and merged
+local function with_tables(buf, root, ranges, keeps_conceals)
   local tables = require("rubric.elements.tables")
-  for _, range in ipairs(ranges) do
-    local first, last = tables.widen(root, buf, range[1], range[2], keeps_conceals)
-    rows = { math.min(rows[1], first), math.max(rows[2], last) }
+  local widened = {}
+  for i, range in ipairs(ranges) do
+    widened[i] = { tables.widen(root, buf, range[1], range[2], keeps_conceals) }
   end
-  return rows
+  return merge(widened)
+end
+
+---Whether each of `ranges` lies within one of `parsed`.
+---@param parsed { [1]: integer, [2]: integer }[]
+---@param ranges { [1]: integer, [2]: integer }[]
+---@return boolean
+local function covers(parsed, ranges)
+  for _, range in ipairs(ranges) do
+    local found = false
+    for _, rows in ipairs(parsed) do
+      found = found or (rows[1] <= range[1] and rows[2] >= range[2])
+    end
+    if not found then
+      return false
+    end
+  end
+  return true
 end
 
 ---Parse the visible part of `buf`, and the rows not measured yet of the tables in it, and draw the
@@ -737,19 +802,19 @@ function M.render(buf, is_current, on_done, keeps_conceals)
     done()
   end
 
-  ---Parse `rows`, then call `on_parsed`, unless the buffer is not to be drawn any more.
-  ---@param rows { [1]: integer, [2]: integer }|nil nil: only the blocks
-  ---@param on_parsed fun(err: any) `err` is nil when the rows are parsed
-  local function parse_rows(rows, on_parsed)
-    parse(parser, rows, function(err)
+  ---Parse `ranges`, then call `on_parsed`, unless the buffer is not to be drawn any more.
+  ---@param ranges { [1]: integer, [2]: integer }[]|nil nil: only the blocks
+  ---@param on_parsed fun(err: any) `err` is nil when the ranges are parsed
+  local function parse_ranges(ranges, on_parsed)
+    parse(parser, ranges, is_wanted, function(err)
       if is_wanted() then
         on_parsed(err)
       end
     end)
   end
 
-  ---Parse what drawing needs, and draw. `parsed` are the rows parsed so far.
-  ---@param parsed { [1]: integer, [2]: integer }|nil
+  ---Parse what drawing needs, and draw. `parsed` are the ranges parsed so far.
+  ---@param parsed { [1]: integer, [2]: integer }[]|nil
   local function parse_and_draw(parsed)
     if follow() then
       return
@@ -759,31 +824,30 @@ function M.render(buf, is_current, on_done, keeps_conceals)
       draw_now(false)
       return
     end
-    local near = span(ranges)
-    local ok, wanted = pcall(span_with_tables, buf, tree:root(), ranges, keeps_conceals)
+    local ok, wanted = pcall(with_tables, buf, tree:root(), ranges, keeps_conceals)
     if not ok then
       -- Drawing fails in the same way, and reports it.
-      wanted = near
+      wanted = ranges
     end
-    if parsed and parsed[1] <= wanted[1] and parsed[2] >= wanted[2] then
+    if parsed and covers(parsed, wanted) then
       draw_now(ok)
       return
     end
-    parse_rows(wanted, function(err)
+    parse_ranges(wanted, function(err)
       if not err then
         -- Not drawn yet if a window was scrolled to other rows meanwhile, or a table grew.
         parse_and_draw(wanted)
         return
       end
       warn_parse_error(buf, err)
-      if wanted[1] == near[1] and wanted[2] == near[2] then
+      if vim.deep_equal(wanted, ranges) then
         done()
         return
       end
       -- E.g. a table too long to parse within 'redrawtime': draw it with what is parsed of it.
       -- The next draw goes on from there.
-      parse_rows(near, function(near_err)
-        if near_err then
+      parse_ranges(ranges, function(ranges_err)
+        if ranges_err then
           done()
         else
           draw_now(false)
@@ -802,7 +866,7 @@ function M.render(buf, is_current, on_done, keeps_conceals)
       return
     end
     threw[parser] = nil
-    parse_rows(nil, function(err)
+    parse_ranges(nil, function(err)
       if err then
         -- E.g. "TIMEOUT" past 'redrawtime'. Keep the marks drawn before, and report the attempt
         -- as done, so moving the cursor on the same line does not parse again and again.

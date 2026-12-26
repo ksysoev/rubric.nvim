@@ -687,6 +687,214 @@ T["draws the rows the window shows when it moved during the parse"] = function()
   eq(#helpers.marks_on(child, 590) > 0, true)
 end
 
+-- A file of 1000 rows with marks all over it, in two windows: the current one at its end, the other one
+-- at its top.
+local function open_distant_windows()
+  local path = child.lua_get("vim.fn.tempname() .. '.md'")
+  local lines = {}
+  for index = 1, 991, 10 do
+    vim.list_extend(lines, {
+      "## Heading " .. index,
+      "",
+      "- some **bold** `code`",
+      "- [link](https://example.com/" .. index .. ")",
+      "",
+      "| *a* | b |",
+      "|---|---|",
+      "| 1 | **2** |",
+      "",
+      "",
+    })
+  end
+  child.fn.writefile(lines, path)
+  helpers.edit(child, path)
+  child.cmd("split")
+  child.cmd("normal! G")
+end
+
+-- Draw the current buffer now, and wait until it is drawn.
+local function draw_and_wait()
+  child.lua([[
+    _G.drawn = false
+    require("rubric.render").render(vim.api.nvim_get_current_buf(), function()
+      return true
+    end, function()
+      _G.drawn = true
+    end)
+  ]])
+  helpers.wait(child, "_G.drawn")
+end
+
+-- The rubric marks of the current buffer by row, those of a row in placing order, without their ids.
+local function plain_marks()
+  return child.lua([[
+    local marks = vim.api.nvim_buf_get_extmarks(0, vim.api.nvim_get_namespaces().rubric, 0, -1, { details = true })
+    table.sort(marks, function(a, b)
+      if a[2] ~= b[2] then
+        return a[2] < b[2]
+      end
+      return a[1] < b[1]
+    end)
+    return vim.tbl_map(function(mark)
+      return { mark[2], mark[3], mark[4] }
+    end, marks)
+  ]])
+end
+
+T["distant windows"] = MiniTest.new_set()
+
+T["distant windows"]["get the marks each would get alone"] = function()
+  open_distant_windows()
+  draw_and_wait()
+  local both = plain_marks()
+  local ranges = child.lua_get([[require("rubric.render").ranges(vim.api.nvim_get_current_buf())]])
+  eq(#ranges, 2)
+  eq({ ranges[1][1], ranges[2][2] }, { 0, 1000 })
+  for _, row in ipairs(helpers.mark_rows(child)) do
+    eq(row < ranges[1][2] or row >= ranges[2][1], true)
+  end
+  for _, row in ipairs({ 2, 992 }) do
+    local groups = {}
+    for _, mark in ipairs(helpers.marks_on(child, row)) do
+      groups[#groups + 1] = mark.hl_group
+    end
+    eq(vim.list_contains(groups, "RubricBold"), true)
+    eq(vim.list_contains(groups, "RubricInlineCode"), true)
+  end
+
+  -- One window, taller than the two were, at the top and then at the end.
+  local alone = {}
+  child.cmd("only")
+  -- Row 9 is blank, as the last one is: the cursor hides no mark.
+  for index, move in ipairs({ "gg10G", "G" }) do
+    child.cmd("normal! " .. move)
+    child.cmd("redraw")
+    draw_and_wait()
+    local first, last = unpack(ranges[index])
+    for _, mark in ipairs(plain_marks()) do
+      if mark[1] >= first and mark[1] < last then
+        alone[#alone + 1] = mark
+      end
+    end
+  end
+  eq(both, alone)
+end
+
+-- Note the parses asked for from now on in _G.asked: the list of row ranges of each parse of inline
+-- elements, or "blocks". Each takes a while; `before`, Lua code, runs before one starts (`ranges`: what
+-- was noted for it).
+local function note_parses(before)
+  child.lua(([[
+    local LanguageTree = require("vim.treesitter.languagetree")
+    local parse = LanguageTree.parse
+    _G.asked, _G.running, _G.most = {}, 0, 0
+    LanguageTree.parse = function(self, range, on_parse)
+      if not on_parse then
+        return parse(self, range)
+      end
+      local ranges = range and (type(range[1]) == "table" and range or { range }) or "blocks"
+      table.insert(_G.asked, ranges)
+      _G.running = _G.running + 1
+      _G.most = math.max(_G.most, _G.running)
+      vim.defer_fn(function()
+        local function ended(...)
+          _G.running = _G.running - 1
+          on_parse(...)
+        end
+        %s
+        parse(self, range, ended)
+      end, 20)
+    end
+  ]]):format(before or ""))
+end
+
+-- The row ranges of every parse of inline elements noted, in order.
+local function inline_asked()
+  local ranges = {}
+  for _, asked in ipairs(child.lua_get("_G.asked")) do
+    if asked ~= "blocks" then
+      vim.list_extend(ranges, asked)
+    end
+  end
+  return ranges
+end
+
+T["distant windows"]["have the rows between them left out of every parse"] = function()
+  open_distant_windows()
+  note_parses()
+  draw_and_wait()
+  local ranges = child.lua_get([[require("rubric.render").ranges(vim.api.nvim_get_current_buf())]])
+  eq(#ranges, 2)
+  eq(inline_asked(), ranges)
+  eq(child.lua_get("_G.most"), 1)
+end
+
+T["distant windows"]["are not parsed further after an error"] = function()
+  open_distant_windows()
+  draw_and_wait()
+  local before = plain_marks()
+  note_parses([[
+    if ranges ~= "blocks" then
+      return ended("TIMEOUT")
+    end
+  ]])
+  draw_and_wait()
+  eq(#child.lua_get("_G.asked"), 2)
+  eq(plain_marks(), before)
+end
+
+T["distant windows"]["are not parsed further for a render that another one replaced"] = function()
+  open_distant_windows()
+  note_parses([[
+    if ranges ~= "blocks" and not _G.replaced then
+      _G.replaced = true
+      _G.render_again()
+    end
+  ]])
+  child.lua([[
+    _G.done = {}
+    local function render(index)
+      require("rubric.render").render(vim.api.nvim_get_current_buf(), function()
+        return true
+      end, function()
+        table.insert(_G.done, index)
+      end)
+    end
+    _G.render_again = function()
+      render(2)
+    end
+    render(1)
+  ]])
+  helpers.wait(child, "#_G.done > 0")
+  eq(child.lua_get("_G.done"), { 2 })
+  eq(child.lua_get("_G.most"), 1)
+  -- The first parse of inline elements is the last one of the first render.
+  local asked = child.lua_get("_G.asked")
+  eq({ asked[1], type(asked[2]), asked[3] }, { "blocks", "table", "blocks" })
+end
+
+T["distant windows"]["are all drawn when the text of one changes while the other one is parsed"] = function()
+  open_distant_windows()
+  -- No event tells of the edit, so no other render draws the new text.
+  child.o.eventignore = "all"
+  note_parses([[
+    if ranges ~= "blocks" and ranges[#ranges][2] == 1000 and not _G.edited then
+      _G.edited = true
+      vim.api.nvim_buf_set_lines(0, 2, 3, false, { "- now `code` **bold**" })
+    end
+  ]])
+  draw_and_wait()
+  local columns = {}
+  for _, mark in ipairs(helpers.marks_on(child, 2)) do
+    if mark.hl_group == "RubricBold" then
+      columns[#columns + 1] = { mark.col, mark.end_col }
+    end
+  end
+  eq(#columns, 1)
+  eq(#helpers.marks_on(child, 992) > 0, true)
+  eq(child.lua_get("_G.most"), 1)
+end
+
 -- 600 rows, each a list item with a link after text long enough for a parse to stop in the middle of
 -- it; Neovim's own highlighting, which parses too, is off.
 local function open_links()
