@@ -896,6 +896,159 @@ T["distant windows"]["are all drawn when the text of one changes while the other
   eq(child.lua_get("_G.most"), 1)
 end
 
+T["stopped parse"] = MiniTest.new_set()
+
+-- Open `first` followed by 600 rows of `xx **bold**`, a paragraph each, with nothing parsed before and
+-- no event that draws. The first parse of the inline elements of the rows from the top to `limit` at
+-- most is suspended in the first of them, past 'redrawtime'; a parse of more rows fails before it
+-- starts. `on_stop`, Lua code, runs while it is suspended.
+local function open_with_stop(first, limit, on_stop)
+  local path = child.lua_get("vim.fn.tempname() .. '.md'")
+  local lines = vim.list_extend({}, first)
+  for _ = 1, 300 do
+    vim.list_extend(lines, { "", "xx **bold**" })
+  end
+  child.fn.writefile(lines, path)
+  child.o.wrap = false
+  helpers.edit(child, path)
+  child.cmd("Rubric disable")
+  child.o.eventignore = "all"
+  child.o.redrawtime = 200
+  child.lua(
+    ([[
+      local limit = ...
+      require("rubric.render").forget(vim.api.nvim_get_current_buf())
+      local LanguageTree = require("vim.treesitter.languagetree")
+      local parse, parse_regions = LanguageTree.parse, LanguageTree._parse_regions
+      LanguageTree.parse = function(self, range, on_parse)
+        if on_parse and range and range[2] - range[1] > limit then
+          return on_parse("TIMEOUT")
+        end
+        return parse(self, range, on_parse)
+      end
+      LanguageTree._parse_regions = function(self, range, state)
+        if self:lang() == "markdown_inline" and range then
+          LanguageTree._parse_regions = parse_regions
+          vim.uv.sleep(vim.o.redrawtime + 100)
+          -- 1 us: Neovim 0.11 counts in ms, 0.12 in ns.
+          state.timeout = vim.fn.has("nvim-0.12") == 1 and 1000 or 0.001
+          _G.stopped = true
+          %s
+        end
+        return parse_regions(self, range, state)
+      end
+    ]]):format(on_stop or ""),
+    { limit or math.huge }
+  )
+end
+
+-- The rows drawn for the window, at the end of the buffer, without the marks of their own text. Those
+-- above the window are drawn too: the first of them is parsed first.
+local function rows_with_marks_of_other_text()
+  local rows = {}
+  local top = child.lua_get([[require("rubric.render").ranges(vim.api.nvim_get_current_buf())]])[1][1]
+  -- The cursor is on the last row, which shows its text as written.
+  for row = top, child.fn.line("$") - 2 do
+    if child.fn.getline(row + 1) ~= "" then
+      local bold = {}
+      for _, mark in ipairs(helpers.marks_on(child, row)) do
+        if mark.hl_group then
+          bold[#bold + 1] = { mark.col, mark.end_col, mark.hl_group }
+        end
+      end
+      if not vim.deep_equal(bold, { { 3, 11, "RubricBold" } }) then
+        rows[#rows + 1] = { row, bold }
+      end
+    end
+  end
+  return rows
+end
+
+-- Where the parse stops, a span is open: one that goes on in another row ends the span there.
+local LONG_TEXT = ("word **bold and [link](x) here** "):rep(200)
+
+T["stopped parse"]["of the window's rows leaves the rows scrolled to their own marks"] = function()
+  open_with_stop({ LONG_TEXT })
+  draw_and_wait()
+  eq(child.lua_get("_G.stopped"), true)
+  child.cmd("normal! G")
+  draw_and_wait()
+  eq(rows_with_marks_of_other_text(), {})
+end
+
+T["stopped parse"]["after a table's timeout leaves the rows scrolled to their own marks"] = function()
+  local rows = { "| " .. LONG_TEXT .. " | b |", "|---|---|" }
+  for index = 3, 300 do
+    rows[index] = "| x | 1 |"
+  end
+  open_with_stop(rows, 200)
+  draw_and_wait()
+  eq(child.lua_get("_G.stopped"), true)
+  child.cmd("normal! G")
+  draw_and_wait()
+  eq(rows_with_marks_of_other_text(), {})
+end
+
+T["stopped parse"]["of a render that another one replaced leaves that one its own marks"] = function()
+  open_with_stop(
+    { LONG_TEXT },
+    nil,
+    [[
+      vim.cmd("normal! G")
+      require("rubric.render").render(vim.api.nvim_get_current_buf(), function()
+        return true
+      end, function()
+        _G.drawn = true
+      end)
+    ]]
+  )
+  draw_and_wait()
+  eq(child.lua_get("_G.stopped"), true)
+  eq(rows_with_marks_of_other_text(), {})
+end
+
+T["stopped parse"]["of a long paragraph goes on at the next draw of the same rows"] = function()
+  -- The first draw finds the inline elements, and stops in the paragraph.
+  open_with_stop({ LONG_TEXT:rep(15) })
+  child.cmd("normal! 3G")
+  draw_and_wait()
+  eq(child.lua_get("_G.stopped"), true)
+  eq(helpers.marks_on(child, 0), {})
+  -- Shorter than the parse of the paragraph takes, longer than any one step of it.
+  child.o.redrawtime = 30
+  local draws = 0
+  while #helpers.marks_on(child, 0) == 0 and draws < 100 do
+    draw_and_wait()
+    draws = draws + 1
+  end
+  eq(#helpers.marks_on(child, 0) > 0, true)
+end
+
+T["stopped parse"]["of the blocks goes on at the next draw"] = function()
+  -- One long block, and few inline elements: only the parse of the blocks takes long.
+  local lines = { "some **bold** text", "", "```" }
+  for index = 4, 100000 do
+    lines[index] = "code"
+  end
+  local path = child.lua_get("vim.fn.tempname() .. '.md'")
+  child.fn.writefile(lines, path)
+  helpers.edit(child, path)
+  child.cmd("Rubric disable")
+  child.o.eventignore = "all"
+  -- Each draw ends after one step of the parse, a few milliseconds.
+  child.o.redrawtime = 1
+  child.lua([[require("rubric.render").forget(vim.api.nvim_get_current_buf())]])
+  child.cmd("normal! 3G")
+  draw_and_wait()
+  eq(helpers.mark_rows(child), {})
+  local draws = 1
+  while #helpers.mark_rows(child) == 0 and draws < 300 do
+    draw_and_wait()
+    draws = draws + 1
+  end
+  eq(#helpers.marks_on(child, 0) > 0, true)
+end
+
 -- 600 rows, each a list item with a link after text long enough for a parse to stop in the middle of
 -- it; Neovim's own highlighting, which parses too, is off.
 local function open_links()
