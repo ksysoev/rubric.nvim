@@ -3,6 +3,8 @@
 <!-- landing: skip -->
 
 [![CI](https://github.com/ksysoev/rubric.nvim/actions/workflows/ci.yml/badge.svg?branch=main&event=push)](https://github.com/ksysoev/rubric.nvim/actions/workflows/ci.yml?query=branch%3Amain)
+[![LuaRocks](https://img.shields.io/luarocks/v/ksysoev/rubric.nvim?logo=lua&color=purple)](https://luarocks.org/modules/ksysoev/rubric.nvim)
+[![Release](https://img.shields.io/github/v/release/ksysoev/rubric.nvim?sort=semver)](https://github.com/ksysoev/rubric.nvim/releases)
 [![Neovim](https://img.shields.io/badge/Neovim-0.11%2B-57A143?logo=neovim&logoColor=white)](https://neovim.io)
 [![License: MIT](https://img.shields.io/github/license/ksysoev/rubric.nvim)](LICENSE)
 
@@ -107,6 +109,12 @@ With `vim.pack`, the plugin manager of Neovim 0.12 and later, in your `init.lua`
 
 ```lua
 vim.pack.add({ "https://github.com/ksysoev/rubric.nvim" })
+```
+
+With [rocks.nvim](https://github.com/lumen-oss/rocks.nvim), from [LuaRocks](https://luarocks.org):
+
+```vim
+:Rocks install rubric.nvim
 ```
 
 Then restart Neovim and run `:checkhealth rubric`.
