@@ -1552,6 +1552,233 @@ T["undo"]["takes back a continuation and its text in one step"] = function()
   eq(helpers.notifications(child), {})
 end
 
+-- Every edit costs time for each syntax tree of the buffer, and again in an undo: so the changes of a
+-- long list are one edit. The writer has its own specs (tests/test_write.lua, tests/test_align.lua).
+T["long list"] = MiniTest.new_set()
+
+-- The items `<n>. item <n>`, numbered from `first`.
+local function items(first, count)
+  local list = {}
+  for number = first, first + count - 1 do
+    list[#list + 1] = ("%d. item %d"):format(number, number)
+  end
+  return list
+end
+
+-- The items as they are after a new one above them: the numbers are one more, the text is the same.
+local function moved_items(first, count)
+  local list = {}
+  for number = first, first + count - 1 do
+    list[#list + 1] = ("%d. item %d"):format(number + 1, number)
+  end
+  return list
+end
+
+local function joined(...)
+  local all = {}
+  for _, list in ipairs({ ... }) do
+    vim.list_extend(all, list)
+  end
+  return all
+end
+
+local function count_edits()
+  child.lua([[
+    _G.edits = 0
+    vim.api.nvim_buf_attach(0, false, { on_bytes = function() _G.edits = _G.edits + 1 end })
+  ]])
+end
+
+-- The number of edits since the last call.
+local function edits()
+  return child.lua("local n = _G.edits; _G.edits = 0; return n")
+end
+
+T["long list"]["is numbered in one edit, also for undo and redo"] = function()
+  local before = items(1, 1000)
+  open(before)
+  count_edits()
+  child.type_keys("o")
+  -- The new line, and the numbers.
+  eq(edits(), 2)
+  eq(cursor(), { 2, 3 })
+  child.type_keys("x", "<Esc>")
+  local after = joined({ "1. item 1", "2. x" }, moved_items(2, 999))
+  eq(lines(), after)
+  edits()
+  child.type_keys("u")
+  eq(edits() <= 3, true)
+  eq(lines(), before)
+  child.type_keys("<C-r>")
+  eq(edits() <= 3, true)
+  eq(lines(), after)
+  eq(helpers.notifications(child), {})
+end
+
+T["long list"]["is numbered in one edit by O and Enter too"] = function()
+  local before = items(1, 60)
+  open(before)
+  count_edits()
+  child.type_keys("O")
+  eq(edits(), 2)
+  child.type_keys("<Esc>")
+  eq(lines(), joined({ "1. " }, moved_items(1, 60)))
+
+  open(before)
+  count_edits()
+  child.type_keys("A", "<CR>")
+  eq(edits(), 2)
+  eq(cursor(), { 2, 3 })
+  child.type_keys("x", "<Esc>")
+  eq(lines(), joined({ "1. item 1", "2. x" }, moved_items(2, 59)))
+  child.type_keys("u")
+  eq(lines(), before)
+end
+
+T["long list"]["with up to 50 changes is numbered line by line"] = function()
+  for _, case in ipairs({ { 51, 50 }, { 52, 1 } }) do
+    local count, expected = case[1], case[2]
+    open(items(1, count))
+    count_edits()
+    child.type_keys("o")
+    eq({ count, edits() }, { count, expected + 1 })
+    child.type_keys("<Esc>")
+    eq(lines(), joined({ "1. item 1", "2. " }, moved_items(2, count - 1)))
+  end
+end
+
+T["long list"]["keeps nested lines in the items, and ends at another list"] = function()
+  local function nested(number, text, indent)
+    local pad = (" "):rep(indent)
+    return { ("%d. item %d"):format(number, text), pad .. "- nested", "", pad .. "text" }
+  end
+  local before, after = { "1. item 1" }, { "1. item 1", "2. " }
+  for number = 2, 99 do
+    vim.list_extend(before, nested(number, number, number < 10 and 3 or 4))
+    -- The lines of the items 9 and 99 follow their text, which moves right.
+    vim.list_extend(after, nested(number + 1, number, number + 1 < 10 and 3 or number + 1 < 100 and 4 or 5))
+  end
+  -- The list ends at the paragraph, at a line of the item that is not indented enough.
+  local rest = joined({ "", "paragraph", "" }, items(1, 3))
+  open(joined(before, rest))
+  count_edits()
+  child.type_keys("o")
+  eq(edits(), 2)
+  child.type_keys("<Esc>")
+  eq(lines(), joined(after, rest))
+
+  -- The scan stops at an item of another list, after a line that ended this one.
+  local quote = vim.tbl_map(function(line)
+    return "> " .. line
+  end, items(1, 60))
+  local moved = vim.tbl_map(function(line)
+    return "> " .. line
+  end, moved_items(2, 59))
+  rest = joined({ "", "paragraph", "" }, { "> 1. other", "> 2. other" })
+  open(joined(quote, rest))
+  count_edits()
+  child.type_keys("o")
+  eq(edits(), 2)
+  child.type_keys("<Esc>")
+  eq(lines(), joined({ "> 1. item 1", "> 2. " }, moved, rest))
+
+  local lazy = { "", "  paragraph", "61. other", "62. other" }
+  open(joined(items(1, 60), lazy))
+  count_edits()
+  child.type_keys("o")
+  eq(edits(), 2)
+  child.type_keys("<Esc>")
+  eq(lines(), joined({ "1. item 1", "2. " }, moved_items(2, 59), lazy))
+end
+
+T["long list"]["is one undo step, and . repeats it"] = function()
+  local before = items(1, 100)
+  open(before)
+  child.type_keys("o", "x", "<Esc>", ".")
+  local twice = { "1. item 1", "2. x", "3. x" }
+  for number = 2, 100 do
+    twice[#twice + 1] = ("%d. item %d"):format(number + 2, number)
+  end
+  eq(lines(), twice)
+  eq(cursor(), { 3, 3 })
+  child.type_keys("u")
+  eq(lines(), joined({ "1. item 1", "2. x" }, moved_items(2, 99)))
+  child.type_keys("u")
+  eq(lines(), before)
+end
+
+T["long list"]["keeps marks, extmarks and signs on their text"] = function()
+  local before = items(1, 100)
+  -- A line that does not change, among the ones that do.
+  table.insert(before, 31, "    nested")
+  open(before)
+  child.lua([[
+    _G.ns = vim.api.nvim_create_namespace("test")
+    local function mark(id, row, col, end_row, end_col)
+      local opts = { id = id, end_row = end_row, end_col = end_col, hl_group = "Error" }
+      vim.api.nvim_buf_set_extmark(0, _G.ns, row, col, opts)
+    end
+    -- "item 9", whose number gets longer; "item 20"; "nested"; from "item 40" to "item" two lines below.
+    mark(1, 8, 3, 8, 9)
+    mark(2, 19, 4, 19, 11)
+    mark(3, 30, 4, 30, 10)
+    mark(4, 40, 4, 42, 8)
+    vim.fn.sign_define("TestSign", { text = "S" })
+    vim.fn.sign_place(5, "", "TestSign", vim.api.nvim_get_current_buf(), { lnum = 20 })
+    vim.api.nvim_buf_set_mark(0, "a", 20, 0, {})
+  ]])
+  local function marked()
+    return child.lua([[
+      local found = {}
+      for _, mark in ipairs(vim.api.nvim_buf_get_extmarks(0, _G.ns, 0, -1, { details = true })) do
+        local text = vim.api.nvim_buf_get_text(0, mark[2], mark[3], mark[4].end_row, mark[4].end_col, {})
+        found[mark[1] ] = { mark[2], table.concat(text, "/") }
+      end
+      return found
+    ]])
+  end
+  local placed = marked()
+  eq(placed, { { 8, "item 9" }, { 19, "item 20" }, { 30, "nested" }, { 40, "item 40/41. item 41/42. item" } })
+  child.type_keys("o", "<Esc>")
+  eq(lines()[10], "10. item 9")
+  eq(marked(), { { 9, "item 9" }, { 20, "item 20" }, { 31, "nested" }, { 41, "item 40/42. item 41/43. item" } })
+  eq(child.lua_get([[vim.fn.sign_getplaced("", { group = "" })[1].signs[1].lnum]]), 21)
+  eq(child.api.nvim_buf_get_mark(0, "a"), { 21, 0 })
+  child.type_keys("u")
+  eq(marked(), placed)
+end
+
+-- With line by line edits Neovim moves the cursors itself: the short list tells where to.
+T["long list"]["keeps the cursors of other windows as a short one does"] = function()
+  local function cursors(count)
+    local before = items(1, count)
+    table.insert(before, 31, "    nested")
+    -- Its number gets shorter.
+    before[25] = "1000. item"
+    local found = {}
+    -- The first and the last digit, the delimiter and the text; in 9, whose number gets longer, too.
+    local places = { { 20, 0 }, { 20, 1 }, { 20, 2 }, { 20, 5 }, { 9, 0 }, { 9, 1 }, { 9, 4 }, { 31, 6 } }
+    for _, at in ipairs(vim.list_extend(places, { { 25, 1 }, { 25, 3 }, { 25, 7 } })) do
+      child.cmd("silent! only")
+      open(before)
+      child.api.nvim_win_set_cursor(0, at)
+      child.cmd("split")
+      child.api.nvim_win_set_cursor(0, { 1, 0 })
+      count_edits()
+      child.type_keys("o")
+      eq(edits(), count > 51 and 2 or count)
+      eq(cursor(), { 2, 3 })
+      child.type_keys("<Esc>")
+      child.cmd("wincmd p")
+      found[#found + 1] = cursor()
+    end
+    return found
+  end
+  local short = cursors(40)
+  eq({ short[4], short[7], short[8] }, { { 21, 5 }, { 10, 5 }, { 32, 6 } })
+  eq(cursors(100), short)
+end
+
 T["dot-repeat"] = MiniTest.new_set()
 
 T["dot-repeat"]["starts a new item again, as the line it is used on asks for"] = function()

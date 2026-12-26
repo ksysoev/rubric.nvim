@@ -384,29 +384,34 @@ end
 
 ---An item whose content may move right.
 ---@class rubric.continue.Move
----@field row integer its row, 0-based
+---@field index integer the index of its line in the lines read
 ---@field old integer the column its content started at
 ---@field new integer the column its content starts at now
 ---@field typed boolean it is the new item: when it is empty, a paragraph is typed next
 
+---Replaces the text between two columns (0-based, in bytes, the second one not included) of the line
+---with the index given.
+---@alias rubric.continue.Replace fun(index: integer, col: integer, end_col: integer, text: string)
+
 ---Read the lines of an item up to its end, and keep them inside it when its content moves right:
 ---indent them by as much. They stay as they are when that changes nothing: with enough
 ---indentation, all are still in the item, and its indented code is still code.
----@param buf integer
+---@param lines string[] lines of the buffer, with the changes made to them so far
 ---@param move rubric.continue.Move
----@param last integer the row to stop at: the lines before it are read up to the end of the item
+---@param last integer the index of the last line to read
 ---@param quote integer the number of `>` around the list
----@return boolean open no line before `last` ends the list of the item. A list item with too little
+---@param replace rubric.continue.Replace
+---@return boolean open no line up to `last` ends the list of the item. A list item with too little
 ---indentation to be in this one (`1. a`, then `  - b`) ends the item only: it is meant as nested
-local function keep_inside(buf, move, last, quote)
-  local row, old, new = move.row, move.old, move.new
-  local lines = vim.api.nvim_buf_get_lines(buf, row, last, false)
-  local own = parse(lines[1])
-  local own_text = own and lines[1]:sub(#own.prefix + (own.digits or 0) + 1 + #own.pad + 1) or ""
+local function keep_inside(lines, move, last, quote, replace)
+  local old, new = move.old, move.new
+  local own_line = lines[move.index]
+  local own = parse(own_line)
+  local own_text = own and own_line:sub(#own.prefix + (own.digits or 0) + 1 + #own.pad + 1) or ""
   local own_item = parse(own_text)
   -- An item in the line of this one (`9. - b`) moves with it, and the lines in it have to follow.
   local moves = own_item ~= nil and own_item.list
-  local inside = {} ---@type { row: integer, col: integer }[]
+  local inside = {} ---@type { index: integer, col: integer }[]
   local fence = fence_run(own_text)
   -- The column of the content of the nested item above.
   local inner = moves and own_item and content_col(parse((" "):rep(old) .. own_text) or own_item, own_item.digits)
@@ -415,7 +420,7 @@ local function keep_inside(buf, move, last, quote)
   -- The indentation of a line that needs no paragraph to go on, and whether the item itself ended.
   local content, ended = old, false
   local open = true
-  for index = 2, #lines do
+  for index = move.index + 1, last do
     local line = lines[index]
     local at = shape(line, quote)
     if at.quote < quote then
@@ -460,7 +465,7 @@ local function keep_inside(buf, move, last, quote)
         end
         if not ended then
           moves = moves or at.indent < new or (code and at.indent - new < 4)
-          inside[#inside + 1] = { row = row + index - 1, col = shift_col(line, at, old, code or fence ~= nil) }
+          inside[#inside + 1] = { index = index, col = shift_col(line, at, old, code or fence ~= nil) }
         end
         if fence then
           local run = text:match("^(" .. fence:sub(1, 1) .. "+)[ \t]*$")
@@ -476,21 +481,19 @@ local function keep_inside(buf, move, last, quote)
   if moves and new > old then
     local shift = (" "):rep(new - old)
     for _, pos in ipairs(inside) do
-      vim.api.nvim_buf_set_text(buf, pos.row, pos.col, pos.row, pos.col, { shift })
+      replace(pos.index, pos.col, pos.col, shift)
     end
   end
   return open
 end
 
----Number the ordered items of the list after row `row` of `buf`, which holds a new ordered item,
----on from its number. Blank lines and the lines in the items (nested items, quotes) are skipped;
----the list ends at any other line, and with the quote around it. The lines in an item whose number
----gets longer stay in it, see keep_inside().
----@param buf integer
----@param row integer 0-based
+---Number the ordered items of a list after a new one, on from its number. Blank lines and the lines
+---in the items (nested items, quotes) are skipped; the list ends at any other line, and with the
+---quote around it. The lines in an item whose number gets longer stay in it, see keep_inside().
+---@param lines string[] the line of the new item and the ones after it, with the changes made so far
 ---@param source rubric.continue.Item the item that the lines after the new one were in
-local function renumber(buf, row, source)
-  local lines = vim.api.nvim_buf_get_lines(buf, row, -1, false)
+---@param replace rubric.continue.Replace
+local function number_items(lines, source, replace)
   local first = parse(lines[1] or "")
   if not first or not first.number then
     return
@@ -499,24 +502,23 @@ local function renumber(buf, row, source)
   -- The item whose lines are being passed.
   ---@type rubric.continue.Move
   local move = {
-    row = row,
+    index = 1,
     old = content_col(source, source.digits),
     new = content_col(first, first.digits, true),
     typed = true,
   }
-  for offset = 2, #lines do
-    local line = lines[offset]
+  for index = 2, #lines do
+    local line = lines[index]
     -- A quote in an item is a line of the item: only the `>` around the list are read.
     local at = shape(line, first.quote)
     if at.pos <= #line and (at.quote ~= first.quote or at.indent <= first.indent) then
-      local item_row = row + offset - 1
       local item = parse(line)
       local sibling = item and item.number and item.quote == first.quote and item.indent == first.indent
       if not item or not sibling or item.delim ~= first.delim then
         -- The lines after one of a paragraph (`text`) may be in the item: keep_inside() finds its end.
         break
       end
-      if not keep_inside(buf, move, item_row, first.quote) then
+      if not keep_inside(lines, move, index - 1, first.quote, replace) then
         -- The list ended above: this item is one of another list.
         return
       end
@@ -525,11 +527,11 @@ local function renumber(buf, row, source)
         -- Only the digits change, so the marks on the rest of the line stay.
         local col = #item.prefix
         local number = numeral(first, expected)
-        vim.api.nvim_buf_set_text(buf, item_row, col, item_row, col + item.digits, { number })
+        replace(index, col, col + digits, number)
         digits = #number
       end
       move = {
-        row = item_row,
+        index = index,
         old = content_col(item, item.digits),
         new = content_col(item, digits),
         typed = false,
@@ -537,7 +539,39 @@ local function renumber(buf, row, source)
       expected = expected + 1
     end
   end
-  keep_inside(buf, move, row + #lines, first.quote)
+  keep_inside(lines, move, #lines, first.quote, replace)
+end
+
+---Number the ordered items of the list after row `row` of `buf`, which holds a new ordered item, see
+---number_items(). The changes are written together: many of them are one edit (lua/rubric/write.lua).
+---@param buf integer
+---@param row integer 0-based
+---@param source rubric.continue.Item the item that the lines after the new one were in
+local function renumber(buf, row, source)
+  local lines = vim.api.nvim_buf_get_lines(buf, row, -1, false)
+  -- In the order of their rows. Each row has one edit: a line in an item is none of the items numbered.
+  ---@type rubric.write.Row[]
+  local changes = {}
+  ---@type table<integer, rubric.write.Edit>
+  local edits = {}
+  number_items(lines, source, function(index, col, end_col, text)
+    local line = lines[index]
+    lines[index] = line:sub(1, col) .. text .. line:sub(end_col + 1)
+    local edit = { col = col, end_col = end_col, text = text }
+    local item_row = row + index - 1
+    edits[item_row] = edit
+    changes[#changes + 1] = { row = item_row, text = lines[index], edits = { edit } }
+  end)
+  -- As Neovim moves a cursor in an edit: after the changed text it stays on its character, on a digit
+  -- it stays at its column, or goes to the last digit when the number gets shorter than that.
+  require("rubric.write").write(buf, { changes }, function(cursor_row, col)
+    local edit = edits[cursor_row]
+    if col >= edit.end_col then
+      return col + #edit.text - (edit.end_col - edit.col)
+    end
+    local text_end_col = edit.col + #edit.text
+    return col > text_end_col and text_end_col - 1 or col
+  end)
 end
 
 ---The item that the list of `item`, on row `row` of `buf`, is nested in: the nearest list item
