@@ -205,6 +205,11 @@ T["vimdoc element"] = MiniTest.new_set({
       { "<p>shows as:</p>" },
     },
     {
+      "tabs, as columns of 8",
+      "\tq\tclose.\n\té\topen.",
+      { '<pre class="text" style="--in:8">q       close.\né       open.</pre>' },
+    },
+    {
       "column block, preformatted with its links",
       "  q        close (|rubric-first|).\n  <CR>     open.",
       {
@@ -278,6 +283,10 @@ end
 T["sections: the CONTENTS label is the title"] = function()
   local text = help({ { "Lua api", "rubric-api", "API." } }):gsub("1%. Lua api", "1. Lua API")
   eq(vimdoc.parse(text).sections[1].title, "Lua API")
+end
+
+T["sections: none takes the start page's name"] = function()
+  eq(vimdoc.parse(help({ { "Index", "rubric-index", "x" } })).sections[1].slug, "index-2.html")
 end
 
 T["encode"] = MiniTest.new_set({

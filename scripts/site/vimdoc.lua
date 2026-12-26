@@ -93,6 +93,19 @@ local function indent_of(s)
   return #s:match("^ *")
 end
 
+---A row with its tabs as spaces, 8 columns each as in help files: the columns are then spaces only.
+---@param line string
+---@return string
+local function expand_tabs(line)
+  while true do
+    local before, after = line:match("^([^\t]*)\t(.*)$")
+    if not before then
+      return line
+    end
+    line = before .. (" "):rep(8 - vim.api.nvim_strwidth(before) % 8) .. after
+  end
+end
+
 -- What an inline element the parser could not close is called in an error.
 local UNCLOSED = {
   codespan = "code span",
@@ -621,7 +634,7 @@ end
 ---@param opts? site.ParseOpts
 ---@return site.Doc
 function M.parse(text, opts)
-  local lines = vim.split(text, "\n", { plain = true })
+  local lines = vim.tbl_map(expand_tabs, vim.split(text, "\n", { plain = true }))
   if lines[#lines] == "" then
     lines[#lines] = nil
   end
@@ -638,7 +651,8 @@ function M.parse(text, opts)
   local doc = { tagline = "", index_tags = {}, index_links = {}, sections = {}, errors = problems }
   -- The CONTENTS entries: a section's tag → its label ("Lua API").
   local labels = {} ---@type table<string, string>
-  local slugs = {} ---@type table<string, boolean>
+  -- index.html is the start page.
+  local slugs = { index = true } ---@type table<string, boolean>
   ---@type site.Builder|nil
   local b
   for r = 0, #lines - 1 do
