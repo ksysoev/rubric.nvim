@@ -1276,6 +1276,32 @@ T["distant windows"]["are drawn when a table that reaches out of one takes too l
   expect_no_errors()
 end
 
+T["distant windows"]["are drawn when one takes too long to parse after a table of the other one"] = function()
+  -- The first parse of inline elements that reaches the last row stops past 'redrawtime', once, in the
+  -- draw of draw_distant_windows().
+  child.o.redrawtime = 500
+  child.lua([[
+    local LanguageTree = require("vim.treesitter.languagetree")
+    local parse_regions = LanguageTree._parse_regions
+    LanguageTree._parse_regions = function(self, range, state)
+      local last = type(range) == "table" and (type(range[1]) == "table" and range[#range] or range)
+      if vim.o.eventignore == "all" and self:lang() == "markdown_inline" and last and last[2] == 700 then
+        LanguageTree._parse_regions = parse_regions
+        _G.stopped = true
+        vim.uv.sleep(vim.o.redrawtime + 100)
+        coroutine.yield(self:trees(), false)
+      end
+      return parse_regions(self, range, state)
+    end
+  ]])
+  local windows = draw_distant_windows(vim.list_extend(long_table(), text_lines(400)))
+  eq(#windows, 2)
+  eq(child.lua_get("_G.stopped"), true)
+  eq(#marks(3) > 0, true)
+  eq(#marks(690) > 0, true)
+  expect_no_errors()
+end
+
 T["options"]["parse only the rows near the window with tables off"] = function()
   child.lua([[
     local LanguageTree = require("vim.treesitter.languagetree")

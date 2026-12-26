@@ -633,8 +633,15 @@ local function parse(parser, ranges, is_wanted, on_parsed)
   local first_tick
   local function run_from(index)
     run(ranges[index], function(err)
-      if err or not is_wanted() then
-        ended(err)
+      if err then
+        -- Later, as in ended(): `on_parsed` may ask for this range again.
+        vim.schedule(function()
+          ended(err)
+        end)
+        return
+      end
+      if not is_wanted() then
+        ended()
         return
       end
       if index == 1 then
