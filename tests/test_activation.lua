@@ -1284,12 +1284,19 @@ T["a rendered buffer wiped without a BufUnload event is detached"] = MiniTest.ne
 
 local wiped = T["a rendered buffer wiped without a BufUnload event is detached"]
 
+-- Neovim 0.13 watches the file of a loaded buffer for 'autoread', with a timer that a wipe without
+-- events leaves open. Off before the file is loaded, so that every timer left is rubric's.
+local function no_file_watcher()
+  child.o.autoread = false
+end
+
 -- Change the text of `buf`, so that a draw is pending. In the call that wipes it: the debounce could
 -- end between two.
 local CHANGE =
   "local buf, changed = ...; if changed then vim.api.nvim_buf_set_lines(buf, 0, 0, false, { '# New' }) end\n"
 
 wiped["by :noautocmd bwipeout!"] = function(changed)
+  no_file_watcher()
   open_headings()
   local buf = child.api.nvim_get_current_buf()
   child.lua(CHANGE .. "vim.cmd('noautocmd bwipeout! ' .. buf)", { buf, changed })
@@ -1336,6 +1343,7 @@ end
 -- No event and no watcher tells of the wipe of a buffer that was unloaded before: it is noticed
 -- when the screen is next drawn.
 wiped["by :noautocmd bwipeout!, after :noautocmd bunload!"] = function(changed)
+  no_file_watcher()
   local buf = hidden_rendered()
   child.lua(CHANGE .. "vim.cmd('noautocmd bunload! ' .. buf)", { buf, changed })
   -- Only unloaded: still rendered, also once the screen was drawn.
