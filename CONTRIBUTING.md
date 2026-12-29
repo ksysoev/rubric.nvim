@@ -22,8 +22,10 @@ mise run test   # the specs
 
 ## Tests
 
-The specs use [mini.test](https://github.com/nvim-mini/mini.test) in headless Neovim. mini.test is not vendored and
-is not a dependency of rubric: `scripts/test.sh` clones it into `.tests/` (git-ignored) on the first run.
+The specs use [mini.test](https://github.com/nvim-mini/mini.test) in headless Neovim, and
+[mermaid-text.lua](https://github.com/ksysoev/mermaid-text.lua), the package rubric draws Mermaid diagrams with. Neither
+is vendored: `scripts/test.sh` clones them into `.tests/` (git-ignored) on the first run. mini.test is not a dependency
+of rubric, mermaid-text.lua is.
 
 ```sh
 mise run test                                # every tests/**/test_*.lua
@@ -40,7 +42,7 @@ A spec file is `tests/test_<topic>.lua` and returns a mini.test set. Each case r
 (the config, registries) starts fresh in every case. `tests/helpers.lua` provides:
 
 - `helpers.new_child()`: a child Neovim (`:h MiniTest-child-neovim`) whose `setup()` restarts it with
-  `tests/minit.lua` (rubric on 'runtimepath', its plugin file loaded), a 12x50 screen, and `vim.notify` replaced by a
+  `tests/minit.lua` (rubric and mermaid-text.lua on 'runtimepath', rubric's plugin file loaded), a 12x50 screen, and `vim.notify` replaced by a
   recorder.
 - `helpers.notifications(child)`: the recorded notifications, `{ msg = ..., level = ... }`, oldest first.
 - `helpers.edit(child, path)`: edit a file with Neovim's own Markdown highlighting off (see Screenshots).
@@ -227,7 +229,7 @@ It needs, besides Neovim and git:
   `$XDG_DATA_HOME/fonts` (by default `~/.local/share/fonts`) on Linux.
 
 A missing one stops the task with its name. The editor of the clips has a config of its own, `demo/init.lua`: this
-checkout of rubric with the `nerd` preset, Tokyo Night, lualine and nvim-web-devicons. `demo/nvim.sh` starts it with its
+checkout of rubric with the `nerd` preset, mermaid-text.lua, Tokyo Night, lualine and nvim-web-devicons. `demo/nvim.sh` starts it with its
 config, data, state and cache directories in `.tests/demo/`, so a render neither reads nor changes your own Neovim
 setup. The plugins' commits and the font's release and checksum are pinned in `demo/deps.sh`.
 
@@ -272,9 +274,19 @@ agree. To bump the pinned Neovim:
 Hint level with the opt-in diagnostic groups on (`.luarc.json`). `.luarc.json` loads the Neovim runtime from
 `$VIMRUNTIME`, which the task takes from the Neovim it uses, so the result follows that Neovim's annotations: CI
 checks with v0.12.6. lua-language-server writes its logs to `.luals/` (git-ignored). `.tests/` is not checked, so
-mini.test's values are untyped in the specs.
+mini.test's values are untyped in the specs. The types of mermaid-text.lua are read from there, as a library: the task
+fetches it first.
 
-### mini.test
+### mini.test and mermaid-text.lua
 
-`scripts/test.sh` pins mini.test to a tag (`MINI_TEST_REF`) and clones it only when `.tests/mini.test` is missing.
-After a bump, run `rm -rf .tests` to fetch the new tag. CI caches `.tests/mini.test`, keyed on `scripts/test.sh`.
+`scripts/deps.sh` pins both to a tag (`MINI_TEST_REF`, `MERMAID_TEXT_REF`) and clones each into `.tests/` when it is not
+there at that tag, so after a bump the next run fetches the new one. CI caches them, keyed on that script.
+
+### The dependency on mermaid-text.lua
+
+Users get the package with rubric through `lazy.lua` in the root, which lazy.nvim reads, and through the rock's
+`dependencies` in `.github/workflows/release.yml` (both jobs). `tests/test_tooling.lua` checks that they ask for the same
+version. There is no upper limit, so a new minor version of the package, which may break its API before 1.0.0, reaches
+rubric's users at once: run the specs with it before it is released. When rubric needs a newer version, raise it in both
+places, in the requirements and the `vim.pack` snippets of the README and the manual, and in the pins of
+`scripts/deps.sh` and `demo/deps.sh`.

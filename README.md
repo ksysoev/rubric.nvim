@@ -26,8 +26,8 @@ in Neovim as `:help rubric`.
 <!-- landing: end -->
 
 rubric renders Markdown in the buffer you edit, not in a preview beside it. It only draws over the text and never
-changes it, and the line under the cursor shows its source. It works as soon as it is installed: no `setup()` call and
-no plugin dependencies.
+changes it, and the line under the cursor shows its source. It works as soon as it is installed, without a `setup()`
+call.
 
 ## Features
 
@@ -40,9 +40,10 @@ Markdown file opens. Move the cursor onto a line to see and edit its source, and
 
 ### Mermaid diagrams
 
-Flowcharts and sequence diagrams in `mermaid` code blocks are drawn as text, with box-drawing characters. rubric parses
-and lays them out itself, in Lua: no external tool and no image protocol. With the cursor in the block you see its
-source, and `:Rubric mermaid` opens the diagram in a window of its own, to scroll, search and yank.
+Flowcharts and sequence diagrams in `mermaid` code blocks are drawn as text, with box-drawing characters, by the package
+[mermaid-text.lua](https://github.com/ksysoev/mermaid-text.lua). It is pure Lua: no external tool and no image protocol.
+With the cursor in the block you see its source, and `:Rubric mermaid` opens the diagram in a window of its own, to
+scroll, search and yank.
 [More in the manual](https://ksysoev.github.io/rubric.nvim/mermaid.html#rubric-mermaid)
 
 <details><summary>Watch the demo</summary>
@@ -89,6 +90,8 @@ source too. Tab and Shift-Tab move between the cells, and Tab in the last cell a
 ## Requirements
 
 - Neovim 0.11 or later, with the `markdown` and `markdown_inline` tree-sitter parsers it ships
+- [mermaid-text.lua](https://github.com/ksysoev/mermaid-text.lua) 0.1.0 or later, which draws the Mermaid diagrams.
+  lazy.nvim and rocks.nvim install it with rubric
 - Optional: a [Nerd Font](https://www.nerdfonts.com) (version 3), for the `nerd` preset, and
   [mini.icons](https://github.com/nvim-mini/mini.icons) or
   [nvim-web-devicons](https://github.com/nvim-tree/nvim-web-devicons), for its language icons
@@ -105,10 +108,18 @@ With [lazy.nvim](https://github.com/folke/lazy.nvim):
 }
 ```
 
+It installs mermaid-text.lua too, as a dependency.
+
 With `vim.pack`, the plugin manager of Neovim 0.12 and later, in your `init.lua`:
 
 ```lua
-vim.pack.add({ "https://github.com/ksysoev/rubric.nvim" })
+vim.pack.add({
+  "https://github.com/ksysoev/rubric.nvim",
+  {
+    src = "https://github.com/ksysoev/mermaid-text.lua",
+    version = vim.version.range(">=0.1.0"),
+  },
+})
 ```
 
 With [rocks.nvim](https://github.com/lumen-oss/rocks.nvim), from [LuaRocks](https://luarocks.org):
@@ -116,6 +127,9 @@ With [rocks.nvim](https://github.com/lumen-oss/rocks.nvim), from [LuaRocks](http
 ```vim
 :Rocks install rubric.nvim
 ```
+
+With another plugin manager, or by hand, install both plugins:
+[Installation](https://ksysoev.github.io/rubric.nvim/installation.html#rubric-installation) in the manual.
 
 Then restart Neovim and run `:checkhealth rubric`.
 

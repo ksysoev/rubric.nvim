@@ -250,7 +250,7 @@ local function check_package()
   if not renderer then
     local advice = err == NOT_INSTALLED
         and {
-          "lazy.nvim installs it with rubric: run `:Lazy sync`, then restart Neovim.",
+          "lazy.nvim: restart Neovim, which installs it with rubric, or run `:Lazy install`.",
           "rocks.nvim: run `:Rocks install mermaid-text.lua`.",
           "vim.pack and others: add https://github.com/ksysoev/mermaid-text.lua next to rubric.nvim.",
           "See :help rubric-installation",
