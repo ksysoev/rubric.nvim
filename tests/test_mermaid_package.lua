@@ -233,6 +233,8 @@ T["types"]["are found after what may stand before the first word"] = function()
     eq({ text, #render(text .. "sequenceDiagram\nA->>B: x") > 0 }, { text, true })
   end
   eq(render("graph LR;A --> B"), AB)
+  -- The directive below does not close the one above.
+  eq(render("%%{ note\ngraph LR\n%%{init: {}}%%\nA --> B"), AB)
 end
 
 T["types"]["leave a text without a first word to the package"] = function()

@@ -143,8 +143,10 @@ local function word_position(text)
   while pos do
     pos = text:match("^%s*()", pos)
     if text:find("^%%%%", pos) then
-      -- A directive that nothing closes is a comment.
-      pos = text:match("^%%%%{.-}%%%%()", pos) or text:match("^[^\n]*()", pos)
+      local directive, after = text:match("^%%%%{(.-)}%%%%()", pos)
+      -- One that nothing closes before the next one starts is a comment.
+      local closed = directive and not directive:find("%%{", 1, true)
+      pos = closed and after or text:match("^[^\n]*()", pos)
     elseif not front_matter and text:find("^%-%-%-[^%S\n]*%f[\n%z]", pos) then
       front_matter = true
       pos = after_front_matter(text, pos)
