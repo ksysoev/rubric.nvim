@@ -20,8 +20,9 @@ lua-language-server = "3.19.2"
 [tasks.typecheck]
 description = "Type check with lua-language-server at Hint level, opt-in groups on (.luarc.json)"
 # .luarc.json loads the Neovim runtime from $VIMRUNTIME, so take it from the nvim the tasks use.
-# Its logs go to .luals/.
+# Its logs go to .luals/. The types of mermaid-text.lua come from .tests/, where scripts/deps.sh fetches it.
 run = """
+scripts/deps.sh || exit 1
 VIMRUNTIME=$(${RUBRIC_NVIM_BIN:-nvim} --clean --headless +'lua io.stdout:write(vim.env.VIMRUNTIME)' +qa) || exit 1
 [ -n "$VIMRUNTIME" ] || { echo "typecheck: could not read VIMRUNTIME from nvim" >&2; exit 1; }
 export VIMRUNTIME

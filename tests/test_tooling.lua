@@ -142,6 +142,15 @@ T["the Release workflow tests the rock it uploads"] = function()
   end
 end
 
+T["the rock and lazy.lua ask for the same mermaid-text.lua"] = function()
+  local version = dofile("lazy.lua").dependencies[1].version
+  local workflow = read(".github/workflows/release.yml")
+  local dependency = "\n          dependencies: |\n            mermaid-text.lua " .. version:gsub("^>=", ">= ") .. "\n"
+  for _, name in ipairs({ "rock", "luarocks" }) do
+    eq({ name, job(workflow, name):find(dependency, 1, true) ~= nil }, { name, true })
+  end
+end
+
 T["CI: a newer push cancels a pull request's run, never one of main"] = function()
   local workflow = read(".github/workflows/ci.yml")
   local concurrency = "\nconcurrency:\n"

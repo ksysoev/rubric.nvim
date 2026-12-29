@@ -1,8 +1,8 @@
 -- Mermaid blocks in a buffer: the diagram in place of the block, the whole block as source under
 -- the cursor, the code block with a hint when the diagram cannot be drawn, the width rule and
 -- the options (lua/rubric/elements/mermaid.lua, and its part of lua/rubric/elements/code.lua,
--- lua/rubric/render.lua and lua/rubric/attach.lua). The parser and the layout have specs of
--- their own (tests/test_mermaid_parser.lua, tests/test_mermaid_layout.lua).
+-- lua/rubric/render.lua and lua/rubric/attach.lua). What stands between
+-- them and the package that draws has specs of its own (tests/test_mermaid_package.lua).
 
 local MiniTest = require("mini.test")
 local helpers = require("tests.helpers")

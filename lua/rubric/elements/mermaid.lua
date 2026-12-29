@@ -1,5 +1,5 @@
 ---@brief Mermaid diagrams. A `mermaid` fenced block whose diagram rubric can draw
---- (lua/rubric/mermaid/) shows as that drawing in place of its source. The drawing is virtual
+--- (lua/rubric/mermaid.lua) shows as that drawing in place of its source. The drawing is virtual
 --- text: each of its rows stands on a line of the block, whose text is hidden; the rows of a
 --- drawing taller than its block are virtual lines below the block's last line, and the lines a
 --- shorter one leaves over (the longest ones) are hidden. So the buffer's text is untouched. With the cursor in the
@@ -35,14 +35,14 @@ end
 
 ---The highlight group of each kind of text in a diagram.
 ---@param config rubric.config.Mermaid
----@return table<rubric.mermaid.canvas.Kind, string>
+---@return table<mermaid_text.canvas.Kind, string>
 function M.groups(config)
   return { node = config.node_highlight, text = config.text_highlight, edge = config.edge_highlight }
 end
 
 ---A row of the diagram as virtual text, each run in the highlight group of its kind.
 ---@param ctx rubric.render.Context
----@param chunks rubric.mermaid.canvas.Chunk[]
+---@param chunks mermaid_text.canvas.Chunk[]
 ---@param before [string, string?][] virtual text before the row
 ---@return [string, string?][]
 local function virtual_row(ctx, chunks, before)
@@ -125,7 +125,7 @@ end
 ---The lines of `block` that show a row of `diagram` each, in the order of the diagram's rows.
 ---@param ctx rubric.render.Context
 ---@param block rubric.elements.code.Block
----@param diagram rubric.mermaid.Diagram
+---@param diagram mermaid_text.Diagram
 ---@param left integer the screen column the block starts at
 ---@return rubric.elements.mermaid.Slot[]
 local function slots_of(ctx, block, diagram, left)
@@ -149,7 +149,7 @@ end
 
 ---Whether the diagram can be drawn in a window that wraps its lines at `limit` screen columns
 ---without a row of it being wrapped.
----@param diagram rubric.mermaid.Diagram
+---@param diagram mermaid_text.Diagram
 ---@param slots rubric.elements.mermaid.Slot[]
 ---@param left integer the screen column the diagram starts at, after the quote bars as drawn
 ---@param limit integer
@@ -171,7 +171,7 @@ end
 ---Place the marks that show `diagram` in place of `block`.
 ---@param ctx rubric.render.Context
 ---@param block rubric.elements.code.Block
----@param diagram rubric.mermaid.Diagram
+---@param diagram mermaid_text.Diagram
 ---@param slots rubric.elements.mermaid.Slot[]
 ---@param before [string, string?][] virtual text before the rows below the block: its indentation and quote bars
 local function place(ctx, block, diagram, slots, before)
