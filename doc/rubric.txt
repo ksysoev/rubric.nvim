@@ -2052,7 +2052,7 @@ Cause and fix, by what the opening line of the block shows when the cursor is
 outside the block:
 • `mermaid: mermaid-text.lua is not installed`: the package that draws the
   diagrams is missing. With lazy.nvim, restart Neovim, which installs it with
-  rubric, or run `:Lazy install`. With rocks.nvim, run
+  rubric. With rocks.nvim, run
   `:Rocks install mermaid-text.lua`. With `vim.pack` or by hand, add it next
   to rubric (|rubric-installation|).
 • `mermaid: cannot load mermaid-text.lua: ...`: the package is there, and

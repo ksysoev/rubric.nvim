@@ -208,6 +208,9 @@ T["types"]["other than flowcharts and sequence diagrams are not drawn"] = functi
     { "%%{init: {\n  'theme': 'dark'\n}}%% classDiagram\n  A <|-- B", "classDiagram" },
     { "---\ntitle: graph\n---\nclassDiagram\n  A <|-- B", "classDiagram" },
     { "---\n---\nclassDiagram\n  A <|-- B", "classDiagram" },
+    { "%% c\n---\ntitle: x\n---\nclassDiagram\n  A <|-- B", "classDiagram" },
+    { "%%{ note\nclassDiagram\n  A <|-- B", "classDiagram" },
+    { "\227\128\128classDiagram\n  A <|-- B", "classDiagram" },
     { "aWordThatIsLongerThanAnyKeyword", "aWordThatIsLongerTha…" },
   }
   for _, case in ipairs(cases) do
@@ -223,6 +226,7 @@ T["types"]["are found after what may stand before the first word"] = function()
     "%% classDiagram\n%%\n",
     "%%{init: {\n  'theme': 'dark'\n}}%%\n",
     "---\nconfig:\n  theme: dark\n---\n",
+    "---\nconfig: |\n  a\n  ---\n  b\n---\n",
   }
   for _, text in ipairs(before) do
     eq({ text, (render(text .. "graph LR\nA --> B")) }, { text, AB })
@@ -289,6 +293,36 @@ T["broken package"]["is one that lacks a module of its own"] = function()
     { err, 1, #err - 1 }
   )
   eq(err:find("\n", 1, true), nil)
+end
+
+T["broken package"]["keeps its error when it is loaded again, and works once it is repaired"] = function()
+  install_broken([[error("half an update", 0)]])
+  for _ = 1, 2 do
+    eq(reason("graph LR\nA --> B"), "cannot load mermaid-text.lua: half an update")
+    child.lua([[vim.opt.runtimepath:append(vim.fn.tempname())]])
+  end
+  child.lua([[vim.opt.runtimepath:prepend(vim.fn.getcwd() .. "/.tests/mermaid-text.lua")]])
+  eq(render("graph LR\nA --> B"), AB)
+end
+
+T["broken package"]["is one whose file is empty"] = function()
+  install_broken("")
+  expect_page("mermaid: cannot load mermaid-text.lua: it returns no module")
+end
+
+T["missing package"]["is looked for again by the health check"] = function()
+  reason("graph LR\nA --> B")
+  -- As lazy.nvim's own loader gives it, with the runtimepath as it was.
+  child.lua([[
+    local root = vim.fn.getcwd() .. "/.tests/mermaid-text.lua/lua/"
+    package.preload["mermaid_text"] = function()
+      vim.opt.runtimepath:append(vim.fn.getcwd() .. "/.tests/mermaid-text.lua")
+      return dofile(root .. "mermaid_text/init.lua")
+    end
+  ]])
+  eq(reason("graph LR\nA --> B"), "mermaid-text.lua is not installed")
+  child.cmd("checkhealth rubric")
+  eq(render("graph LR\nA --> B"), AB)
 end
 
 T["internal error"] = MiniTest.new_set()

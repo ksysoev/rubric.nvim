@@ -67,23 +67,30 @@ local searched, load_err
 ---The package mermaid-text.lua, or nil and why there is none. A `require` that fails searches the
 ---whole runtimepath, which is too slow to repeat on every redraw: it is tried again only when the
 ---places to look in changed. The reason is logged when it is found.
+---@param again? boolean look for it also when the places are the same
 ---@return table|nil renderer its module `mermaid_text`
 ---@return string|nil err
-local function load_package()
+local function load_package(again)
   local loaded = package.loaded["mermaid_text"]
   if type(loaded) == "table" then
     return loaded
   end
   local places = table.concat({ vim.o.runtimepath, package.path, package.cpath }, "\n")
-  if searched == places then
+  if searched == places and not again then
     return nil, load_err
   end
   ---@type boolean, any
   local ok, module = pcall(require, "mermaid_text")
+  if ok and type(module) ~= "table" then
+    -- Such as an empty file, left by an update that was cut off.
+    ok, module = false, "it returns no module"
+  end
   if ok then
     searched, load_err = nil, nil
     return module
   end
+  -- What a failed load leaves there would hide the error of the next try, or a repaired package.
+  package.loaded["mermaid_text"] = nil
   local message = tostring(module)
   -- Only the package itself: one that lacks a module of its own is installed, and broken.
   if message:find("module 'mermaid_text' not found", 1, true) then
@@ -97,36 +104,53 @@ local function load_package()
   return nil, load_err
 end
 
+---The white space the package skips before the first word of a diagram and Lua's `%s` does not find, in
+---UTF-8: U+00A0, U+1680, U+2000 to U+200A, U+2028, U+2029, U+202F, U+205F, U+3000 and U+FEFF.
+local WIDE_BLANKS = {
+  "\194\160",
+  "\225\154\128",
+  "\226\128[\128-\138\168\169\175]",
+  "\226\129\159",
+  "\227\128\128",
+  "\239\187\191",
+}
+
+---The position after the front matter whose opening `---` is at `pos`, or nil when nothing closes it. A
+---`---` that is indented, and not as the opening one, is part of a value of several lines.
+---@param text string
+---@param pos integer
+---@return integer|nil
+local function after_front_matter(text, pos)
+  local indent = text:sub(1, pos - 1):match("[^\n]*$")
+  local from = text:find("\n", pos, true)
+  while from do
+    local before, after = text:match("^\n([^%S\n]*)%-%-%-[^%S\n]*()", from)
+    if (before == "" or before == indent) and text:find("^%f[\n%z]", after) then
+      return after
+    end
+    from = text:find("\n", from + 1, true)
+  end
+end
+
 ---The position in `text` after what may stand before the first word of a diagram: front matter,
----directives and comments. nil when one of them is not closed.
+---directives and comments. nil when the front matter is not closed.
 ---@param text string
 ---@return integer|nil
 local function word_position(text)
+  ---@type integer|nil
   local pos = 1
-  local front_matter = text:match("^%s*%-%-%-[ \t\r]*\n()")
-  if front_matter then
-    -- From the line break before it on: the front matter may be empty.
-    local after = text:match("\n[ \t]*%-%-%-[ \t\r]*\n()", front_matter - 1)
-    if not after then
-      return nil
-    end
-    pos = after
-  end
-  while true do
+  local front_matter = false
+  while pos do
     pos = text:match("^%s*()", pos)
-    ---@type integer|nil
-    local after
-    if text:find("^%%%%{", pos) then
-      after = text:match("}%%%%()", pos)
-    elseif text:find("^%%%%", pos) then
-      after = text:match("^[^\n]*()", pos)
+    if text:find("^%%%%", pos) then
+      -- A directive that nothing closes is a comment.
+      pos = text:match("^%%%%{.-}%%%%()", pos) or text:match("^[^\n]*()", pos)
+    elseif not front_matter and text:find("^%-%-%-[^%S\n]*%f[\n%z]", pos) then
+      front_matter = true
+      pos = after_front_matter(text, pos)
     else
       return pos
     end
-    if not after then
-      return nil
-    end
-    pos = after
   end
 end
 
@@ -136,8 +160,9 @@ end
 ---@param text string
 ---@return string|nil
 local function other_type(text)
-  -- A byte order mark and no-break spaces are white space before the word.
-  text = text:gsub("^\239\187\191", ""):gsub("\194\160", " ")
+  for _, blank in ipairs(WIDE_BLANKS) do
+    text = text:gsub(blank, " ")
+  end
   local pos = word_position(text)
   local name = pos and text:match("^%a[%w%-]*", pos)
   if not name then
@@ -246,11 +271,11 @@ end
 
 ---Report whether the package is there, and the diagram types drawn with it.
 local function check_package()
-  local renderer, err = load_package()
+  local renderer, err = load_package(true)
   if not renderer then
     local advice = err == NOT_INSTALLED
         and {
-          "lazy.nvim: restart Neovim, which installs it with rubric, or run `:Lazy install`.",
+          "lazy.nvim: restart Neovim, which installs it with rubric.",
           "rocks.nvim: run `:Rocks install mermaid-text.lua`.",
           "vim.pack and others: add https://github.com/ksysoev/mermaid-text.lua next to rubric.nvim.",
           "See :help rubric-installation",
