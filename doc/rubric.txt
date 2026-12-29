@@ -741,7 +741,8 @@ stay narrower when their texts are short. When the width is too small for the
 type, the block stays a code block with a reason that tells the width it
 needs, such as
 `mermaid: too large to draw (32 bits in a row need a width of 33)`. Widen the
-window, or open the chart with |:Rubric-mermaid|.
+window, or open the chart with |:Rubric-mermaid|. A chart that needs more than
+80 columns, such as a kanban board with 8 columns, is only drawn there.
 
                                                     *rubric-mermaid-flowchart*
 Flowcharts ~
@@ -2147,8 +2148,8 @@ outside the block:
 • A reason with a width, such as
   `mermaid: too large to draw (needs a width of 19)`: the window leaves a
   chart too little room beside the source of the block. Widen the window,
-  shorten the longest line of the block, use `:set nowrap`, or open the chart
-  with `:Rubric mermaid`.
+  shorten the longest line of the block or use `:set nowrap`. A chart that
+  needs more than 80 columns is only drawn by `:Rubric mermaid`.
 • No reason, at most the label `mermaid`: the diagram does not fit a window
   that wraps its lines. Widen the window, use `:set nowrap`, or open the diagram
   with `:Rubric mermaid`. Or the diagrams are turned off, with

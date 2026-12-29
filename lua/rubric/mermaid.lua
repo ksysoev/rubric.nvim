@@ -10,10 +10,16 @@
 
 local M = {}
 
----What is remembered of a diagram's text at a width: the drawing, or why there is none.
+---A drawing of a diagram's text, or why there is none.
 ---@class rubric.mermaid.Entry
 ---@field diagram? mermaid_text.Diagram
----@field err? string
+---@field err? mermaid_text.Error
+
+---What is remembered of a diagram's text.
+---@class rubric.mermaid.Drawings
+---@field every? rubric.mermaid.Entry the one for every width, when the width makes no difference
+---@field by_width table<integer, rubric.mermaid.Entry> else those for the widths asked for
+---@field logged table<string, true> the reasons in the log: the same one comes back for other widths
 
 ---Drawings remembered before the cache is emptied. An edited diagram is a new text on every
 ---redraw, and a window that is resized a new width, so the cache must not grow with them.
@@ -37,14 +43,11 @@ local MEASURE = {
   width = vim.api.nvim_strwidth,
 }
 
----By the width asked for and the text.
----@type table<string, rubric.mermaid.Entry>
+---By the text.
+---@type table<string, rubric.mermaid.Drawings>
 local cache = {}
+---The number of drawings in it.
 local cached = 0
----The reasons in the log, each with the text it is about: a text is drawn again for another width, and
----its reason is logged once. Emptied with the cache.
----@type table<string, true>
-local logged = {}
 ---What the width of the text in the cached drawings depended on (`util.cell_env()`).
 ---@type string|nil
 local cached_env
@@ -100,19 +103,12 @@ end
 
 ---Forget every drawing.
 local function empty_cache()
-  cache, cached, logged = {}, 0, {}
+  cache, cached = {}, 0
 end
 
----Why `err` of the package leaves the diagram `text` undrawn, for the user; logged.
----@param text string
+---Log why a diagram is not drawn.
 ---@param err mermaid_text.Error
----@return string
-local function reason_of(text, err)
-  local key = err.message .. "\n" .. text
-  if logged[key] then
-    return err.message
-  end
-  logged[key] = true
+local function log_error(err)
   local log = require("rubric.log")
   if err.kind == "internal" then
     log.error("mermaid: %s: %s", err.message, err.detail)
@@ -122,10 +118,9 @@ local function reason_of(text, err)
     width_logged = true
     log.warn("mermaid: %s (see 'ambiwidth' and setcellwidths())", err.message)
   end
-  return err.message
 end
 
----Draw the diagram `text` with `renderer`, without the cache. The reason there is none is logged.
+---Draw the diagram `text` with `renderer`, without the cache.
 ---@param renderer table the module `mermaid_text`
 ---@param text string
 ---@param width integer
@@ -135,21 +130,37 @@ local function build(renderer, text, width)
   ---@type boolean, any, mermaid_text.Error|nil
   local ok, diagram, err = pcall(renderer.render, text, { measure = MEASURE, width = width })
   if not ok then
-    return { err = reason_of(text, { kind = "internal", message = FAILED, detail = tostring(diagram) }) }
+    return { err = { kind = "internal", message = FAILED, detail = tostring(diagram) } }
   end
   if not diagram then
-    err = err or { kind = "internal", message = FAILED, detail = "no diagram and no error" }
-    return { err = reason_of(text, err) }
+    return { err = err or { kind = "internal", message = FAILED, detail = "no diagram and no error" } }
   end
   return { diagram = diagram }
 end
 
----Draw a Mermaid diagram as text. The result is cached by `text` and `width`: a chart, a board or
----another type that fills a width is fitted to it, the others ignore it, and the package does not tell
----which is which. The reason a text cannot be drawn is logged once per text. The cache is dropped when the widths
----of characters change ('ambiwidth', 'emoji', setcellwidths()): a drawing is laid out by them. No
----diagram is drawn while the box-drawing characters are not one screen cell wide, nor without the
----package: each of these reasons is logged once, not for every text.
+---The kinds of errors that are about the text or the characters, whatever the width.
+---@type table<mermaid_text.ErrorKind, true>
+local WIDTHLESS = { unsupported = true, syntax = true, glyph_width = true }
+
+---The drawing of `text` for every width, or nil when the width makes a difference. The package does not
+---tell which types fill a width, only that such a drawing is never wider than asked: so one that is
+---wider than a single column is of a type that ignores the width.
+---@param renderer table the module `mermaid_text`
+---@param text string
+---@return rubric.mermaid.Entry|nil
+local function build_for_every_width(renderer, text)
+  local entry = build(renderer, text, 1)
+  if entry.diagram and entry.diagram.width > 1 or entry.err and WIDTHLESS[entry.err.kind] then
+    return entry
+  end
+end
+
+---Draw a Mermaid diagram as text. The result is cached by `text`, and by `width` too for a chart, a board
+---or another type that fills a width: the others are drawn once for all widths. The reason a text cannot
+---be drawn is logged once per text. The cache is dropped when the widths of characters change
+---('ambiwidth', 'emoji', setcellwidths()): a drawing is laid out by them. No diagram is drawn while the
+---box-drawing characters are not one screen cell wide, nor without the package: each of these reasons is
+---logged once, not for every text.
 ---@param text string the diagram's source, its lines joined by "\n"
 ---@param width integer the screen columns a type that fills a width may take, at least 1
 ---@return mermaid_text.Diagram|nil diagram the same table for the same text and width, while it is cached
@@ -164,20 +175,33 @@ function M.render(text, width)
     empty_cache()
     cached_env = env
   end
-  local key = width .. "\n" .. text
-  local entry = cache[key]
+  ---@type rubric.mermaid.Drawings|nil
+  local drawings = cache[text]
+  local entry = drawings and (drawings.every or drawings.by_width[width])
   if entry then
     stats.hits = stats.hits + 1
   else
     stats.misses = stats.misses + 1
     if cached >= M.CACHE_SIZE then
       empty_cache()
+      drawings = nil
     end
-    entry = build(renderer, text, width)
-    cache[key] = entry
+    if not drawings then
+      drawings = { every = build_for_every_width(renderer, text), by_width = {}, logged = {} }
+      cache[text] = drawings
+    end
+    entry = drawings.every
+    if not entry then
+      entry = build(renderer, text, width)
+      drawings.by_width[width] = entry
+    end
     cached = cached + 1
+    if entry.err and not drawings.logged[entry.err.message] then
+      drawings.logged[entry.err.message] = true
+      log_error(entry.err)
+    end
   end
-  return entry.diagram, entry.err
+  return entry.diagram, entry.err and entry.err.message
 end
 
 ---How often `render()` found its drawing in the cache, and how often it did not, since `reset()`.

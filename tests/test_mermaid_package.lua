@@ -160,6 +160,22 @@ T["cache"]["keeps a diagram for each width asked for"] = function()
   eq(stats(), { hits = 2, misses = 2 })
 end
 
+T["cache"]["keeps one drawing for all widths of a type that ignores the width"] = function()
+  for _, width in ipairs({ 1, 40, 80, 200 }) do
+    eq(render("graph LR\nA --> B", width), AB)
+  end
+  eq(stats(), { hits = 3, misses = 1 })
+end
+
+T["cache"]["draws a chart whose drawing fails in one column only"] = function()
+  fake([[
+    if opts.width == 1 then return nil, { kind = "internal", message = "bug", detail = "bug" } end
+    return { lines = { text }, chunks = { { { text } } }, width = #text, height = 1 }
+  ]])
+  eq(render("chart"), { "chart" })
+  eq(log(), {})
+end
+
 T["cache"]["draws again when the widths of characters change"] = function()
   local source = "graph LR\nA[☕] --> B"
   eq(render(source)[1], "┌────┐   ┌───┐")
@@ -191,9 +207,9 @@ T["log"]["has the reason a text is not drawn once"] = function()
   eq(reason("graph TD\nA ~~~ B"), err)
   eq(stats(), { hits = 1, misses = 1 })
   eq(log(), { { "WARN", "mermaid: " .. err } })
-  -- Tried again for another width, not logged again.
+  -- Nor for another width.
   eq(reason("graph TD\nA ~~~ B", 40), err)
-  eq(stats(), { hits = 1, misses = 2 })
+  eq(stats(), { hits = 2, misses = 1 })
   eq(#log(), 1)
   reason("graph TD\nA ~~~ C")
   eq(#log(), 2)
