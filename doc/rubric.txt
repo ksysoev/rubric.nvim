@@ -1976,10 +1976,10 @@ keymaps ~
 
     The window is as large as the diagram, or nearly as the editor when that
     is smaller. A chart is drawn as wide as the editor allows
-    (|rubric-mermaid-width|). Its border is that of 'winborder', or a rounded one when that
-    is empty. It shows the diagram as it is when the command runs: run it
-    again after a change of the source. A block in a list or a block quote
-    opens without the indentation and the quote bars around it.
+    (|rubric-mermaid-width|). The border is that of 'winborder', or a rounded
+    one when that is empty. It shows the diagram as it is when the command
+    runs: run it again after a change of the source. A block in a list or a
+    block quote opens without the indentation and the quote bars around it.
 
     It works in any buffer, rendered or not, and with
     `mermaid.enabled = false`. It reports an error when there is no Mermaid
@@ -2145,10 +2145,10 @@ outside the block:
   `mermaid: needs single-width box characters`, set 'ambiwidth' to "single",
   or remove the |setcellwidths()| call that widens these characters.
 • A reason with a width, such as
-  `mermaid: too large to draw (needs a width of 19)`: the window leaves a chart
-  too little room beside the source of the block. Widen the window, shorten the
-  longest line of the block, use `:set nowrap`, or open the chart with
-  `:Rubric mermaid`.
+  `mermaid: too large to draw (needs a width of 19)`: the window leaves a
+  chart too little room beside the source of the block. Widen the window,
+  shorten the longest line of the block, use `:set nowrap`, or open the chart
+  with `:Rubric mermaid`.
 • No reason, at most the label `mermaid`: the diagram does not fit a window
   that wraps its lines. Widen the window, use `:set nowrap`, or open the diagram
   with `:Rubric mermaid`. Or the diagrams are turned off, with
