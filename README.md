@@ -40,8 +40,11 @@ Markdown file opens. Move the cursor onto a line to see and edit its source, and
 
 ### Mermaid diagrams
 
-Flowcharts and sequence diagrams in `mermaid` code blocks are drawn as text, with box-drawing characters, by the package
-[mermaid-text.lua](https://github.com/ksysoev/mermaid-text.lua). It is pure Lua: no external tool and no image protocol.
+Diagrams in `mermaid` code blocks are drawn as text, with box-drawing characters: flowcharts, sequence, class, state and
+ER diagrams, gantt and pie charts, mindmaps, git graphs and
+[every other type of Mermaid](https://ksysoev.github.io/rubric.nvim/mermaid.html#rubric-mermaid-types). The package
+[mermaid-text.lua](https://github.com/ksysoev/mermaid-text.lua) draws them, in pure Lua: no external tool and no image
+protocol.
 With the cursor in the block you see its source, and `:Rubric mermaid` opens the diagram in a window of its own, to
 scroll, search and yank.
 [More in the manual](https://ksysoev.github.io/rubric.nvim/mermaid.html#rubric-mermaid)

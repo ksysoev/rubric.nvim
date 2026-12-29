@@ -1,8 +1,8 @@
 Other type
 
 ```mermaid
-classDiagram
-  Animal <|-- Duck
+flowchart-elk TD
+  A --> B
 ```
 
 Invisible link

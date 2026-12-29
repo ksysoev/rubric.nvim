@@ -1,33 +1,28 @@
 ---@brief Mermaid diagrams as text, drawn by the package mermaid-text.lua: the source of a diagram in,
 --- the lines of a Unicode drawing out. The package parses, lays out and draws; this module is what
 --- it leaves to an editor. `render()` measures text as Neovim shows it, remembers each result until
---- the text or the widths of characters change, and logs why a diagram is not drawn. rubric draws
---- the types in TYPES; any other one stays a code block with a short reason. So does every diagram
---- when the package is not installed, or cannot be loaded: nothing here throws then.
+--- the text, the width asked for or the widths of characters change, and logs why a diagram is not
+--- drawn. Which types there are is up to the package: rubric has no list of them. A diagram it does not
+--- draw stays a code block with its reason. So does every diagram when the package is not installed, or
+--- cannot be loaded: nothing here throws then.
 --- Nothing here touches a buffer: lua/rubric/elements/mermaid.lua shows the drawing. See
 --- |rubric-mermaid|.
 
 local M = {}
 
----A diagram type rubric draws.
----@class rubric.mermaid.Type
----@field name string
----@field keywords string[] the words a diagram of the type starts with
-
----What is remembered of a diagram's text: the drawing, or why there is none.
+---A drawing of a diagram's text, or why there is none.
 ---@class rubric.mermaid.Entry
 ---@field diagram? mermaid_text.Diagram
----@field err? string
+---@field err? mermaid_text.Error
 
----The diagram types rubric draws.
----@type rubric.mermaid.Type[]
-M.TYPES = {
-  { name = "flowchart", keywords = { "flowchart", "graph" } },
-  { name = "sequence", keywords = { "sequenceDiagram" } },
-}
+---What is remembered of a diagram's text.
+---@class rubric.mermaid.Drawings
+---@field every? rubric.mermaid.Entry the one for every width, when the width makes no difference
+---@field by_width table<integer, rubric.mermaid.Entry> else those for the widths asked for
+---@field logged table<string, true> the reasons in the log: the same one comes back for other widths
 
----Texts remembered before the cache is emptied. An edited diagram is a new text on every
----redraw, so the cache must not grow with them.
+---Drawings remembered before the cache is emptied. An edited diagram is a new text on every
+---redraw, and a window that is resized a new width, so the cache must not grow with them.
 M.CACHE_SIZE = 64
 
 ---Why nothing is drawn without the package.
@@ -36,8 +31,8 @@ local NOT_INSTALLED = "mermaid-text.lua is not installed"
 ---The reason for a diagram that is not drawn because of a bug, not of what is in it.
 local FAILED = "cannot draw the diagram"
 
----The longest word quoted in a reason, in characters.
-local QUOTE_LENGTH = 20
+---The longest line of the list of diagram types in the health check, in characters.
+local LIST_WIDTH = 72
 
 ---How the package measures text: as Neovim shows it.
 ---@type mermaid_text.Measure
@@ -48,8 +43,10 @@ local MEASURE = {
   width = vim.api.nvim_strwidth,
 }
 
----@type table<string, rubric.mermaid.Entry>
+---By the text.
+---@type table<string, rubric.mermaid.Drawings>
 local cache = {}
+---The number of drawings in it.
 local cached = 0
 ---What the width of the text in the cached drawings depended on (`util.cell_env()`).
 ---@type string|nil
@@ -104,96 +101,14 @@ local function load_package(again)
   return nil, load_err
 end
 
----The white space the package skips before the first word of a diagram and Lua's `%s` does not find, in
----UTF-8: U+00A0, U+1680, U+2000 to U+200A, U+2028, U+2029, U+202F, U+205F, U+3000 and U+FEFF.
-local WIDE_BLANKS = {
-  "\194\160",
-  "\225\154\128",
-  "\226\128[\128-\138\168\169\175]",
-  "\226\129\159",
-  "\227\128\128",
-  "\239\187\191",
-}
-
----The position after the front matter whose opening `---` is at `pos`, or nil when nothing closes it. A
----`---` that is indented, and not as the opening one, is part of a value of several lines.
----@param text string
----@param pos integer
----@return integer|nil
-local function after_front_matter(text, pos)
-  local indent = text:sub(1, pos - 1):match("[^\n]*$")
-  local from = text:find("\n", pos, true)
-  while from do
-    local before, after = text:match("^\n([^%S\n]*)%-%-%-[^%S\n]*()", from)
-    if (before == "" or before == indent) and text:find("^%f[\n%z]", after) then
-      return after
-    end
-    from = text:find("\n", from + 1, true)
-  end
+---Forget every drawing.
+local function empty_cache()
+  cache, cached = {}, 0
 end
 
----The position in `text` after what may stand before the first word of a diagram: front matter,
----directives and comments. nil when the front matter is not closed.
----@param text string
----@return integer|nil
-local function word_position(text)
-  ---@type integer|nil
-  local pos = 1
-  local front_matter = false
-  while pos do
-    pos = text:match("^%s*()", pos)
-    if text:find("^%%%%", pos) then
-      local directive, after = text:match("^%%%%{(.-)}%%%%()", pos)
-      -- One that nothing closes before the next one starts is a comment.
-      local closed = directive and not directive:find("%%{", 1, true)
-      pos = closed and after or text:match("^[^\n]*()", pos)
-    elseif not front_matter and text:find("^%-%-%-[^%S\n]*%f[\n%z]", pos) then
-      front_matter = true
-      pos = after_front_matter(text, pos)
-    else
-      return pos
-    end
-  end
-end
-
----The word `text` starts with when it names a type rubric does not draw. nil also when no word is
----found: the package then says what is wrong with the text. The package does not tell the type of
----a diagram.
----@param text string
----@return string|nil
-local function other_type(text)
-  for _, blank in ipairs(WIDE_BLANKS) do
-    text = text:gsub(blank, " ")
-  end
-  local pos = word_position(text)
-  local name = pos and text:match("^%a[%w%-]*", pos)
-  if not name then
-    return nil
-  end
-  -- The package reads each keyword with `-beta` after it too.
-  name = name:gsub("%-beta$", "")
-  for _, kind in ipairs(M.TYPES) do
-    if vim.tbl_contains(kind.keywords, name) then
-      return nil
-    end
-  end
-  return text:match("^[^%s;]+", pos)
-end
-
----`word`, cut to the longest one a reason quotes.
----@param word string
----@return string
-local function clip(word)
-  if vim.fn.strchars(word) <= QUOTE_LENGTH then
-    return word
-  end
-  return vim.fn.strcharpart(word, 0, QUOTE_LENGTH) .. "…"
-end
-
----Why `err` of the package leaves a diagram undrawn, for the user; logged.
+---Log why a diagram is not drawn.
 ---@param err mermaid_text.Error
----@return string
-local function reason_of(err)
+local function log_error(err)
   local log = require("rubric.log")
   if err.kind == "internal" then
     log.error("mermaid: %s: %s", err.message, err.detail)
@@ -203,63 +118,93 @@ local function reason_of(err)
     width_logged = true
     log.warn("mermaid: %s (see 'ambiwidth' and setcellwidths())", err.message)
   end
-  return err.message
 end
 
----Draw the diagram `text` with `renderer`, without the cache. The reason there is none is logged.
+---Draw the diagram `text` with `renderer`, without the cache.
 ---@param renderer table the module `mermaid_text`
 ---@param text string
+---@param width integer
 ---@return rubric.mermaid.Entry
-local function build(renderer, text)
-  local word = other_type(text)
-  if word then
-    return { err = reason_of({ kind = "unsupported", message = ('"%s" is not supported'):format(clip(word)) }) }
-  end
+local function build(renderer, text, width)
   -- The package throws only on options it does not take, as a later version may do with these.
   ---@type boolean, any, mermaid_text.Error|nil
-  local ok, diagram, err = pcall(renderer.render, text, { measure = MEASURE })
+  local ok, diagram, err = pcall(renderer.render, text, { measure = MEASURE, width = width })
   if not ok then
-    return { err = reason_of({ kind = "internal", message = FAILED, detail = tostring(diagram) }) }
+    return { err = { kind = "internal", message = FAILED, detail = tostring(diagram) } }
   end
   if not diagram then
-    return { err = reason_of(err or { kind = "internal", message = FAILED, detail = "no diagram and no error" }) }
+    return { err = err or { kind = "internal", message = FAILED, detail = "no diagram and no error" } }
   end
   return { diagram = diagram }
 end
 
----Draw a Mermaid diagram as text. The result is cached by `text`; the reason a text cannot be
----drawn is logged when it enters the cache, so once per text. The cache is dropped when the widths
----of characters change ('ambiwidth', 'emoji', setcellwidths()): a drawing is laid out by them. No
----diagram is drawn while the box-drawing characters are not one screen cell wide, nor without the
----package: each of these reasons is logged once, not for every text.
+---The kinds of errors that are about the text or the characters, whatever the width.
+---@type table<mermaid_text.ErrorKind, true>
+local WIDTHLESS = { unsupported = true, syntax = true, glyph_width = true }
+
+---The drawing of `text` for every width, or nil when the width makes a difference. The package does not
+---tell which types fill a width, only that such a drawing is never wider than asked: so one that is
+---wider than a single column is of a type that ignores the width.
+---@param renderer table the module `mermaid_text`
+---@param text string
+---@return rubric.mermaid.Entry|nil
+local function build_for_every_width(renderer, text)
+  local entry = build(renderer, text, 1)
+  if entry.diagram and entry.diagram.width > 1 or entry.err and WIDTHLESS[entry.err.kind] then
+    return entry
+  end
+end
+
+---Draw a Mermaid diagram as text. The result is cached by `text`, and by `width` too for a chart, a board
+---or another type that fills a width: the others are drawn once for all widths. The reason a text cannot
+---be drawn is logged once per text. The cache is dropped when the widths of characters change
+---('ambiwidth', 'emoji', setcellwidths()): a drawing is laid out by them. No diagram is drawn while the
+---box-drawing characters are not one screen cell wide, nor without the package: each of these reasons is
+---logged once, not for every text.
 ---@param text string the diagram's source, its lines joined by "\n"
----@return mermaid_text.Diagram|nil diagram the same table for the same text, while it is cached
+---@param width integer the screen columns a type that fills a width may take, at least 1
+---@return mermaid_text.Diagram|nil diagram the same table for the same text and width, while it is cached
 ---@return string|nil err a short reason when there is no diagram
-function M.render(text)
+function M.render(text, width)
   local renderer, load_error = load_package()
   if not renderer then
     return nil, load_error
   end
   local env = require("rubric.util").cell_env()
   if env ~= cached_env then
-    cache, cached, cached_env = {}, 0, env
+    empty_cache()
+    cached_env = env
   end
-  local entry = cache[text]
+  ---@type rubric.mermaid.Drawings|nil
+  local drawings = cache[text]
+  local entry = drawings and (drawings.every or drawings.by_width[width])
   if entry then
     stats.hits = stats.hits + 1
   else
     stats.misses = stats.misses + 1
     if cached >= M.CACHE_SIZE then
-      cache, cached = {}, 0
+      empty_cache()
+      drawings = nil
     end
-    entry = build(renderer, text)
-    cache[text] = entry
+    if not drawings then
+      drawings = { every = build_for_every_width(renderer, text), by_width = {}, logged = {} }
+      cache[text] = drawings
+    end
+    entry = drawings.every
+    if not entry then
+      entry = build(renderer, text, width)
+      drawings.by_width[width] = entry
+    end
     cached = cached + 1
+    if entry.err and not drawings.logged[entry.err.message] then
+      drawings.logged[entry.err.message] = true
+      log_error(entry.err)
+    end
   end
-  return entry.diagram, entry.err
+  return entry.diagram, entry.err and entry.err.message
 end
 
----How often `render()` found its text in the cache, and how often it did not, since `reset()`.
+---How often `render()` found its drawing in the cache, and how often it did not, since `reset()`.
 ---@return { hits: integer, misses: integer }
 function M.stats()
   return { hits = stats.hits, misses = stats.misses }
@@ -267,11 +212,29 @@ end
 
 ---Forget every cached diagram and the counts of `stats()`.
 function M.reset()
-  cache, cached = {}, 0
+  empty_cache()
   stats = { hits = 0, misses = 0 }
 end
 
----Report whether the package is there, and the diagram types drawn with it.
+---`words` as lines of at most LIST_WIDTH characters, separated by commas.
+---@param words string[]
+---@return string[]
+local function wrapped_list(words)
+  ---@type string[]
+  local lines = {}
+  for index, word in ipairs(words) do
+    local item = index < #words and word .. "," or word
+    local line = lines[#lines]
+    if line and #line + 1 + #item <= LIST_WIDTH then
+      lines[#lines] = line .. " " .. item
+    else
+      lines[#lines + 1] = item
+    end
+  end
+  return lines
+end
+
+---Report whether the package is there, and the diagram types it draws.
 local function check_package()
   local renderer, err = load_package(true)
   if not renderer then
@@ -287,11 +250,16 @@ local function check_package()
     return
   end
   vim.health.ok("mermaid-text.lua found")
-  local types = {}
-  for index, kind in ipairs(M.TYPES) do
-    types[index] = ("%s (%s)"):format(kind.name, table.concat(kind.keywords, ", "))
+  ---@type string[]
+  local names = {}
+  -- Not a part of the package's documented API: a later version may do without the list.
+  for _, kind in ipairs(type(renderer.TYPES) == "table" and renderer.TYPES or {}) do
+    names[#names + 1] = kind.name
   end
-  vim.health.info("supported diagram types: " .. table.concat(types, "; "))
+  if #names > 0 then
+    table.sort(names)
+    vim.health.info(("%d diagram types:\n%s"):format(#names, table.concat(wrapped_list(names), "\n")))
+  end
 end
 
 ---The Mermaid section of :checkhealth rubric.

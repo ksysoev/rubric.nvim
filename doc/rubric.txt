@@ -30,10 +30,9 @@ blocks.
 
 This plugin is in early development, so expect breaking changes. It renders
 headings, lists, checkboxes, block quotes, callouts, horizontal rules, code
-blocks, simple Mermaid flowcharts and sequence diagrams, tables, emphasis,
-inline code, links and images so far. It also has keys that edit Markdown:
-they toggle checkboxes, continue lists and move through tables
-(|rubric-editing|).
+blocks, Mermaid diagrams, tables, emphasis, inline code, links and images so
+far. It also has keys that edit Markdown: they toggle checkboxes, continue
+lists and move through tables (|rubric-editing|).
 
 New to rubric? Install it (|rubric-installation|), then follow
 |rubric-getting-started|. When something does not look or work as described,
@@ -642,12 +641,13 @@ leaves tables as text: |rubric-config-tables|.
 ==============================================================================
 7. MERMAID DIAGRAMS                                           *rubric-mermaid*
 
-A fenced code block whose language is `mermaid` (in any case) and that holds
-a simple flowchart or a sequence diagram is drawn as a text diagram in place
-of the block: boxes, lines and arrowheads made of box-drawing characters. The
-package mermaid-text.lua (https://github.com/ksysoev/mermaid-text.lua) draws
-it, in Lua: no external tool and no image protocol is used. Install it next to
-rubric (|rubric-installation|). This block: >markdown
+A fenced code block whose language is `mermaid` (in any case) is drawn as a
+text diagram in place of the block: boxes, lines and arrowheads made of
+box-drawing characters. The package mermaid-text.lua
+(https://github.com/ksysoev/mermaid-text.lua) draws it, in Lua: no external
+tool and no image protocol is used. Install it next to rubric
+(|rubric-installation|). It draws flowcharts, sequence diagrams and every
+other type of Mermaid (|rubric-mermaid-types|). This block: >markdown
     ```mermaid
     flowchart TD
       A[Start] --> B[Left]
@@ -670,6 +670,81 @@ shows as: >
           │ End │
           └─────┘
 <
+                                                        *rubric-mermaid-types*
+Diagram types ~
+rubric draws every diagram type that the installed mermaid-text.lua draws, and
+`:checkhealth rubric` lists them. Version 0.1.0 has these, by the word the
+diagram starts with:
+
+  Boxes and lines ~
+  `flowchart`, `graph`         flowchart (|rubric-mermaid-flowchart|)
+  `stateDiagram-v2`          state diagram
+  `classDiagram`             class diagram
+  `erDiagram`                entity relationship (ER) diagram
+  `requirementDiagram`       requirement diagram
+  `C4Context` and others     C4 diagram
+  `usecase`                  use case diagram
+  `swimlane`                 flowchart in lanes
+  `agentflow`                agentflow diagram
+  `architecture`             architecture diagram
+  `block`                    block diagram
+
+  Messages ~
+  `sequenceDiagram`          sequence diagram (|rubric-mermaid-sequence|)
+  `zenuml`                   ZenUML sequence diagram
+
+  Trees, lists and lanes ~
+  `mindmap`                  mindmap
+  `treeView`                 tree, like a listing of folders
+  `kanban`                   kanban board *
+  `timeline`                 timeline *
+  `journey`                  user journey *
+  `gitGraph`                 git graph
+  `packet`                   packet diagram *
+  `ishikawa`                 Ishikawa (fishbone) diagram
+  `json`, `yaml`               data as a tree
+  `eventmodeling`            event model *
+  `cynefin`                  cynefin framework *
+  `railroad` and others      railroad diagram of a grammar
+
+  Charts ~
+  `gantt`                    gantt chart *
+  `pie`                      pie chart, as bars *
+  `xychart`                  bar and line chart *
+  `quadrantChart`            quadrant chart *
+  `radar`                    radar chart, as bars *
+  `treemap`                  treemap *
+  `wardley`                  Wardley map *
+  `venn`                     Venn diagram, as a list *
+  `sankey`                   sankey diagram, as a list *
+
+A type with a `*` fills a width (|rubric-mermaid-width|). The package's
+support matrix has all the words, and tells for each type how it is drawn and
+which of its syntax is not:
+https://github.com/ksysoev/mermaid-text.lua/blob/main/docs/support.md
+
+                                                        *rubric-mermaid-width*
+Width of charts ~
+Most diagrams are as wide as what is in them. The types with a `*` in
+|rubric-mermaid-types| are fitted to a width instead, which rubric chooses:
+• In place, in a window that wraps its lines: the columns that the longest
+  source line of the block leaves free, at most 80. The indentation and the
+  quote bars before the block count as a part of its lines. A chart is not as
+  wide as the window, because Neovim wraps a line by all of its text, the
+  hidden source included (|rubric-mermaid-wide|): short source lines leave
+  more room for it.
+• In place, with 'nowrap': 80 columns.
+• In the window of |:Rubric-mermaid|: the width of the editor, less the
+  window's border. A chart is at most 700 columns wide.
+A chart is drawn again when the window leaves it another width. Some types
+stay narrower when their texts are short. When the width is too small for the
+type, the block stays a code block with a reason that tells the width it
+needs, such as
+`mermaid: too large to draw (32 bits in a row need a width of 33)`. Widen the
+window, or open the chart with |:Rubric-mermaid|. A chart that needs more than
+80 columns, such as a kanban board with 8 columns, is only drawn there, in an
+editor that is wide enough for it.
+
                                                     *rubric-mermaid-flowchart*
 Flowcharts ~
 Supported in a flowchart so far:
@@ -973,16 +1048,18 @@ Without the package that draws them, that goes for all diagrams, with the
 reason `mermaid: mermaid-text.lua is not installed`
 (|rubric-troubleshooting-mermaid|).
 
-Otherwise it goes for other diagram types
-(`mermaid: "classDiagram" is not supported`), a block that does not parse, and
-flowchart syntax that is not supported yet: a `direction` outside of any
-subgraph, other node shapes (`A>Text]`, `A[/Text/]`, `A[\Text\]`,
-`A(((Text)))`, `A(-Text-)`, `A@{ shape: ... }`), invisible links (`~~~`), edge
-ids (`e1@-->`), a link with a head only at its start (`A <-- B`), markdown
-strings (quoted text in backticks), a text with a line break in it (write
-`<br>`), a blank text, a link from a subgraph to itself or to a node or a
-subgraph inside it, an empty subgraph, one without a name, and two of one
-name.
+Otherwise it goes for a diagram type the package does not know
+(`mermaid: "flowchart-elk" is not supported`), a block that does not parse,
+and the syntax of each type that is not drawn yet, which the package's support
+matrix lists (|rubric-mermaid-types|).
+
+In a flowchart, that goes for a `direction` outside of any subgraph, other
+node shapes (`A>Text]`, `A[/Text/]`, `A[\Text\]`, `A(((Text)))`, `A(-Text-)`,
+`A@{ shape: ... }`), invisible links (`~~~`), edge ids (`e1@-->`), a link with
+a head only at its start (`A <-- B`), markdown strings (quoted text in
+backticks), a text with a line break in it (write `<br>`), a blank text, a
+link from a subgraph to itself or to a node or a subgraph inside it, an empty
+subgraph, one without a name, and two of one name.
 A link to or from a subgraph whose other end can only be beside the frame is
 not drawn either, as its line would not reach the frame from outside: with
 `a --> x --> b` and `a`, `b` in `S`, `x --> S` gives the reason
@@ -999,18 +1076,19 @@ a block is left as text.
 
                                                          *rubric-mermaid-wide*
 Diagrams wider than the window ~
-A diagram wider than a window that wraps its lines would be torn apart, so
-it stays a code block there, without a reason. Neovim wraps a line by all of
-its text, hidden text included: so each row of the diagram must fit the
-window together with the source line it stands on, and a diagram narrower
-than the window may stay a code block too when the lines of its source are
-long. In a window with 'nowrap' it is drawn whatever its width, and scrolls
-sideways with the text. With 'list' and an `eol` in 'listchars', a line
-needs one more column, for the cell at its end. The windows of the current
-tab page count. This is decided again when a window is resized or entered
-and when 'wrap' or an option that takes columns from the text is set
-('number', 'relativenumber', 'numberwidth', 'signcolumn', 'foldcolumn',
-'statuscolumn', 'list', 'listchars').
+Charts and the other types that fill a width are fitted to the window
+(|rubric-mermaid-width|). Any other diagram that is wider than a window that
+wraps its lines would be torn apart, so it stays a code block there, without a
+reason. Neovim wraps a line by all of its text, hidden text included: so each
+row of the diagram must fit the window together with the source line it stands
+on, and a diagram narrower than the window may stay a code block too when the
+lines of its source are long. In a window with 'nowrap' it is drawn whatever
+its width, and scrolls sideways with the text. With 'list' and an `eol` in
+'listchars', a line needs one more column, for the cell at its end. The
+windows of the current tab page count. This is decided again when a window is
+resized or entered and when 'wrap' or an option that takes columns from the
+text is set ('number', 'relativenumber', 'numberwidth', 'signcolumn',
+'foldcolumn', 'statuscolumn', 'list', 'listchars').
 
                                                        *rubric-mermaid-window*
 Seeing all of a large diagram ~
@@ -1068,10 +1146,11 @@ A sequence diagram is not drawn with:
 • a drawing more than 700 columns wide:
   `mermaid: too large to draw (900 columns)`. No other limit counts the
   length of a text.
+The other types have limits of the same kind, the package's own defaults:
+https://github.com/ksysoev/mermaid-text.lua#limits
 
 Drawing is immediate, and a drawn diagram is kept until the text of its
-block changes. See |rubric-config-mermaid|; `:checkhealth rubric` lists the
-supported diagram types.
+block or the width it is fitted to changes. See |rubric-config-mermaid|.
 
 ==============================================================================
 8. EDITING                                                    *rubric-editing*
@@ -1898,10 +1977,11 @@ keymaps ~
     and goes back to the source; the buffer is then wiped.
 
     The window is as large as the diagram, or nearly as the editor when that
-    is smaller. Its border is that of 'winborder', or a rounded one when that
-    is empty. It shows the diagram as it is when the command runs: run it
-    again after a change of the source. A block in a list or a block quote
-    opens without the indentation and the quote bars around it.
+    is smaller. A chart is drawn as wide as the editor allows
+    (|rubric-mermaid-width|). The border is that of 'winborder', or a rounded
+    one when that is empty. It shows the diagram as it is when the command
+    runs: run it again after a change of the source. A block in a list or a
+    block quote opens without the indentation and the quote bars around it.
 
     It works in any buffer, rendered or not, and with
     `mermaid.enabled = false`. It reports an error when there is no Mermaid
@@ -1998,7 +2078,7 @@ icons of code blocks come from: mini.icons, nvim-web-devicons, no plugin
 (neither is available), or off when `code.label_icon` is `false`
 (|rubric-language-icons|). Its `mermaid` section tells whether Mermaid
 diagrams are rendered (|rubric-config-mermaid|) and whether mermaid-text.lua,
-which draws them, is installed, and lists the supported diagram types.
+which draws them, is installed, and lists the diagram types it draws.
 Without the package it has an error that says how to install it.
 
 ==============================================================================
@@ -2066,13 +2146,19 @@ outside the block:
   this diagram. Change what the reason names. With
   `mermaid: needs single-width box characters`, set 'ambiwidth' to "single",
   or remove the |setcellwidths()| call that widens these characters.
+• A reason with a width, such as
+  `mermaid: too large to draw (needs a width of 19)`: the window leaves a
+  chart too little room beside the source of the block. Widen the window,
+  shorten the longest line of the block or use `:set nowrap`. A chart that
+  needs more than 80 columns is only drawn by `:Rubric mermaid`, in an editor
+  that is wide enough.
 • No reason, at most the label `mermaid`: the diagram does not fit a window
   that wraps its lines. Widen the window, use `:set nowrap`, or open the diagram
   with `:Rubric mermaid`. Or the diagrams are turned off, with
   `mermaid.enabled = false`.
 With the cursor in the block it always shows its source.
-Details: |rubric-mermaid-undrawn|, |rubric-mermaid-wide|,
-|rubric-mermaid-limits|.
+Details: |rubric-mermaid-undrawn|, |rubric-mermaid-width|,
+|rubric-mermaid-wide|, |rubric-mermaid-limits|.
 
                                                 *rubric-troubleshooting-table*
 A table stays as text ~

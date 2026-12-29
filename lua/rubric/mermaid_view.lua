@@ -3,7 +3,7 @@
 --- where the cursor reaches all of it. A diagram drawn in place (lua/rubric/elements/mermaid.lua)
 --- is virtual text, which cannot all be scrolled into view when it is larger than the window. The
 --- block is read from the text of the buffer, rendered or not, and the window shows the diagram as
---- it was then. See |:Rubric-mermaid|.
+--- it was then, a chart as wide as the editor. See |:Rubric-mermaid|.
 
 local M = {}
 
@@ -30,14 +30,24 @@ local function block_at(buf, row)
   return nil, "no Mermaid block under the cursor"
 end
 
+---The widest drawing the package makes of a chart, or of another type that fills a width, by its
+---default limits: asked for more, it draws none.
+local MAX_WIDTH = 700
+
+---The columns the editor has for the text of the window: less a border of one cell on each side.
+---@return integer
+local function editor_columns()
+  return vim.o.columns - 2
+end
+
 ---Where the window of `diagram` stands: in the middle of the editor, as large as the diagram, or
 ---as the editor when that is smaller.
 ---@param diagram mermaid_text.Diagram
 ---@return vim.api.keyset.win_config
 local function geometry(diagram)
-  -- Less a border of one cell on each side.
+  -- Less the border, as for the columns.
   local rows = vim.o.lines - vim.o.cmdheight - 2
-  local columns = vim.o.columns - 2
+  local columns = editor_columns()
   local height = math.max(math.min(diagram.height, rows), 1)
   local width = math.max(math.min(diagram.width, columns), 1)
   return {
@@ -106,7 +116,8 @@ function M.open()
     return nil, block_err
   end
   local text = require("rubric.elements.mermaid").source(source_buf, block)
-  local diagram, err = require("rubric.mermaid").render(text)
+  local width = math.max(math.min(editor_columns(), MAX_WIDTH), 1)
+  local diagram, err = require("rubric.mermaid").render(text, width)
   if not diagram then
     return nil, "mermaid: " .. tostring(err)
   end

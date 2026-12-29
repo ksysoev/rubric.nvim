@@ -34,20 +34,33 @@ T["reports Neovim, the parsers and the default config"] = function()
   expect_line(report, "OK", "setup() not called, using the default config")
 end
 
+-- The report lists every type of the package, on lines that fit an 80-column window.
+local function expect_types(report)
+  local names = child.lua([[
+    return vim.tbl_map(function(kind) return kind.name end, require("mermaid_text").TYPES)
+  ]])
+  table.sort(names)
+  local list = report:match(("%d diagram types:(.-)\n[^%%s]"):format(#names))
+  MiniTest.expect.equality(vim.split(vim.trim(list), ",%s+"), names)
+  for line in vim.gsplit(list, "\n", { plain = true }) do
+    MiniTest.expect.equality(#line < 80, true)
+  end
+end
+
 T["reports Mermaid rendering and the diagram types it supports"] = function()
   local report = checkhealth()
   -- The heading of the section of the check registered as "mermaid".
   expect_line(report, "mermaid ~", "")
   expect_line(report, "OK", "Mermaid diagrams are rendered as text")
   expect_line(report, "OK", "mermaid-text.lua found")
-  expect_line(report, "supported diagram types:", "flowchart (flowchart, graph); sequence (sequenceDiagram)")
+  expect_types(report)
 end
 
 T["reports that Mermaid rendering is off"] = function()
   child.lua([[require("rubric").setup({ mermaid = { enabled = false } })]])
   local report = checkhealth()
   expect_line(report, "Mermaid diagrams are not rendered", "`mermaid.enabled` is false")
-  expect_line(report, "supported diagram types:", "flowchart (flowchart, graph); sequence (sequenceDiagram)")
+  expect_types(report)
 end
 
 -- Take the package that draws Mermaid diagrams off the runtimepath.
@@ -64,7 +77,7 @@ T["reports a missing mermaid-text.lua, with how to install it"] = function()
   expect_line(report, "vim.pack", "https://github.com/ksysoev/mermaid-text.lua")
   expect_line(report, "See :help", "rubric-installation")
   -- Nothing is drawn: no types are listed. The other checks go on.
-  MiniTest.expect.equality(report:find("supported diagram types", 1, true), nil)
+  MiniTest.expect.equality(report:find("diagram types:", 1, true), nil)
   expect_line(report, "OK", "tree-sitter parser markdown found")
 end
 
@@ -74,6 +87,14 @@ T["reports a mermaid-text.lua that cannot be loaded with its own error"] = funct
   local report = checkhealth()
   expect_line(report, "ERROR", "cannot load mermaid-text.lua: half an update")
   MiniTest.expect.equality(report:find("not installed", 1, true), nil)
+end
+
+T["lists no diagram types of a mermaid-text.lua that does not tell them"] = function()
+  child.lua([[package.loaded["mermaid_text"] = { render = function() end }]])
+  local report = checkhealth()
+  expect_line(report, "OK", "mermaid-text.lua found")
+  MiniTest.expect.equality(report:find("diagram types:", 1, true), nil)
+  MiniTest.expect.equality(report:find("check failed", 1, true), nil)
 end
 
 T["reports that the regex syntax fallback for code blocks is available"] = function()
