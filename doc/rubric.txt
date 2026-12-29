@@ -49,11 +49,14 @@ itself, see CONTRIBUTING.md there.
 Requirements ~
 • Neovim 0.11 or later, with the tree-sitter parsers `markdown` and
   `markdown_inline`, which Neovim ships.
+• mermaid-text.lua 0.1.0 or later, the Lua package that draws the Mermaid
+  diagrams (|rubric-mermaid|). lazy.nvim and rocks.nvim install it with
+  rubric. Without it everything else is rendered, and a Mermaid block stays a
+  code block.
 • Any font: the default glyphs are plain Unicode. Only the "nerd" preset
   needs a Nerd Font (|rubric-presets|).
-rubric has no plugin dependencies. With the "nerd" preset it takes the icons
-of languages from mini.icons or nvim-web-devicons when one of them is
-available (|rubric-language-icons|).
+With the "nerd" preset rubric takes the icons of languages from mini.icons or
+nvim-web-devicons when one of them is available (|rubric-language-icons|).
 
 lazy.nvim ~
 Add a plugin spec: >lua
@@ -65,7 +68,8 @@ Add a plugin spec: >lua
 <
 `opts` holds your options (|rubric-config|), which lazy.nvim passes to
 |rubric.setup()|; `{}` keeps the defaults. There is nothing to gain from lazy
-loading: rubric loads its modules on first use by itself.
+loading: rubric loads its modules on first use by itself. lazy.nvim installs
+mermaid-text.lua too, as a dependency: it needs no spec of its own.
 
 This spec follows the newest commit. To stay on releases, add
 `version = "*"` to it: lazy.nvim then installs the latest release, and
@@ -74,24 +78,44 @@ updates only to a newer one.
 vim.pack ~
 Neovim 0.12 and later has a plugin manager of its own, `vim.pack`. In your
 init.lua: >lua
-    vim.pack.add({ "https://github.com/ksysoev/rubric.nvim" })
+    vim.pack.add({
+      "https://github.com/ksysoev/rubric.nvim",
+      {
+        src = "https://github.com/ksysoev/mermaid-text.lua",
+        version = vim.version.range(">=0.1.0"),
+      },
+    })
 <
-Neovim asks before it installs a plugin for the first time. For options of
-your own, call |rubric.setup()| after that line.
+`vim.pack` installs no dependencies, so both plugins are named. Neovim asks
+before it installs a plugin for the first time. For options of your own, call
+|rubric.setup()| after that call.
 
                                                                 *rubric-rocks*
 rocks.nvim ~
 rocks.nvim installs rubric from LuaRocks: >vim
     :Rocks install rubric.nvim
 <
-This installs the latest release: the release tag `vX.Y.Z` is the rock version
-`X.Y.Z`. For options of your own, call |rubric.setup()| in your init.lua.
+This installs the latest release, and mermaid-text.lua with it: the release
+tag `vX.Y.Z` is the rock version `X.Y.Z`. For options of your own, call
+|rubric.setup()| in your init.lua.
+
+By hand, or with another plugin manager ~
+Install both plugins, https://github.com/ksysoev/rubric.nvim and
+https://github.com/ksysoev/mermaid-text.lua. As |packages| of Neovim, for
+example: >sh
+    cd ~/.local/share/nvim/site
+    git clone https://github.com/ksysoev/rubric.nvim \
+      pack/plugins/start/rubric.nvim
+    git clone https://github.com/ksysoev/mermaid-text.lua \
+      pack/plugins/start/mermaid-text.lua
+<
 
 Check the installation ~
 Restart Neovim and run: >vim
     :checkhealth rubric
 <
-It reports the Neovim version, the parsers and the config (|rubric-health|).
+It reports the Neovim version, the parsers, the config and whether
+mermaid-text.lua is installed (|rubric-health|).
 Then open a Markdown file, or follow |rubric-getting-started|.
 
                                                                 *rubric-setup*
@@ -620,9 +644,10 @@ leaves tables as text: |rubric-config-tables|.
 
 A fenced code block whose language is `mermaid` (in any case) and that holds
 a simple flowchart or a sequence diagram is drawn as a text diagram in place
-of the block: boxes, lines and arrowheads made of box-drawing characters.
-rubric parses the diagram and lays it out itself, in Lua: no external tool
-and no image protocol is used. This block: >markdown
+of the block: boxes, lines and arrowheads made of box-drawing characters. The
+package mermaid-text.lua (https://github.com/ksysoev/mermaid-text.lua) draws
+it, in Lua: no external tool and no image protocol is used. Install it next to
+rubric (|rubric-installation|). This block: >markdown
     ```mermaid
     flowchart TD
       A[Start] --> B[Left]
@@ -666,12 +691,16 @@ Supported in a flowchart so far:
   id replaces the earlier one. Quoted text (`A["a (b) | c"]`) may hold the
   brackets and other characters that are syntax outside the quotes. Entity
   codes are turned into their characters: `#quot;`, `#amp;`, `#lt;`, `#gt;`,
-  `#nbsp;`, `#apos;`, and numbers such as `#9829;` (♥);
+  `#nbsp;`, `#apos;`, and numbers such as `#9829;` (♥). An id may hold dashes,
+  dots, colons and other signs (`my-node`, `a:b`), up to a link or a `:::`;
 • links, one per statement or chained (`A --> B --> C`), several from or to
   a node, and cycles (`A --> B --> A`), of each kind: `-->` (a normal line,
   `│`), `-.->` (dotted, `┆`), `==>` (thick, `┃`); `---`, `-.-` and `===`
   without a head; `--o` and `--x`, which end in a circle `○` or a cross `×`;
-  `<-->`, `o--o` and `x--x` (also dotted or thick), with a head at both ends.
+  `<-->`, `o--o` and `x--x` (also dotted or thick), with a head at both ends,
+  which may differ (`o-->`, `x--o`). A link from a node to itself
+  (`A --> A`) is a loop beside its box. Two nodes may have several links
+  between them; one written twice alike is drawn once.
   A link one `-`, `.` or `=` longer (`--->`, `-..->`, `===>`, `----`) spans
   one more rank, as in Mermaid;
 • labels on links of each kind, in bars after the link (`-->|text|`,
@@ -687,12 +716,16 @@ Supported in a flowchart so far:
   node is in the first subgraph to end that names it, as in Mermaid, and so
   is a subgraph at the top that another one names (`subgraph two` … `one` …
   `end` puts `one` in `two`). A link to or from the id of a subgraph starts
-  or ends at its frame (see below);
+  or ends at its frame (see below). A subgraph with a `direction` of its own
+  (`direction LR`, alone on its line) is drawn in it, unless a link leads
+  from something in the subgraph to something outside: as in Mermaid, it then
+  takes the direction around it;
 • `style`, `classDef`, `class`, `linkStyle` and `click` statements, and the
   `:::class` after a node, are read and left out: their colors and actions
   are not applied, a diagram has rubric's own highlights. As in Mermaid, the
   node of a `style` is added to the diagram, also when nothing else names it;
-• `;` between statements, and comment lines that start with `%%`.
+• `;` between statements, and what is read in every diagram
+  (|rubric-mermaid-common|).
 
 Lines are read in the direction of the diagram: a line leaves a box, may
 fork and may join other lines, and ends in its head next to the box it
@@ -900,14 +933,23 @@ Supported in a sequence diagram so far:
   it (`1. Hello`), `autonumber 10` and `autonumber 10 5`, which set the
   number and the step, and `autonumber off`. As in Mermaid, every message
   counts, numbered or not;
-• `;` between statements, and comment lines that start with `%%`. Keywords
-  are read in any case (`note over`, `Loop`);
+• `;` between statements. Keywords are read in any case (`note over`,
+  `Loop`);
 • `#` comments: as in Mermaid, a `#` that starts no entity code ends its
   line, in any statement (`A->>B: Hi # not drawn`). Write `#35;` for a `#`
   in a text; `#quot;`, `#59;` and the other entity codes are text;
 • `link`, `links`, `properties` and `details` statements draw nothing but
   the participant they name, which gets its column there when no statement
-  named it before; `accTitle` and `accDescr` are read and left out.
+  named it before;
+• what is read in every diagram (|rubric-mermaid-common|).
+
+                                                       *rubric-mermaid-common*
+In every diagram ~
+• front matter, between two `---` lines above the diagram: its `title` is
+  drawn above the diagram, and the rest is left out;
+• `%%` comments, on a line of their own or after a statement, and directives
+  (`%%{init: ...}%%`), which are left out;
+• `accTitle` and `accDescr`, the texts for screen readers, which are left out.
 
 Diagram and source ~
 With the cursor anywhere in the block, the whole block shows its source, as
@@ -927,21 +969,27 @@ Diagrams that are not drawn ~
 Anything rubric cannot draw stays a code block (|rubric-code|), with a short
 reason in place of the label on its opening line, whatever `code.label`
 says, for example `mermaid: line 3: invisible links are not supported yet`.
-That goes for other diagram types (`classDiagram`, ...), a block that
-does not parse, and flowchart syntax that is not supported yet: `direction`,
-at the top or in a subgraph, other node shapes (`A>Text]`, `A[/Text/]`,
-`A[\Text\]`, `A(((Text)))`, `A(-Text-)`, `A@{ shape: ... }`), invisible
-links (`~~~`), edge ids (`e1@-->`), markdown strings (quoted text in
-backticks), front matter, self-loops (`A --> A`), two links of different
-kinds between the same two nodes, a link between a subgraph and a node or a
-subgraph inside it, an empty subgraph, and a `%%` comment after a statement.
+Without the package that draws them, that goes for all diagrams, with the
+reason `mermaid: mermaid-text.lua is not installed`
+(|rubric-troubleshooting-mermaid|).
+
+Otherwise it goes for other diagram types
+(`mermaid: "classDiagram" is not supported`), a block that does not parse, and
+flowchart syntax that is not supported yet: a `direction` outside of any
+subgraph, other node shapes (`A>Text]`, `A[/Text/]`, `A[\Text\]`,
+`A(((Text)))`, `A(-Text-)`, `A@{ shape: ... }`), invisible links (`~~~`), edge
+ids (`e1@-->`), a link with a head only at its start (`A <-- B`), markdown
+strings (quoted text in backticks), a text with a line break in it (write
+`<br>`), a blank text, a link from a subgraph to itself or to a node or a
+subgraph inside it, an empty subgraph, one without a name, and two of one
+name.
 A link to or from a subgraph whose other end can only be beside the frame is
 not drawn either, as its line would not reach the frame from outside: with
 `a --> x --> b` and `a`, `b` in `S`, `x --> S` gives the reason
 `mermaid: a link to a subgraph would not end at its frame`.
 
 In a sequence diagram, that goes for `box`, `rect`, `create` and `destroy`,
-`title`, `par_over`, an `accDescr` of several lines, bidirectional arrows
+a `title` statement, `par_over`, half arrows (`A-|\B`), bidirectional arrows
 (`<<->>`), central connections (`A->>()B`, `A()->>B`), participant types
 (`A@{ ... }`), a `deactivate` (or a `-`) for a participant that is not active,
 an `else`, `and` or `option` outside its kind of block, and a block without
@@ -1949,8 +1997,9 @@ It also shows the preset in use (|rubric-presets|) and where the language
 icons of code blocks come from: mini.icons, nvim-web-devicons, no plugin
 (neither is available), or off when `code.label_icon` is `false`
 (|rubric-language-icons|). Its `mermaid` section tells whether Mermaid
-diagrams are rendered (|rubric-config-mermaid|) and lists the supported
-diagram types.
+diagrams are rendered (|rubric-config-mermaid|) and whether mermaid-text.lua,
+which draws them, is installed, and lists the supported diagram types.
+Without the package it has an error that says how to install it.
 
 ==============================================================================
 13. LOG FILE                                                      *rubric-log*
@@ -2001,8 +2050,20 @@ Details: |rubric-presets|.
 A Mermaid block stays a code block ~
 Cause and fix, by what the opening line of the block shows when the cursor is
 outside the block:
-• A reason, such as `mermaid: line 3: invisible links are not supported yet`:
-  rubric cannot draw this diagram. Change what the reason names. With
+• `mermaid: mermaid-text.lua is not installed`: the package that draws the
+  diagrams is missing. With lazy.nvim, restart Neovim, which installs it with
+  rubric. With rocks.nvim, run
+  `:Rocks install mermaid-text.lua`. With `vim.pack` or by hand, add it next
+  to rubric (|rubric-installation|).
+• `mermaid: cannot load mermaid-text.lua: ...`: the package is there, and
+  fails with the error after the colon. Update or reinstall it. The whole
+  error is in the log file (|rubric-log|).
+• `mermaid: cannot draw the diagram`: a bug in the package. The log file has
+  the details: report them with the source of the diagram at
+  https://github.com/ksysoev/mermaid-text.lua/issues.
+• Another reason, such as
+  `mermaid: line 3: invisible links are not supported yet`: rubric cannot draw
+  this diagram. Change what the reason names. With
   `mermaid: needs single-width box characters`, set 'ambiwidth' to "single",
   or remove the |setcellwidths()| call that widens these characters.
 • No reason, at most the label `mermaid`: the diagram does not fit a window

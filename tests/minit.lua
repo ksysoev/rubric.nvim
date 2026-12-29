@@ -6,5 +6,7 @@ local root = vim.fn.getcwd()
 -- rubric first, so its plugin/rubric.lua loads with the other plugins and :Rubric exists.
 vim.opt.runtimepath:prepend(root)
 vim.opt.runtimepath:append(root .. "/.tests/mini.test")
+-- What rubric draws Mermaid diagrams with.
+vim.opt.runtimepath:append(root .. "/.tests/mermaid-text.lua")
 
 vim.o.swapfile = false

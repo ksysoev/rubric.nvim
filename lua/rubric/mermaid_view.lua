@@ -32,7 +32,7 @@ end
 
 ---Where the window of `diagram` stands: in the middle of the editor, as large as the diagram, or
 ---as the editor when that is smaller.
----@param diagram rubric.mermaid.Diagram
+---@param diagram mermaid_text.Diagram
 ---@return vim.api.keyset.win_config
 local function geometry(diagram)
   -- Less a border of one cell on each side.
@@ -51,7 +51,7 @@ end
 
 ---A scratch buffer with the text of `diagram`, highlighted as the diagram drawn in place is. It
 ---is gone when no window shows it.
----@param diagram rubric.mermaid.Diagram
+---@param diagram mermaid_text.Diagram
 ---@return integer buf
 local function create_buffer(diagram)
   local buf = vim.api.nvim_create_buf(false, true)
@@ -79,7 +79,7 @@ end
 ---window that shows `buf`.
 ---@param win integer
 ---@param buf integer
----@param diagram rubric.mermaid.Diagram
+---@param diagram mermaid_text.Diagram
 local function follow_editor_size(win, buf, diagram)
   vim.api.nvim_create_autocmd("VimResized", {
     desc = "rubric.nvim: fit the window of a Mermaid diagram to the editor",

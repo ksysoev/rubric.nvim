@@ -4,22 +4,17 @@
 #   scripts/test.sh                          -- every tests/**/test_*.lua
 #   scripts/test.sh tests/test_config.lua    -- only the given spec files
 #
-# mini.test is fetched into .tests/ on the first run, at the tag MINI_TEST_REF; after a bump,
-# `rm -rf .tests` to fetch it again. $RUBRIC_NVIM_BIN selects the Neovim (default: `nvim` on
-# PATH); each spec's child Neovim runs the same binary. RUBRIC_UPDATE_SCREENSHOTS=1 rewrites the
+# mini.test and mermaid-text.lua are fetched into .tests/ on the first run, at the tags
+# scripts/deps.sh pins. $RUBRIC_NVIM_BIN selects the Neovim (default: `nvim` on PATH); each spec's
+# child Neovim runs the same binary. RUBRIC_UPDATE_SCREENSHOTS=1 rewrites the
 # reference screenshots (mise run test:screenshots). Exits non-zero when a spec fails.
 set -euo pipefail
 
-MINI_TEST_REF=v0.19.0
-MINI_TEST_URL=https://github.com/nvim-mini/mini.test
 NVIM_BIN=${RUBRIC_NVIM_BIN:-nvim}
 
 cd "$(dirname "$0")/.."
 
-if [ ! -d .tests/mini.test ]; then
-  mkdir -p .tests
-  git -c advice.detachedHead=false clone --quiet --depth 1 --branch "$MINI_TEST_REF" "$MINI_TEST_URL" .tests/mini.test
-fi
+scripts/deps.sh
 
 files=""
 for file in "$@"; do

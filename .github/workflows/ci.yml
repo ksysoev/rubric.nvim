@@ -34,6 +34,13 @@ jobs:
           # scripts/selene_std.lua (tests/test_tooling.lua checks it).
           version: v0.12.6
       - uses: jdx/mise-action@v5
+      # The type check reads the types of mermaid-text.lua: the same cache as the job test's.
+      - uses: actions/cache@v6
+        with:
+          path: |
+            .tests/mini.test
+            .tests/mermaid-text.lua
+          key: test-deps-${{ hashFiles('scripts/deps.sh') }}
       - run: mise run lint
 
   test:
@@ -58,9 +65,11 @@ jobs:
           neovim: true
           version: ${{ matrix.nvim }}
       - uses: jdx/mise-action@v5
-      # mini.test, fetched by scripts/test.sh at the tag pinned there.
+      # mini.test and mermaid-text.lua, fetched by scripts/deps.sh at the tags pinned there.
       - uses: actions/cache@v6
         with:
-          path: .tests/mini.test
-          key: mini.test-${{ hashFiles('scripts/test.sh') }}
+          path: |
+            .tests/mini.test
+            .tests/mermaid-text.lua
+          key: test-deps-${{ hashFiles('scripts/deps.sh') }}
       - run: mise run test

@@ -1,7 +1,7 @@
 #!/bin/sh
-# The demo's dependencies, pinned here and nowhere else: the editor plugins (by commit) and the
-# terminal font (by release, with its archive's checksum). Only the demo fetches them, never rubric
-# itself or its tests.
+# The demo's dependencies, pinned here: the editor plugins (by commit), among them mermaid-text.lua,
+# which rubric draws Mermaid diagrams with, and the terminal font (by release, with its archive's
+# checksum). Only the demo fetches these: the specs have pins of their own (scripts/deps.sh).
 #
 #   sh demo/deps.sh plugins <dir>   -- clone each plugin at its commit into <dir>/<name>; one that is
 #                                      already there at its commit is kept
@@ -13,8 +13,9 @@ set -eu
 
 # --- The pins --------------------------------------------------------------------------------
 # <name> <repository> <commit>: the name is the directory demo/init.lua runs :packadd on.
-# tokyonight.nvim v4.14.1, nvim-web-devicons of 2026-11-05, lualine.nvim of 2026-05-31.
+# mermaid-text.lua v0.1.0, tokyonight.nvim v4.14.1, nvim-web-devicons of 2026-11-05, lualine.nvim of 2026-05-31.
 PLUGINS="
+mermaid-text.lua https://github.com/ksysoev/mermaid-text.lua f10200bde107775646f0c3931b14464ebc18df51
 tokyonight.nvim https://github.com/folke/tokyonight.nvim 545d72cde6400835d895160ecb5853874fd5156d
 nvim-web-devicons https://github.com/nvim-tree/nvim-web-devicons 0dc0cfb0c6858041174a53c7aa4adaf65e994b3c
 lualine.nvim https://github.com/nvim-lualine/lualine.nvim 221ce6b2d999187044529f49da6554a92f740a96

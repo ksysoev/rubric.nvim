@@ -39,6 +39,7 @@ T["reports Mermaid rendering and the diagram types it supports"] = function()
   -- The heading of the section of the check registered as "mermaid".
   expect_line(report, "mermaid ~", "")
   expect_line(report, "OK", "Mermaid diagrams are rendered as text")
+  expect_line(report, "OK", "mermaid-text.lua found")
   expect_line(report, "supported diagram types:", "flowchart (flowchart, graph); sequence (sequenceDiagram)")
 end
 
@@ -47,6 +48,32 @@ T["reports that Mermaid rendering is off"] = function()
   local report = checkhealth()
   expect_line(report, "Mermaid diagrams are not rendered", "`mermaid.enabled` is false")
   expect_line(report, "supported diagram types:", "flowchart (flowchart, graph); sequence (sequenceDiagram)")
+end
+
+-- Take the package that draws Mermaid diagrams off the runtimepath.
+local function without_package()
+  child.lua([[vim.opt.runtimepath:remove(vim.fn.getcwd() .. "/.tests/mermaid-text.lua")]])
+end
+
+T["reports a missing mermaid-text.lua, with how to install it"] = function()
+  without_package()
+  local report = checkhealth()
+  expect_line(report, "ERROR", "mermaid-text.lua is not installed")
+  expect_line(report, "lazy.nvim", "restart Neovim")
+  expect_line(report, "rocks.nvim", ":Rocks install mermaid-text.lua")
+  expect_line(report, "vim.pack", "https://github.com/ksysoev/mermaid-text.lua")
+  expect_line(report, "See :help", "rubric-installation")
+  -- Nothing is drawn: no types are listed. The other checks go on.
+  MiniTest.expect.equality(report:find("supported diagram types", 1, true), nil)
+  expect_line(report, "OK", "tree-sitter parser markdown found")
+end
+
+T["reports a mermaid-text.lua that cannot be loaded with its own error"] = function()
+  without_package()
+  child.lua([[package.preload["mermaid_text"] = function() error("half an update", 0) end]])
+  local report = checkhealth()
+  expect_line(report, "ERROR", "cannot load mermaid-text.lua: half an update")
+  MiniTest.expect.equality(report:find("not installed", 1, true), nil)
 end
 
 T["reports that the regex syntax fallback for code blocks is available"] = function()

@@ -20,12 +20,12 @@ rubric.nvim renders Markdown in the buffer you edit, not in a preview beside it.
 
 Features:
 - Rendering in place: headings, lists, checkboxes, block quotes, callouts, tables, code blocks, emphasis, links and images.
-- Mermaid diagrams: flowcharts and sequence diagrams drawn as text, with no external tool and no image protocol.
+- Mermaid diagrams: flowcharts and sequence diagrams drawn as text by mermaid-text.lua, with no external tool and no image protocol.
 - Lists and checkboxes: toggle a checkbox with a key; Enter, o and O continue a list and keep its numbers right.
 - Tables: borders and aligned columns, Tab to move between the cells, and the source aligned when you leave Insert mode.
 - Plain Unicode glyphs by default, Nerd Font icons with one option.
 
-Requirements: Neovim 0.11 or later. No other plugins, and no setup() call needed.
+Requirements: Neovim 0.11 or later, and mermaid-text.lua, which is installed with this rock. No setup() call needed.
 
 Install with rocks.nvim: :Rocks install rubric.nvim
 Then open a Markdown file, and see :help rubric.

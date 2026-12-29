@@ -121,6 +121,9 @@ jobs:
           # The template's description replaces the generated one as a whole, labels included; the
           # labels input says the same.
           template: .github/extra.rockspec
+          # Lux wants an explicit version requirement. Keep it equal to the one in lazy.lua.
+          dependencies: |
+            mermaid-text.lua >= 0.1.0
           labels: |
             neovim
             markdown
@@ -146,6 +149,9 @@ jobs:
         with:
           name: rubric.nvim
           template: .github/extra.rockspec
+          # Lux wants an explicit version requirement. Keep it equal to the one in lazy.lua.
+          dependencies: |
+            mermaid-text.lua >= 0.1.0
           labels: |
             neovim
             markdown
