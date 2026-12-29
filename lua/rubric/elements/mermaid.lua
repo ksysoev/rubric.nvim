@@ -10,9 +10,17 @@
 
 local M = {}
 
+---The screen columns a chart, or another diagram of a type that fills a width, takes at most.
+local MAX_WIDTH = 80
+
 ---What a Mermaid block shows: its diagram, all of its source (the cursor is in it), or a code
 ---block.
 ---@alias rubric.elements.mermaid.Shown "drawn"|"revealed"|"fallback"
+
+---What became of a block whose diagram was asked for.
+---@class rubric.elements.mermaid.Outcome
+---@field shown rubric.elements.mermaid.Shown
+---@field hint? string for "fallback": why there is no diagram, when that is worth telling
 
 ---The source of the diagram in `block`: its lines without the fences, each without the list
 ---indentation and quote marks before it. A NUL byte is written `^@`, as Neovim shows it in the
@@ -122,6 +130,22 @@ local function inline_width(ctx, row)
   return width
 end
 
+---The line `row` of `block` as one that shows a row of a diagram, which starts at the screen column
+---`left`. Its `width` is without the diagram's row.
+---@param ctx rubric.render.Context
+---@param block rubric.elements.code.Block
+---@param row integer
+---@param left integer
+---@return rubric.elements.mermaid.Slot
+local function slot_at(ctx, block, row, left)
+  local display_width = require("rubric.util").display_width
+  local line = ctx:line(row)
+  local col = math.min(row ~= block.first and block.prefixes[row] or block.col, #line)
+  -- A line shorter than the block's indentation (a blank one in a list item) is filled up.
+  local pad = math.max(left - display_width(line:sub(1, col)), 0)
+  return { row = row, col = col, pad = pad, width = display_width(line) + inline_width(ctx, row) + pad }
+end
+
 ---The lines of `block` that show a row of `diagram` each, in the order of the diagram's rows.
 ---@param ctx rubric.render.Context
 ---@param block rubric.elements.code.Block
@@ -132,19 +156,31 @@ local function slots_of(ctx, block, diagram, left)
   ---@type rubric.elements.mermaid.Slot[]
   local slots = {}
   for index, row in ipairs(drawn_rows(ctx, block, diagram.height)) do
-    local line = ctx:line(row)
-    local col = math.min(row ~= block.first and block.prefixes[row] or block.col, #line)
-    -- A line shorter than the block's indentation (a blank one in a list item) is filled up.
-    local pad = math.max(left - require("rubric.util").display_width(line:sub(1, col)), 0)
-    local text_width = require("rubric.util").display_width(line)
-    slots[index] = {
-      row = row,
-      col = col,
-      pad = pad,
-      width = text_width + inline_width(ctx, row) + pad + vim.api.nvim_strwidth(diagram.lines[index]),
-    }
+    local slot = slot_at(ctx, block, row, left)
+    slot.width = slot.width + vim.api.nvim_strwidth(diagram.lines[index])
+    slots[index] = slot
   end
   return slots
+end
+
+---The width to ask for a diagram of a type that fills one: MAX_WIDTH, or what a window that wraps its
+---lines at `limit` leaves beside the longest line of `block`, as Neovim wraps a line of the drawing
+---by the hidden source too. Which lines a drawing shorter than the block stands on is not known
+---before it is drawn, so all of them count.
+---@param ctx rubric.render.Context
+---@param block rubric.elements.code.Block
+---@param left integer the screen column the block starts at
+---@param limit integer|nil nil where lines do not wrap
+---@return integer
+local function room(ctx, block, left, limit)
+  if not limit then
+    return MAX_WIDTH
+  end
+  local widest = 0
+  for row = block.first, block.last do
+    widest = math.max(widest, slot_at(ctx, block, row, left).width)
+  end
+  return math.max(math.min(limit - widest, MAX_WIDTH), 1)
 end
 
 ---Whether the diagram can be drawn in a window that wraps its lines at `limit` screen columns
@@ -208,6 +244,31 @@ local function place(ctx, block, diagram, slots, before)
   end
 end
 
+---Draw the diagram of `block` as a whole, or find why not.
+---@param ctx rubric.render.Context
+---@param block rubric.elements.code.Block
+---@return rubric.elements.mermaid.Outcome
+local function draw_block(ctx, block)
+  local util = require("rubric.util")
+  local left = util.display_width(ctx:line(block.first):sub(1, block.col))
+  -- Less the cell 'list' shows at the end of a line, where it does.
+  local limit = util.wrap_width(ctx.buf)
+  local diagram, err = require("rubric.mermaid").render(M.source(ctx.buf, block), room(ctx, block, left, limit))
+  if not diagram then
+    return { shown = "fallback", hint = "mermaid: " .. tostring(err) }
+  end
+  local slots = slots_of(ctx, block, diagram, left)
+  -- The block's first line has the `>` of every quote around it, and the diagram starts where the
+  -- block does on it.
+  local before, before_width = require("rubric.elements.quotes").prefix(ctx, block.first, block.col)
+  if limit and not fits(diagram, slots, before_width, limit) then
+    -- Wrapped, the drawing would be torn apart. Not an error: it is drawn where lines do not wrap.
+    return { shown = "fallback" }
+  end
+  place(ctx, block, diagram, slots, before)
+  return { shown = "drawn" }
+end
+
 ---Decide what the Mermaid block `block` shows, and draw its diagram when that is it.
 ---@param ctx rubric.render.Context
 ---@param block rubric.elements.code.Block a fenced block
@@ -222,31 +283,12 @@ function M.draw(ctx, block)
   if ctx.reveal and ctx.reveal >= block.first and ctx.reveal <= block.last then
     return "revealed"
   end
-  local diagram, err = require("rubric.mermaid").render(M.source(ctx.buf, block))
-  if not diagram then
-    return "fallback", "mermaid: " .. tostring(err)
-  end
   -- A block that reaches into two contexts is drawn as a whole by the first one, which decides
-  -- for the others too: with the diagram's own marks on the lines, they would measure otherwise.
-  local key, narrow = "mermaid:" .. block.first, "mermaid:narrow:" .. block.first
-  if ctx:seen(key) then
-    return ctx:seen(narrow) and "fallback" or "drawn"
-  end
-  ctx:once(key)
-  local left = require("rubric.util").display_width(ctx:line(block.first):sub(1, block.col))
-  local slots = slots_of(ctx, block, diagram, left)
-  -- Less the cell 'list' shows at the end of a line, where it does.
-  local limit = require("rubric.util").wrap_width(ctx.buf)
-  -- The block's first line has the `>` of every quote around it, and the diagram starts where the
-  -- block does on it.
-  local before, before_width = require("rubric.elements.quotes").prefix(ctx, block.first, block.col)
-  if limit and not fits(diagram, slots, before_width, limit) then
-    -- Wrapped, the drawing would be torn apart. Not an error: it is drawn where lines do not wrap.
-    ctx:once(narrow)
-    return "fallback"
-  end
-  place(ctx, block, diagram, slots, before)
-  return "drawn"
+  -- for the others too: with the marks it placed on the lines, they would measure otherwise.
+  local outcome = ctx:shared("mermaid:" .. block.first, function()
+    return draw_block(ctx, block)
+  end)
+  return outcome.shown, outcome.hint
 end
 
 return M

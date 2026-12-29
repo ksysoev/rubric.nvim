@@ -77,7 +77,7 @@ local M = {}
 ---@field aliases table<string, string|false> info-string language to tree-sitter parser; false removes a default
 
 ---@class rubric.config.Mermaid
----@field enabled boolean draw the Mermaid diagrams rubric supports as text
+---@field enabled boolean draw Mermaid diagrams as text
 ---@field node_highlight string highlight group of the boxes
 ---@field text_highlight string highlight group of the text in the boxes
 ---@field edge_highlight string highlight group of the lines and arrowheads

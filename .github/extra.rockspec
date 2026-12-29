@@ -20,7 +20,7 @@ rubric.nvim renders Markdown in the buffer you edit, not in a preview beside it.
 
 Features:
 - Rendering in place: headings, lists, checkboxes, block quotes, callouts, tables, code blocks, emphasis, links and images.
-- Mermaid diagrams: flowcharts and sequence diagrams drawn as text by mermaid-text.lua, with no external tool and no image protocol.
+- Mermaid diagrams: flowcharts, sequence, class, state and ER diagrams, gantt and pie charts, mindmaps and every other type of Mermaid, drawn as text by mermaid-text.lua, with no external tool and no image protocol.
 - Lists and checkboxes: toggle a checkbox with a key; Enter, o and O continue a list and keep its numbers right.
 - Tables: borders and aligned columns, Tab to move between the cells, and the source aligned when you leave Insert mode.
 - Plain Unicode glyphs by default, Nerd Font icons with one option.

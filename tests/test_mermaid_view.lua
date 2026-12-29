@@ -225,6 +225,23 @@ T["window"]["reaches every column of a diagram wider than the editor, with wrap 
   end
 end
 
+T["window"]["shows a chart as wide as the editor allows"] = function()
+  local text = { "```mermaid", "pie", '"Dogs" : 386', '"Cats" : 85', "```" }
+  local function width()
+    return math.max(unpack(vim.tbl_map(vim.api.nvim_strwidth, lines())))
+  end
+  -- The last one is wider than any drawing of the package.
+  for columns, expected in pairs({ [60] = 58, [200] = 198, [710] = 700 }) do
+    screen(22, columns)
+    buffer(text, 2)
+    child.cmd("Rubric mermaid")
+    eq({ width(), child.api.nvim_win_get_width(0) }, { expected, expected })
+    expect_in_editor()
+    child.type_keys("q")
+  end
+  eq(messages(), {})
+end
+
 T["window"]["leaves out the indentation and the quote bars around the block"] = function()
   helpers.edit(child, NESTED)
   child.cmd("normal! 4G")
@@ -368,7 +385,7 @@ T["message"] = MiniTest.new_set()
 
 T["message"]["gives the reason a block has no diagram"] = function()
   local cases = {
-    { { "classDiagram", "A <|-- B" }, "[rubric] mermaid: " },
+    { { "flowchart-elk TD", "A --> B" }, '[rubric] mermaid: "flowchart-elk" is not supported' },
     { { "graph LR", "A ~~~ B" }, "[rubric] mermaid: line 2: invisible links are not supported yet" },
     { { "graph LR", "A --> [" }, "[rubric] mermaid: line 2: " },
   }

@@ -19,6 +19,9 @@ local WIDE = "tests/fixtures/mermaid_wide.md"
 local NESTED = "tests/fixtures/mermaid_nested.md"
 local FULL = "tests/fixtures/mermaid_full.md"
 local SEQUENCE = "tests/fixtures/mermaid_sequence.md"
+local CLASS = "tests/fixtures/mermaid_class.md"
+local STATE = "tests/fixtures/mermaid_state.md"
+local GANTT = "tests/fixtures/mermaid_gantt.md"
 
 -- The priority of the marks of the regex syntax fallback (SYNTAX_PRIORITY in code.lua).
 local SYNTAX_PRIORITY = 101
@@ -662,7 +665,7 @@ local function scrolled(source)
   end
   buffer(lines)
   eq(child.api.nvim_win_get_height(0), 22)
-  local diagram = assert(require("rubric.mermaid").render(table.concat(source, "\n")))
+  local diagram = assert(require("rubric.mermaid").render(table.concat(source, "\n"), 80))
   vim.list_extend(shown, lines, 1, 8)
   vim.list_extend(shown, diagram.lines)
   vim.list_extend(shown, lines, 16, 28)
@@ -814,7 +817,7 @@ end
 
 T["fallback"] = MiniTest.new_set()
 
-T["fallback"]["keeps another diagram type a code block, with a hint at its fence"] = function()
+T["fallback"]["keeps a type the package does not know a code block, with a hint at its fence"] = function()
   -- Wide enough for the hints: like any label, a hint is wrapped with the line of its fence.
   child.o.columns = 70
   open(FALLBACK, 1)
@@ -824,7 +827,7 @@ T["fallback"]["keeps another diagram type a code block, with a hint at its fence
   eq(fence.inline, {
     col = 0,
     pos = "inline",
-    chunks = { { 'mermaid: "classDiagram" is not supported', HINT_HL } },
+    chunks = { { 'mermaid: "flowchart-elk" is not supported', HINT_HL } },
   })
   eq(fence.below, nil)
   -- The source shows as in any code block.
@@ -862,7 +865,7 @@ end
 T["fallback"]["shows the hint whatever code.label says"] = function()
   setup({ code = { label = false } })
   open(FALLBACK, 1)
-  eq(parts(2).inline.chunks, { { 'mermaid: "classDiagram" is not supported', HINT_HL } })
+  eq(parts(2).inline.chunks, { { 'mermaid: "flowchart-elk" is not supported', HINT_HL } })
 end
 
 T["fallback"]["gives way to the source on the cursor line"] = function()
@@ -935,7 +938,7 @@ T["fallback"]["colors the source like any code block, and a diagram not"] = func
   eq(#syntax(4) > 0, true)
   -- A block that is not drawn: the colors, and the reason in place of the label.
   open(FALLBACK, 1)
-  eq(parts(2).inline.chunks, { { 'mermaid: "classDiagram" is not supported', HINT_HL } })
+  eq(parts(2).inline.chunks, { { 'mermaid: "flowchart-elk" is not supported', HINT_HL } })
   eq(syntax(3)[1], "mermaidKeyword")
   expect_no_errors()
 end
@@ -945,7 +948,7 @@ T["fallback"]["shows the reason without the regex syntax too"] = function()
   child.o.columns = 70
   open(FALLBACK, 1)
   eq(syntax(3), {})
-  eq(parts(2).inline.chunks, { { 'mermaid: "classDiagram" is not supported', HINT_HL } })
+  eq(parts(2).inline.chunks, { { 'mermaid: "flowchart-elk" is not supported', HINT_HL } })
   -- A block left as code for its width has no label then: nothing colors it.
   child.o.columns = 50
   open(WIDE, 1)
@@ -981,7 +984,7 @@ T["fallback"]["logs the reason once for each text"] = function()
     child.cmd("normal! " .. line .. "G")
   end
   eq(reasons(), {
-    'mermaid: "classDiagram" is not supported',
+    'mermaid: "flowchart-elk" is not supported',
     "mermaid: line 2: invisible links are not supported yet",
   })
 end
@@ -1452,6 +1455,218 @@ T["sequence diagram"]["stays a code block when it is too large"] = function()
     { "mermaid: too large to draw (31 participants, 0 messages and notes)", HINT_HL },
   })
   eq(parts(3), { band = BAND })
+end
+
+T["other types"] = MiniTest.new_set()
+
+-- Open the fixture `path` where all of its drawing shows, and compare the screen.
+local function expect_drawn(path)
+  child.o.columns = 80
+  open(path, 1, 40)
+  eq(diagram_at(2) ~= nil, true)
+  -- Nothing of the drawing is above or below its block, and nothing of the source shows.
+  eq(helpers.screen_text(child):find("```", 1, true), nil)
+  expect_no_errors()
+  helpers.expect_screenshot(child)
+end
+
+T["other types"]["draws a class diagram"] = function()
+  expect_drawn(CLASS)
+end
+
+T["other types"]["draws a state diagram"] = function()
+  expect_drawn(STATE)
+end
+
+T["other types"]["draws a gantt chart"] = function()
+  expect_drawn(GANTT)
+end
+
+-- Types that fill the width they are asked for: a pie chart takes all of it.
+T["chart"] = MiniTest.new_set()
+
+local PIE = { "```mermaid", "pie title Pets", '  "Dogs" : 386', '  "Cats" : 85', '  "Rats" : 15', "```" }
+-- The longest line of PIE.
+local PIE_SOURCE = 14
+
+local function prefixed(first, rest)
+  local lines = {}
+  for index, line in ipairs(PIE) do
+    lines[index] = (index == 1 and first or rest) .. line
+  end
+  return lines
+end
+
+-- The width of the diagram drawn at `row`, without the bars and the indentation before it.
+local function width_at(row, indent)
+  local width = 0
+  for index, line in ipairs(diagram_at(row) or {}) do
+    -- The rows below the block have the indentation as virtual text.
+    local below = index > #PIE
+    width = math.max(width, vim.api.nvim_strwidth(line) - (below and indent or 0))
+  end
+  return width
+end
+
+-- The rows of the screen from the one with the title of the chart to the one before "After".
+local function chart_on_screen()
+  child.cmd("redraw")
+  local rows, inside = {}, false
+  for _, row in ipairs(vim.split(helpers.screen_text(child), "\n")) do
+    inside = (inside or row:find("Pets", 1, true) ~= nil) and row:find("After", 1, true) == nil
+    if inside then
+      rows[#rows + 1] = vim.trim(row)
+    end
+  end
+  return rows
+end
+
+-- No row of the chart is wrapped: the screen has its rows, and the blank line after the block.
+local function expect_unwrapped(row)
+  local rows = chart_on_screen()
+  eq(#rows, #diagram_at(row) + 1)
+  eq(rows[#rows], "")
+  for index = 1, #rows - 1 do
+    eq({ index, rows[index] == "" }, { index, false })
+  end
+end
+
+T["chart"]["fills the room beside its source where lines wrap, at most 80 columns"] = function()
+  child.o.columns = 60
+  drawn_buffer(PIE)
+  eq(child.wo.wrap, true)
+  eq(width_at(0, 0), 60 - PIE_SOURCE)
+  expect_unwrapped(0)
+  child.o.columns = 200
+  child.cmd("redraw")
+  eq(width_at(0, 0), 80)
+  expect_unwrapped(0)
+  expect_no_errors()
+end
+
+T["chart"]["is 80 columns wide where lines do not wrap"] = function()
+  child.o.wrap = false
+  child.o.columns = 60
+  drawn_buffer(PIE)
+  eq(width_at(0, 0), 80)
+end
+
+T["chart"]["leaves room for the indentation and the bars around its block"] = function()
+  for _, case in ipairs({
+    { first = "- ", rest = "  ", indent = 2 },
+    { first = "> ", rest = "> ", indent = 2 },
+    { first = "> - ", rest = ">   ", indent = 4 },
+    { first = "> > ", rest = "> > ", indent = 4 },
+  }) do
+    child.setup()
+    child.o.lines = 20
+    child.o.columns = 60
+    drawn_buffer(prefixed(case.first, case.rest))
+    local width = width_at(0, case.indent)
+    -- The bars and the glyph of the item are laid out besides the text they stand for.
+    eq({ case.first, width <= 60 - PIE_SOURCE - case.indent }, { case.first, true })
+    eq({ case.first, width >= 60 - PIE_SOURCE - 2 * case.indent }, { case.first, true })
+    expect_unwrapped(0)
+    child.o.columns = 200
+    child.cmd("redraw")
+    eq({ case.first, width_at(0, case.indent) }, { case.first, 80 })
+    expect_unwrapped(0)
+    expect_no_errors()
+  end
+end
+
+T["chart"]["is drawn again for another width of the window, not for the same room"] = function()
+  local function misses()
+    return child.lua_get([[require("rubric.mermaid").stats().misses]])
+  end
+  child.o.columns = 60
+  drawn_buffer(PIE)
+  child.o.columns = 70
+  child.cmd("redraw")
+  eq(width_at(0, 0), 70 - PIE_SOURCE)
+  eq(misses(), 2)
+  child.o.columns = 80 + PIE_SOURCE
+  child.cmd("redraw")
+  eq(width_at(0, 0), 80)
+  eq(misses(), 3)
+  for _, columns in ipairs({ 120, 100 }) do
+    child.o.columns = columns
+    child.cmd("redraw")
+    eq(width_at(0, 0), 80)
+  end
+  eq(misses(), 3)
+end
+
+T["chart"]["has the width of its own window in each of two buffers"] = function()
+  child.o.columns = 101
+  drawn_buffer(PIE)
+  child.cmd("vsplit")
+  child.cmd("enew")
+  drawn_buffer(PIE)
+  child.cmd("vertical resize 40")
+  child.cmd("redraw")
+  eq(width_at(0, 0), 40 - PIE_SOURCE)
+  child.cmd("wincmd p")
+  eq(child.api.nvim_win_get_width(0), 60)
+  eq(width_at(0, 0), 60 - PIE_SOURCE)
+  -- Drawn again, each is still its own.
+  child.cmd("normal! gg")
+  child.cmd("normal! G")
+  eq(width_at(0, 0), 60 - PIE_SOURCE)
+  child.cmd("wincmd p")
+  eq(width_at(0, 0), 40 - PIE_SOURCE)
+end
+
+T["chart"]["is one drawing when two ranges of rows reach into its block"] = function()
+  local lines = { "Top", "", "```mermaid", "pie" }
+  for index = 1, 30 do
+    lines[#lines + 1] = ('  "Slice %d" : %d'):format(index, index)
+  end
+  vim.list_extend(lines, { "```", "", "After" })
+  child.o.lines = 30
+  child.o.columns = 60
+  child.lua([[require("rubric.render").MARGIN = 0]])
+  buffer(lines)
+  child.cmd("split")
+  child.cmd("wincmd j")
+  child.cmd("normal! G")
+  child.cmd("wincmd k")
+  child.cmd("normal! gg")
+  -- The windows are scrolled past the drawing: two ranges that both have rows of the block.
+  child.lua([[
+    local render = require("rubric.render")
+    render.ranges = function() return { { 0, 10 }, { 20, 37 } } end
+    require("rubric.mermaid").reset()
+    vim.cmd("normal! j")
+  ]])
+  eq(child.lua_get([[require("rubric.mermaid").stats()]]), { hits = 0, misses = 1 })
+  eq(#diagram_at(2) >= 30, true)
+  expect_no_errors()
+end
+
+T["chart"]["stays a code block with the reason in a window too narrow for it"] = function()
+  local reasons = fresh_log()
+  local packet = { "```mermaid", "packet", '0-15: "Source"', '16-31: "Target"', "```" }
+  child.o.columns = 47
+  drawn_buffer(packet)
+  local hint = "mermaid: too large to draw (32 bits in a row need a width of 33)"
+  eq(parts(0).inline.chunks, { { hint, HINT_HL } })
+  eq(parts(1), { band = BAND })
+  -- Narrower still: the reason is the same, and logged once.
+  child.o.columns = 40
+  child.cmd("redraw")
+  eq(parts(0).inline.chunks, { { hint, HINT_HL } })
+  eq(reasons(), { hint })
+  -- The editor is wide enough for a window of its own.
+  child.cmd("normal! 2G")
+  child.cmd("Rubric mermaid")
+  eq(child.api.nvim_win_get_config(0).relative, "editor")
+  child.type_keys("q")
+  child.cmd("normal! G")
+  child.o.columns = 48
+  child.cmd("redraw")
+  eq(width_at(0, 0), 33)
+  expect_no_errors()
 end
 
 return T

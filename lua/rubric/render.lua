@@ -64,7 +64,7 @@ end
 ---@field last integer row after the last one to draw, 0-based exclusive
 ---@field reveal integer|nil row that shows its original text
 ---@field config rubric.Config
----@field private drawn table<string, boolean> what was drawn once, shared by the contexts of one draw
+---@field private answers table<string, any> what `shared()` was answered, by key: one table for the contexts of a draw
 ---@field keeps_conceals boolean|nil the buffer keeps the conceals of Neovim's own Markdown highlighting, and its windows the height made for its lines (an LSP float): see `render()`
 local Context = {}
 Context.__index = Context
@@ -106,7 +106,7 @@ end
 
 ---Place an extmark in rubric's namespace on any row of the buffer: outside the context's rows
 ---and on the revealed row too. Only for an element drawn as a whole, which decides itself what
----the cursor reveals and guards with `once()` against drawing twice (a Mermaid diagram).
+---the cursor reveals and guards with `shared()` against drawing twice (a Mermaid diagram).
 ---@param row integer 0-based
 ---@param col integer 0-based
 ---@param opts vim.api.keyset.set_extmark
@@ -115,23 +115,17 @@ function Context:place(row, col, opts)
   vim.api.nvim_buf_set_extmark(self.buf, M.ns, row, col, opts)
 end
 
----Whether `key` is asked for the first time in this draw. The contexts of a draw share the
----answer: an element that reaches into two of them draws it as a whole in the first one.
+---What `make()` returns, called once for each `key` in a draw. The contexts of a draw share the
+---answer: an element that reaches into two of them is drawn as a whole by the first one.
+---@generic T
 ---@param key string
----@return boolean
-function Context:once(key)
-  if self.drawn[key] then
-    return false
+---@param make fun(): T
+---@return T
+function Context:shared(key, make)
+  if self.answers[key] == nil then
+    self.answers[key] = make()
   end
-  self.drawn[key] = true
-  return true
-end
-
----Whether `key` was asked of `once()` in this draw, by any of its contexts.
----@param key string
----@return boolean
-function Context:seen(key)
-  return self.drawn[key] == true
+  return self.answers[key]
 end
 
 ---The text of `row`.
@@ -324,8 +318,8 @@ local function draw(buf, parser, tree, ranges, reveal, keeps_conceals, complete)
   local root = tree:root()
   local inline_parser = parser:children().markdown_inline
   local contexts = {}
-  ---@type table<string, boolean>
-  local drawn = {}
+  ---@type table<string, any>
+  local answers = {}
   for i, range in ipairs(ranges) do
     contexts[i] = setmetatable({
       buf = buf,
@@ -337,7 +331,7 @@ local function draw(buf, parser, tree, ranges, reveal, keeps_conceals, complete)
       last = range[2],
       reveal = reveal,
       config = config,
-      drawn = drawn,
+      answers = answers,
       keeps_conceals = keeps_conceals,
     }, Context)
   end

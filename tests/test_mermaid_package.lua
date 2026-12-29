@@ -1,5 +1,5 @@
 -- What stands between rubric and the package that draws Mermaid diagrams, mermaid-text.lua
--- (lua/rubric/mermaid.lua): the cache, the log, the types rubric draws, and a package that is missing,
+-- (lua/rubric/mermaid.lua): the cache, the log, the types it passes on, and a package that is missing,
 -- broken or fails. The diagrams in a buffer have their specs in tests/test_mermaid.lua, the health
 -- check in tests/test_health.lua. The drawings themselves are tested in the package.
 
@@ -25,20 +25,21 @@ local T = MiniTest.new_set({
 
 local AB = { "┌───┐   ┌───┐", "│ A ├──►│ B │", "└───┘   └───┘" }
 
--- The lines of the diagram `text`, or nil, and the reason there is none.
-local function render(text)
+-- The lines of the diagram `text`, or nil, and the reason there is none. In 80 columns when no
+-- `width` is given.
+local function render(text, width)
   local result = child.lua(
     [[
       local diagram, err = require("rubric.mermaid").render(...)
       return { lines = diagram and diagram.lines, err = err }
     ]],
-    { text }
+    { text, width or 80 }
   )
   return result.lines, result.err
 end
 
-local function reason(text)
-  local lines, err = render(text)
+local function reason(text, width)
+  local lines, err = render(text, width)
   eq(lines, nil)
   return err
 end
@@ -138,12 +139,24 @@ T["cache"]["keeps a diagram until its text changes"] = function()
   eq(
     child.lua([[
       local render = require("rubric.mermaid").render
-      return rawequal(render("graph LR\nA --> B"), render("graph LR\nA --> B"))
+      return rawequal(render("graph LR\nA --> B", 80), render("graph LR\nA --> B", 80))
     ]]),
     true
   )
   eq(stats(), { hits = 2, misses = 1 })
   render("graph LR\nA --> C")
+  eq(stats(), { hits = 2, misses = 2 })
+end
+
+T["cache"]["keeps a diagram for each width asked for"] = function()
+  local source = 'pie\n"a" : 1\n"b" : 2'
+  local function width_of(lines)
+    return math.max(unpack(vim.tbl_map(vim.api.nvim_strwidth, lines)))
+  end
+  for _ = 1, 2 do
+    eq(width_of(render(source, 40)), 40)
+    eq(width_of(render(source, 60)), 60)
+  end
   eq(stats(), { hits = 2, misses = 2 })
 end
 
@@ -159,9 +172,9 @@ T["cache"]["is emptied when it has too many diagrams"] = function()
   local size = child.lua([[
     local mermaid = require("rubric.mermaid")
     for index = 1, mermaid.CACHE_SIZE do
-      mermaid.render("graph LR\nA --> B" .. index)
+      mermaid.render("graph LR\nA --> B" .. index, 80)
     end
-    mermaid.render("graph LR\nA --> B1")
+    mermaid.render("graph LR\nA --> B1", 80)
     return mermaid.CACHE_SIZE
   ]])
   eq(stats(), { hits = 1, misses = size })
@@ -178,6 +191,10 @@ T["log"]["has the reason a text is not drawn once"] = function()
   eq(reason("graph TD\nA ~~~ B"), err)
   eq(stats(), { hits = 1, misses = 1 })
   eq(log(), { { "WARN", "mermaid: " .. err } })
+  -- Tried again for another width, not logged again.
+  eq(reason("graph TD\nA ~~~ B", 40), err)
+  eq(stats(), { hits = 1, misses = 2 })
+  eq(#log(), 1)
   reason("graph TD\nA ~~~ C")
   eq(#log(), 2)
 end
@@ -196,51 +213,26 @@ end
 
 T["types"] = MiniTest.new_set()
 
-T["types"]["other than flowcharts and sequence diagrams are not drawn"] = function()
-  local cases = {
-    { "classDiagram\n  Animal <|-- Duck", "classDiagram" },
-    { "stateDiagram-v2\n  [*] --> A", "stateDiagram-v2" },
-    { 'pie\n  "a": 1', "pie" },
-    { "flowchart-elk TD\n  A --> B", "flowchart-elk" },
-    -- After what may stand before the first word.
-    { "\n  \194\160classDiagram\n  A <|-- B", "classDiagram" },
-    { "%% graph TD\nclassDiagram\n  A <|-- B", "classDiagram" },
-    { "%%{init: {\n  'theme': 'dark'\n}}%% classDiagram\n  A <|-- B", "classDiagram" },
-    { "---\ntitle: graph\n---\nclassDiagram\n  A <|-- B", "classDiagram" },
-    { "---\n---\nclassDiagram\n  A <|-- B", "classDiagram" },
-    { "%% c\n---\ntitle: x\n---\nclassDiagram\n  A <|-- B", "classDiagram" },
-    { "%%{ note\nclassDiagram\n  A <|-- B", "classDiagram" },
-    { "\227\128\128classDiagram\n  A <|-- B", "classDiagram" },
-    { "aWordThatIsLongerThanAnyKeyword", "aWordThatIsLongerTha…" },
-  }
-  for _, case in ipairs(cases) do
-    eq({ case[1], reason(case[1]) }, { case[1], ('"%s" is not supported'):format(case[2]) })
+T["types"]["are those of the package"] = function()
+  for _, source in ipairs({
+    "graph LR\nA --> B",
+    "sequenceDiagram\nA->>B: x",
+    "classDiagram\nAnimal <|-- Duck",
+    "stateDiagram-v2\n[*] --> A",
+    "%% a comment\nmindmap\n  root\n    leaf",
+    '---\ntitle: x\n---\npie-beta\n"a": 1',
+  }) do
+    eq({ source, #(render(source) or {}) > 0 }, { source, true })
   end
 end
 
-T["types"]["are found after what may stand before the first word"] = function()
-  local before = {
-    "",
-    "\n  \194\160",
-    "\239\187\191",
-    "%% classDiagram\n%%\n",
-    "%%{init: {\n  'theme': 'dark'\n}}%%\n",
-    "---\nconfig:\n  theme: dark\n---\n",
-    "---\nconfig: |\n  a\n  ---\n  b\n---\n",
-  }
-  for _, text in ipairs(before) do
-    eq({ text, (render(text .. "graph LR\nA --> B")) }, { text, AB })
-    eq({ text, #render(text .. "sequenceDiagram\nA->>B: x") > 0 }, { text, true })
-  end
-  eq(render("graph LR;A --> B"), AB)
-  -- The directive below does not close the one above.
-  eq(render("%%{ note\ngraph LR\n%%{init: {}}%%\nA --> B"), AB)
+T["types"]["may be ones rubric has never heard of"] = function()
+  fake([[return { lines = { text }, chunks = { { { text } } }, width = #text, height = 1 }]])
+  eq(render("typeOfALaterVersion"), { "typeOfALaterVersion" })
 end
 
-T["types"]["leave a text without a first word to the package"] = function()
-  eq(reason(""), "the diagram is empty")
-  eq(reason("%% Only a comment."), "the diagram is empty")
-  eq(reason("---\ntitle: x\nclassDiagram"), "line 1: the front matter is not closed")
+T["types"]["the package does not know give its reason"] = function()
+  eq(reason("flowchart-elk TD\n  A --> B"), '"flowchart-elk" is not supported')
 end
 
 T["missing package"] = MiniTest.new_set({ hooks = { pre_case = uninstall } })
