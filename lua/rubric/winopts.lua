@@ -53,6 +53,11 @@ local starting = {}
 ---@type integer|nil
 local last_window
 
+---The global values of the options in the window last entered or left, noted then: it may be closed
+---when the next one is entered.
+---@type rubric.winopts.Values
+local last_globals = {}
+
 ---@param win integer
 ---@return rubric.winopts.Values
 local function current(win)
@@ -262,21 +267,21 @@ end
 
 ---Whether something set `values`, options of `win`: one is another value than a new window gets, the
 ---user's global one. The global value of the current window is no help for that window itself
----(`vim.wo[win]` sets both): it is compared with Neovim's default, or with the global value of the
----window that was current before it.
+---(`vim.wo[win]` sets both): it is compared with Neovim's default, or with `globals`.
 ---@param win integer
 ---@param values rubric.winopts.Values
----@param before? integer the window that was current before `win` was entered, just now
+---@param globals? rubric.winopts.Values the global values of the window that was current before `win`
 ---@return boolean
-local function is_custom(win, values, before)
-  local other = before or vim.api.nvim_get_current_win()
-  local has_other = other ~= win and vim.api.nvim_win_is_valid(other)
+local function is_custom(win, values, globals)
+  local is_current = win == vim.api.nvim_get_current_win()
   for name, value in pairs(values) do
     local initial
-    if has_other then
-      initial = vim.api.nvim_get_option_value(name, { scope = "global", win = other })
-    else
+    if globals then
+      initial = globals[name]
+    elseif is_current then
       initial = vim.api.nvim_get_option_info2(name, {}).default
+    else
+      initial = vim.api.nvim_get_option_value(name, { scope = "global" })
     end
     if value ~= initial then
       return true
@@ -356,7 +361,7 @@ local function was_set_since(win)
     return true
   end
   -- Opened without autocommands, and not drawn yet: as sync_unannounced() does then.
-  return is_custom(win, current(win), last_window)
+  return is_custom(win, current(win), last_globals)
 end
 
 ---`win` was entered, or shows another buffer or one loaded again.
@@ -384,6 +389,9 @@ end
 ---@param win integer
 local function visited(win)
   last_window = win
+  for name in pairs(VALUES) do
+    last_globals[name] = vim.api.nvim_get_option_value(name, { scope = "global" })
+  end
 end
 
 ---`win` is about to close: keep the user's values for the next window that shows its buffer.

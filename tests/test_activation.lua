@@ -1215,6 +1215,41 @@ special["keep the options of a floating window opened without autocommands when 
   end,
 })
 
+special["keep the options of a floating window entered as another one closes"] = MiniTest.new_set({
+  -- As above: the window that was current before is gone when the floating one is entered.
+  parametrize = {
+    { { conceallevel = 3, concealcursor = "nvic" }, { 3, "nvic" } },
+    { { conceallevel = 0 }, { 0, "" } },
+    { {}, { 2, "v" } },
+  },
+}, {
+  test = function(options, expected)
+    child.cmd("set conceallevel=1")
+    local win, entered = unpack(child.lua(
+      [[
+        local options, config = ...
+        local buf = vim.api.nvim_create_buf(false, true)
+        vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "# One", "", "text" })
+        vim.bo[buf].filetype = "markdown"
+        local closing = vim.api.nvim_open_win(vim.api.nvim_create_buf(false, true), true, config)
+        config.noautocmd = true
+        local win = vim.api.nvim_open_win(buf, false, config)
+        for name, value in pairs(options) do
+          vim.wo[win][name] = value
+        end
+        -- The window Neovim enters when the current one closes is the previous one.
+        vim.cmd(("noautocmd call win_gotoid(%d) | noautocmd call win_gotoid(%d)"):format(win, closing))
+        vim.api.nvim_win_close(closing, true)
+        return { win, vim.api.nvim_get_current_win() }
+      ]],
+      { options, PAGE_FLOAT }
+    ))
+    eq(entered, win)
+    draw()
+    eq(winopts_of(win), expected)
+  end,
+})
+
 special["keep rubric's options in an entered floating window when no plugin set them"] = function()
   child.cmd("set conceallevel=1 concealcursor=n")
   local win = open_float_with({})
