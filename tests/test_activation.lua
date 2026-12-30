@@ -1128,6 +1128,141 @@ special["give back the options a plugin set last"] = function()
   eq(winopts_of(win), { 1, "nvic" })
 end
 
+-- The options a plugin sets on its floating window after the filetype, and those the window has then.
+local PLUGIN_OPTIONS = {
+  { { conceallevel = 3, concealcursor = "nvic" }, { 3, "nvic" } },
+  { { conceallevel = 0, concealcursor = "" }, { 0, "" } },
+  { { conceallevel = 3 }, { 3, "v" } },
+  { { concealcursor = "nvic" }, { 2, "nvic" } },
+}
+
+-- Show a Markdown scratch buffer in a floating window that is not entered, then set `options` on it.
+-- Returns the window.
+local function open_float_with(options, config)
+  return child.lua(
+    [[
+      local options, config = ...
+      local buf = vim.api.nvim_create_buf(false, true)
+      vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "# One", "", "text" })
+      vim.bo[buf].filetype = "markdown"
+      local win = vim.api.nvim_open_win(buf, false, config)
+      for name, value in pairs(options) do
+        vim.wo[win][name] = value
+      end
+      return win
+    ]],
+    { options, config or PAGE_FLOAT }
+  )
+end
+
+special["keep the options of their floating window when it is entered"] = MiniTest.new_set({
+  parametrize = PLUGIN_OPTIONS,
+}, {
+  test = function(options, expected)
+    local before = child.api.nvim_get_current_win()
+    local win = open_float_with(options)
+    for _ = 1, 2 do
+      child.api.nvim_set_current_win(win)
+      eq(winopts_of(win), expected)
+      draw()
+      eq(winopts_of(win), expected)
+      child.api.nvim_set_current_win(before)
+      draw()
+      eq(winopts_of(win), expected)
+    end
+    child.api.nvim_set_current_win(win)
+    child.cmd("Rubric disable")
+    eq(winopts_of(win), expected)
+  end,
+})
+
+special["keep the options of a floating window opened without autocommands when it is entered"] = MiniTest.new_set({
+  -- The options the plugin sets, whether Neovim draws the window before it is entered, and the
+  -- options it has then (the user's global ones are 1, "").
+  parametrize = {
+    { { conceallevel = 3, concealcursor = "nvic" }, true, { 3, "nvic" } },
+    { { conceallevel = 3, concealcursor = "nvic" }, false, { 3, "nvic" } },
+    { { conceallevel = 0 }, true, { 0, "" } },
+    { { conceallevel = 0 }, false, { 0, "" } },
+    { {}, true, { 2, "v" } },
+    { {}, false, { 2, "v" } },
+  },
+}, {
+  test = function(options, drawn, expected)
+    child.cmd("set conceallevel=1")
+    -- In one call when not drawn: Neovim draws between two.
+    local win = child.lua(
+      [[
+        local options, config, drawn = ...
+        local buf = vim.api.nvim_create_buf(false, true)
+        vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "# One", "", "text" })
+        vim.bo[buf].filetype = "markdown"
+        local win = vim.api.nvim_open_win(buf, false, config)
+        for name, value in pairs(options) do
+          vim.wo[win][name] = value
+        end
+        if not drawn then
+          vim.api.nvim_set_current_win(win)
+        end
+        return win
+      ]],
+      { options, without_autocommands(PAGE_FLOAT), drawn }
+    )
+    draw()
+    child.api.nvim_set_current_win(win)
+    draw()
+    eq(winopts_of(win), expected)
+  end,
+})
+
+special["keep rubric's options in an entered floating window when no plugin set them"] = function()
+  child.cmd("set conceallevel=1 concealcursor=n")
+  local win = open_float_with({})
+  eq(winopts_of(win), { 2, "v" })
+  child.api.nvim_set_current_win(win)
+  draw()
+  eq(winopts_of(win), { 2, "v" })
+  child.cmd("Rubric disable")
+  eq(winopts_of(win), { 1, "n" })
+end
+
+special["get rubric's options in an entered floating window by :Rubric enable"] = function()
+  local win = open_float_with({ conceallevel = 3, concealcursor = "nvic" })
+  child.api.nvim_set_current_win(win)
+  child.cmd("Rubric enable")
+  eq(winopts_of(win), { 2, "v" })
+  child.cmd("Rubric disable")
+  eq(winopts_of(win), { 3, "nvic" })
+end
+
+special["get rubric's options in an entered floating window made a normal one"] = function()
+  local before = child.api.nvim_get_current_win()
+  local win = open_float_with({ conceallevel = 3, concealcursor = "nvic" })
+  -- Entered before Neovim draws it as a normal one.
+  child.lua(
+    [[
+      local win, before = ...
+      vim.api.nvim_win_set_config(win, { split = "below", win = before })
+      vim.api.nvim_set_current_win(win)
+    ]],
+    { win, before }
+  )
+  eq(winopts_of(win), { 2, "v" })
+  child.api.nvim_win_set_config(win, PAGE_FLOAT)
+  draw()
+  eq(winopts_of(win), { 3, "nvic" })
+end
+
+special["get rubric's options in a normal window that is entered"] = function()
+  local float = open_float_with({ conceallevel = 3, concealcursor = "nvic" })
+  child.api.nvim_set_current_win(float)
+  local buf = child.api.nvim_win_get_buf(float)
+  local win = child.api.nvim_open_win(buf, false, { split = "below", win = 1000 })
+  child.api.nvim_set_option_value("conceallevel", 0, { scope = "local", win = win })
+  child.api.nvim_set_current_win(win)
+  eq(winopts_of(win), { 2, "v" })
+end
+
 special["are drawn in full in a floating window by :Rubric enable"] = function()
   local win = open_page_float()
   child.lua("vim.api.nvim_win_call(..., function() vim.cmd('Rubric enable') end)", { win })
