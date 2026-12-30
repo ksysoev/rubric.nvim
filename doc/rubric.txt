@@ -608,12 +608,13 @@ window, with a scroll bar under it: >
     └────────────┴─────┴──────…     …────┴─────┴────────────┘
     ◂━━━━━━━━━━━━━━━━━───────▸     ◂───────━━━━━━━━━━━━━━━━━▸
 <
-|:Rubric-scroll| moves it sideways. A `…` stands at each edge where the table
-goes on, and the thumb of the bar shows which part of it is seen. The
-indentation of a list item and the bars of a quote do not move. Each table
-has a position of its own, which it keeps while the text around it is edited,
-until the buffer is unloaded or |:Rubric-disable| is run in it. All windows
-that show the buffer show the same part, cut to the narrowest one that wraps.
+`zl` moves it to the right and `zh` to the left (|rubric-scroll-keys|), as does
+|:Rubric-scroll|. A `…` stands at each edge where the table goes on, and the
+thumb of the bar shows which part of it is seen. The indentation of a list
+item and the bars of a quote do not move. Each table has a position of its
+own, which it keeps while the text around it is edited, until the buffer is
+unloaded or |:Rubric-disable| is run in it. All windows that show the buffer
+show the same part, cut to the narrowest one that wraps.
 
 Neovim wraps a line by all of its text, hidden parts included, and by what is
 added to it: a row with a long hidden URL would take several screen lines,
@@ -1141,9 +1142,10 @@ has 'wrap' on is drawn cut to the window, with a scroll bar under it: >
     └───────────┘   └───────…     …─────────┘   └─────────┘
     ◂━━━━━━━━━━━━───────────▸     ◂───────────━━━━━━━━━━━━▸
 <
-|:Rubric-scroll| moves it sideways, up to its last column. With the cursor in
-the block all of its source shows, so scroll it with the cursor outside: the
-command takes the nearest diagram or table in sight. The diagram is back at
+`zl` moves it to the right, up to its last column, and `zh` to the left
+(|rubric-scroll-keys|), as does |:Rubric-scroll|. With the cursor in the block
+all of its source shows, so scroll it with the cursor outside: the keys and
+the command take the nearest diagram or table in sight. The diagram is back at
 its position when the cursor leaves the block. For the rest it goes as with a
 wide table (|rubric-tables-wrap|): the edges and the bar, the indentation and
 the quote bars, how long the position is kept, and several windows.
@@ -1172,10 +1174,10 @@ text is set ('number', 'relativenumber', 'numberwidth', 'signcolumn',
 
                                                        *rubric-mermaid-window*
 Seeing all of a large diagram ~
-With 'wrap', |:Rubric-scroll| shows every column of a diagram that is too wide
-(|rubric-mermaid-wide|). Other parts of a diagram larger than the window
-cannot all be scrolled into view in place, because Neovim ties scrolling to
-the lines of the buffer and to the cursor:
+With 'wrap', `zl` and |:Rubric-scroll| show every column of a diagram that is
+too wide (|rubric-mermaid-wide|). Other parts of a diagram larger than the
+window cannot all be scrolled into view in place, because Neovim ties
+scrolling to the lines of the buffer and to the cursor:
 • Too tall: the rows of the diagram are virtual lines, and rows in the middle
   of one much taller than the window may never show. Scrolling can move the
   cursor into the block, which then shows its source.
@@ -1238,8 +1240,9 @@ block or the width it is fitted to changes. See |rubric-config-mermaid|.
 
 rubric has helpers that edit Markdown. They work in the buffers rubric
 renders, and only there; their commands work in any buffer. The checkbox
-toggle, the list continuation and the table cell navigation have keys; table
-auto-align (|rubric-table-align|) runs when insert mode is left.
+toggle, the list continuation and the table cell navigation have keys, and so
+has scrolling a wide table or diagram; table auto-align (|rubric-table-align|)
+runs when insert mode is left.
 
                                                       *rubric-checkbox-toggle*
 Checkbox toggle ~
@@ -1518,6 +1521,25 @@ buffer and end with the `<Plug>` mapping: >lua
 <
 Set the keys to `false` to turn them off.
 
+                                                          *rubric-scroll-keys*
+Scrolling what is wider than the window ~
+A table or a Mermaid diagram that is drawn cut to the window
+(|rubric-tables-wrap|, |rubric-mermaid-wide|) moves sideways with `zl`, to the
+right, and `zh`, to the left, in Normal mode: by 6 columns, or with a count by
+that many times 6, so `5zl` moves it by 30. They move what |:Rubric-scroll|
+does: the table under the cursor, else the nearest table or diagram in sight.
+At its first or last column it stays where it is.
+
+Everywhere else the keys do what they do in Neovim (|zh|, |zl|), with their
+count: in a window with 'nowrap', with nothing in sight to scroll, and with
+`scroll.enabled = false`. A global mapping of the key runs instead when there
+is one. To use other keys, which then do what `zh` and `zl` do there: >lua
+    require("rubric").setup({
+      keymaps = { scroll_left = "<S-Left>", scroll_right = "<S-Right>" },
+    })
+<
+Set the keys to `false` to turn them off.
+
                                                               *rubric-keymaps*
 Keys ~
 The keys are buffer-local. A buffer gets them when rubric starts rendering
@@ -1566,6 +1588,17 @@ option (|rubric-config-keymaps|) changes a key or turns it off: >lua
     buffer, else that key itself; <Tab> or <S-Tab> when rubric set none.
     They are defined in every buffer, whatever the `keymaps` option is.
 
+                                                  *<Plug>(rubric-scroll-left)*
+                                                 *<Plug>(rubric-scroll-right)*
+<Plug>(rubric-scroll-left)
+<Plug>(rubric-scroll-right)
+    `zh` and `zl` for what is wider than the window (|rubric-scroll-keys|), in
+    Normal mode. Where rubric has nothing to do they run a global mapping of
+    the key rubric set in the buffer, else the built-in |zh| or |zl|. They are
+    defined in every buffer, whatever the `keymaps` option is: >lua
+        vim.keymap.set("n", "<S-Left>", "<Plug>(rubric-scroll-left)")
+        vim.keymap.set("n", "<S-Right>", "<Plug>(rubric-scroll-right)")
+<
                                                       *<Plug>(rubric-mermaid)*
 <Plug>(rubric-mermaid)
     |:Rubric-mermaid|, in Normal mode. It is defined in every buffer. No key
@@ -1699,6 +1732,8 @@ Defaults: >lua
         list_above = "O",
         table_next = "<Tab>",
         table_prev = "<S-Tab>",
+        scroll_left = "zh",
+        scroll_right = "zl",
         mermaid = false,
       },
     }
@@ -2037,6 +2072,9 @@ keymaps ~
       Default "<Tab>".
     • `table_prev`: in a table, move to the previous cell, in the same
       modes. Default "<S-Tab>".
+    • `scroll_left`: scroll a table or a diagram that is wider than the window
+      to the left, in Normal mode (|rubric-scroll-keys|). Default "zh".
+    • `scroll_right`: scroll it to the right, in Normal mode. Default "zl".
     • `mermaid`: open the Mermaid diagram under the cursor in a window of its
       own, in Normal mode (|:Rubric-mermaid|). Default `false`.
 
@@ -2075,11 +2113,9 @@ keymaps ~
     in sight. A block that shows its source, with the cursor in it, does not
     count. At its first or last column it stays where it is. It reports an
     error when there is nothing in sight to scroll. The number comes last:
-    Neovim reads one before the command as a line. For keys: >lua
+    Neovim reads one before the command as a line. The keys `zh` and `zl` do
+    the same (|rubric-scroll-keys|).
 
-    vim.keymap.set("n", "<S-Left>", "<Cmd>Rubric scroll left<CR>")
-    vim.keymap.set("n", "<S-Right>", "<Cmd>Rubric scroll right<CR>")
-<
 :Rubric mermaid                                       *:Rubric-mermaid*
     Open the diagram of the Mermaid block under the cursor, fences included,
     in a floating window, and go there. The diagram is the text of the
@@ -2271,8 +2307,8 @@ outside the block:
   that wraps its lines, and `scroll.enabled` is `false`, or the window has
   fewer than 10 columns for it or cannot hide its source lines
   (|rubric-mermaid-wide|). Set `scroll.enabled`: a diagram wider than the
-  window is then drawn cut to it, and `:Rubric scroll right` shows the rest
-  (|:Rubric-scroll|). Or widen the window, use `:set nowrap`, or open the
+  window is then drawn cut to it, and `zl` shows the rest
+  (|rubric-scroll-keys|). Or widen the window, use `:set nowrap`, or open the
   diagram with `:Rubric mermaid`. Or the diagrams are turned off, with
   `mermaid.enabled = false`.
 With the cursor in the block it always shows its source.

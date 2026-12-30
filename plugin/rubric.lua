@@ -29,8 +29,8 @@ vim.keymap.set({ "n", "x" }, "<Plug>(rubric-checkbox)", function()
   return require("rubric.checkbox").operator()
 end, { expr = true, desc = "Rubric: toggle checkbox" })
 
--- Not expression mappings: they change the buffer. Where they have nothing to do, the key does
--- what it does without rubric (fallback() in lua/rubric/keymaps.lua).
+-- Not expression mappings: they change the buffer or draw it again. Where they have nothing to do,
+-- the key does what it does without rubric (fallback() in lua/rubric/keymaps.lua).
 vim.keymap.set("i", "<Plug>(rubric-list-enter)", function()
   require("rubric.continue").enter()
 end, { desc = "Rubric: continue list" })
@@ -46,6 +46,12 @@ end, { desc = "Rubric: next table cell" })
 vim.keymap.set({ "n", "i" }, "<Plug>(rubric-table-prev)", function()
   require("rubric.navigate").press(-1)
 end, { desc = "Rubric: previous table cell" })
+vim.keymap.set("n", "<Plug>(rubric-scroll-left)", function()
+  require("rubric.scroll").press(-1)
+end, { desc = "Rubric: scroll wide block left" })
+vim.keymap.set("n", "<Plug>(rubric-scroll-right)", function()
+  require("rubric.scroll").press(1)
+end, { desc = "Rubric: scroll wide block right" })
 
 -- The command itself: it changes no buffer, and tells when there is no diagram to open.
 vim.keymap.set("n", "<Plug>(rubric-mermaid)", "<Cmd>Rubric mermaid<CR>", { desc = "Rubric: open Mermaid diagram" })

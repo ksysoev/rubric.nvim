@@ -46,7 +46,8 @@ ER diagrams, gantt and pie charts, mindmaps, git graphs and
 [mermaid-text.lua](https://github.com/ksysoev/mermaid-text.lua) draws them, in pure Lua: no external tool and no image
 protocol.
 With the cursor in the block you see its source, and `:Rubric mermaid` opens the diagram in a window of its own, to
-scroll, search and yank. A diagram wider than the window is cut to it, with a scroll bar under it, like a wide table.
+scroll, search and yank. A diagram wider than the window is cut to it, with a scroll bar under it, and `zl` and `zh`
+scroll it, like a wide table.
 [More in the manual](https://ksysoev.github.io/rubric.nvim/mermaid.html#rubric-mermaid)
 
 <details><summary>Watch the demo</summary>
@@ -71,7 +72,7 @@ block quote with the right marker, and the numbers after a new item are updated.
 
 Tables show with borders and aligned columns, however uneven the source is. Leaving Insert mode in a table aligns the
 source too. Tab and Shift-Tab move between the cells, and Tab in the last cell adds a row. A table wider than the window
-is cut to it, with a scroll bar under it: `:Rubric scroll right` shows the rest.
+is cut to it, with a scroll bar under it: `zl` shows the rest, and `zh` goes back.
 [More in the manual](https://ksysoev.github.io/rubric.nvim/editing.html#rubric-table-align)
 
 <details><summary>Watch the demo</summary>

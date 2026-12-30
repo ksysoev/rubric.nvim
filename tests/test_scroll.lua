@@ -540,6 +540,231 @@ T[":Rubric scroll"]["is completed"] = function()
   eq(child.fn.getcompletion("Rubric scroll right ", "cmdline"), {})
 end
 
+-- The keys `zh` and `zl`, and their <Plug> mappings.
+T["keys"] = MiniTest.new_set()
+
+-- 111 columns as drawn, in a window of 50: 61 to scroll by.
+local DIGITS = ""
+for i = 0, 49 do
+  DIGITS = DIGITS .. ("%02d"):format(i)
+end
+local WIDER = { "| Name | " .. DIGITS .. " |", "|---|---|", "| a | b |" }
+
+-- How many columns the table WIDER, with its first row on the screen row `row`, is scrolled by.
+local function offset(row)
+  local text = screen_rows(row, row)[1]
+  local drawn = "│ Name │ " .. DIGITS .. " │"
+  -- Without the first column, which is a `…` when the table is scrolled.
+  local seen = vim.fn.strcharpart(text, 1, 40)
+  for at = 0, 70 do
+    if vim.fn.strcharpart(drawn, at + 1, 40) == seen then
+      return at
+    end
+  end
+  return -1
+end
+
+local function leftcol()
+  return child.fn.winsaveview().leftcol
+end
+
+T["keys"]["scroll a wide table by 6 columns, times the count, and stop at its ends"] = function()
+  open_lines(list("", WIDER, ""))
+  eq(offset(3), 0)
+  child.type_keys("zh")
+  eq(offset(3), 0)
+  child.type_keys("zl")
+  eq(offset(3), 6)
+  child.type_keys("zl")
+  eq(offset(3), 12)
+  child.type_keys("zh")
+  eq(offset(3), 6)
+  child.type_keys("zh")
+  child.type_keys("5zl")
+  eq(offset(3), 30)
+  child.type_keys("4zh")
+  eq(offset(3), 6)
+  child.type_keys("1000zl")
+  local at_end = helpers.screen_text(child)
+  eq(screen_rows(3, 3)[1]:find("4849 │", 1, true) ~= nil, true)
+  child.type_keys("zl")
+  eq(helpers.screen_text(child), at_end)
+  child.type_keys("1000zh")
+  eq(offset(3), 0)
+  -- A count goes to the key alone.
+  child.type_keys("5zl", "j")
+  eq(child.fn.line("."), 2)
+  local by_key = helpers.screen_text(child)
+  child.cmd("Rubric scroll left 1000")
+  child.cmd("Rubric scroll right 5")
+  eq(helpers.screen_text(child), by_key)
+  expect_no_errors()
+end
+
+T["keys"]["scroll the table under the cursor, else the nearest one in sight"] = function()
+  child.o.lines = 30
+  open_lines(list("", WIDE, "", "text", "", "", "", WIDE, ""), 3)
+  local function moved()
+    local out = {}
+    for _, row in ipairs(screen_rows(1, 28)) do
+      if row:find("◂", 1, true) then
+        out[#out + 1] = row:find("◂─", 1, true) == 1
+      end
+    end
+    return out
+  end
+  child.type_keys("zl")
+  eq(moved(), { true, false })
+  child.cmd("normal! 9G")
+  child.type_keys("zl")
+  eq(moved(), { true, true })
+  child.cmd("normal! 6G")
+  child.type_keys("zh")
+  eq(moved(), { false, true })
+  expect_no_errors()
+end
+
+T["keys"]["scroll a Mermaid diagram"] = function()
+  open_lines({ "", "```mermaid", "flowchart LR", "A[Check out the code] --> B[Run the specs] --> C[Release it]", "```" })
+  local start = helpers.screen_text(child)
+  eq(start:find("▸", 1, true) ~= nil, true)
+  child.type_keys("zl")
+  eq(helpers.screen_text(child) ~= start, true)
+  child.type_keys("zh")
+  eq(helpers.screen_text(child), start)
+  expect_no_errors()
+end
+
+T["keys"]["scroll the window where it does not wrap, with their count"] = function()
+  open_lines(list(("x"):rep(200), "", WIDE, ""))
+  child.cmd("set nowrap sidescroll=1")
+  child.cmd("normal! 100|")
+  child.fn.winrestview({ leftcol = 70 })
+  child.type_keys("zl")
+  eq(leftcol(), 71)
+  child.type_keys("5zl")
+  eq(leftcol(), 76)
+  child.type_keys("3zh")
+  eq(leftcol(), 73)
+  child.type_keys("zh")
+  eq(leftcol(), 72)
+  expect_no_errors()
+end
+
+T["keys"]["scroll a window that does not wrap, and not the table that another window shows cut"] = function()
+  child.o.lines = 34
+  open_lines(list(("x"):rep(200), "", WIDE, ""))
+  child.cmd("split")
+  child.cmd("setlocal nowrap")
+  child.cmd("normal! 100|")
+  child.fn.winrestview({ leftcol = 70 })
+  local function bar()
+    return helpers.screen_text(child):match("◂[━─]+▸")
+  end
+  local before = bar()
+  eq(type(before), "string")
+  child.type_keys("2zl")
+  eq(leftcol(), 72)
+  eq(bar(), before)
+  child.cmd("wincmd j")
+  child.type_keys("2zl")
+  eq(bar() ~= before, true)
+end
+
+T["keys"]["do nothing to a table that is out of sight, or while the scroll view is off"] = function()
+  open_lines(list(WIDE, "", numbered("text ", 30)), 34)
+  local before = helpers.screen_text(child)
+  child.type_keys("2zl")
+  eq(helpers.screen_text(child), before)
+  child.cmd("normal! gg5G")
+  eq(helpers.screen_text(child):find(LEFT[6], 1, true) ~= nil, true)
+
+  setup({ scroll = { enabled = false } })
+  before = helpers.screen_text(child)
+  child.type_keys("2zl")
+  eq(helpers.screen_text(child), before)
+  -- The built-in keys: they scroll the window once it can.
+  child.cmd("set nowrap")
+  child.type_keys("3zl")
+  eq(leftcol(), 3)
+  child.type_keys("2zh")
+  eq(leftcol(), 1)
+  expect_no_errors()
+end
+
+T["keys"]["run a global mapping where there is nothing to scroll"] = function()
+  child.cmd("nnoremap zl <Cmd>let g:ran = v:count<CR>")
+  open_lines(list("", WIDE, ""))
+  child.type_keys("2zl")
+  eq(screen_rows(2, 7), RIGHT)
+  eq(child.fn.exists("g:ran"), 0)
+  child.cmd("set nowrap")
+  child.type_keys("4zl")
+  eq(child.g.ran, 4)
+end
+
+T["keys"]["are <Plug> mappings too, in every buffer"] = function()
+  setup({ keymaps = { scroll_left = false, scroll_right = false } })
+  child.cmd("nmap <Left> <Plug>(rubric-scroll-left)")
+  child.cmd("nmap <Right> <Plug>(rubric-scroll-right)")
+  open_lines(list("", WIDE, ""))
+  eq(child.fn.maparg("zh", "n") .. child.fn.maparg("zl", "n"), "")
+  child.type_keys("2<Right>")
+  eq(screen_rows(2, 7), RIGHT)
+  child.type_keys("2<Left>")
+  eq(screen_rows(2, 7), LEFT)
+  child.cmd("enew")
+  child.cmd("set nowrap")
+  child.api.nvim_buf_set_lines(0, 0, -1, false, { ("x"):rep(200) })
+  child.cmd("normal! 40|")
+  child.type_keys("4<Right>")
+  eq(leftcol(), 4)
+  child.type_keys("3<Left>")
+  eq(leftcol(), 1)
+  expect_no_errors()
+end
+
+T["keys"]["move with the `keymaps` option, and scroll the window under their new keys too"] = function()
+  setup({ keymaps = { scroll_left = "<S-Left>", scroll_right = "<S-Right>" } })
+  open_lines(list("", WIDE, ""))
+  eq(child.fn.maparg("zh", "n") .. child.fn.maparg("zl", "n"), "")
+  child.type_keys("2<S-Right>")
+  eq(screen_rows(2, 7), RIGHT)
+  child.type_keys("2<S-Left>")
+  eq(screen_rows(2, 7), LEFT)
+  child.cmd("set nowrap")
+  child.cmd("normal! 3G40|")
+  child.type_keys("3<S-Right>")
+  eq(leftcol(), 3)
+  child.type_keys("<S-Left>")
+  eq(leftcol(), 2)
+  expect_no_errors()
+end
+
+T["keys"]["are set in Normal mode only, and go with :Rubric disable"] = function()
+  open_lines(list("", WIDE, ""))
+  for _, key in ipairs({ "zh", "zl" }) do
+    eq(child.fn.maparg(key, "n", false, true).buffer, 1)
+    for _, mode in ipairs({ "x", "s", "o", "i", "c", "t" }) do
+      eq({ key, mode, child.fn.maparg(key, mode) }, { key, mode, "" })
+    end
+  end
+  child.cmd("Rubric disable")
+  eq(child.fn.maparg("zh", "n") .. child.fn.maparg("zl", "n"), "")
+end
+
+T["keys"]["leave a mapping of the buffer alone"] = function()
+  child.cmd("autocmd FileType markdown nnoremap <buffer> zl <Cmd>let g:ran = 1<CR>")
+  open_lines(list("", WIDE, ""))
+  setup({})
+  child.type_keys("zl")
+  eq(child.g.ran, 1)
+  eq(screen_rows(2, 7), LEFT)
+  child.cmd("Rubric disable")
+  eq(child.fn.maparg("zl", "n"), "<Cmd>let g:ran = 1<CR>")
+  eq(child.fn.maparg("zh", "n"), "")
+end
+
 T["position"] = MiniTest.new_set()
 
 T["position"]["is kept when the text around the table and the table itself are edited"] = function()

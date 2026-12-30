@@ -385,6 +385,8 @@ T["setup()"]["defaults of the editing options"] = function()
     list_above = "O",
     table_next = "<Tab>",
     table_prev = "<S-Tab>",
+    scroll_left = "zh",
+    scroll_right = "zl",
     mermaid = false,
   })
   eq(config.checkboxes.cycle, { " ", "x" })
@@ -405,6 +407,8 @@ T["setup()"]["merges the editing options"] = function()
     list_above = false,
     table_next = "<Tab>",
     table_prev = false,
+    scroll_left = "zh",
+    scroll_right = "zl",
     mermaid = false,
   })
   -- A list replaces the default.
@@ -427,6 +431,8 @@ T["setup()"]["rejects a key that is not a string or false and keeps the previous
     list_above = "O",
     table_next = "<Tab>",
     table_prev = "<S-Tab>",
+    scroll_left = "zh",
+    scroll_right = "zl",
     mermaid = false,
   })
   local notes = helpers.notifications(child)
@@ -461,6 +467,8 @@ T["validate()"]["checks the editing options"] = function()
     { keymaps = { list_above = { "O" } } },
     { keymaps = { table_next = 1 } },
     { keymaps = { table_prev = true } },
+    { keymaps = { scroll_left = 1 } },
+    { keymaps = { scroll_right = true } },
     { keymaps = { mermaid = true } },
     { checkboxes = { cycle = {} } },
     { checkboxes = { cycle = "x" } },
@@ -484,6 +492,7 @@ T["validate()"]["checks the editing options"] = function()
     { keymaps = { checkbox = "<leader>x" } },
     { keymaps = { list_enter = false, list_below = false, list_above = false } },
     { keymaps = { table_next = false, table_prev = "<C-h>" } },
+    { keymaps = { scroll_left = "<S-Left>", scroll_right = false } },
     { keymaps = { mermaid = "<leader>m" } },
     { keymaps = { list_enter = "<S-CR>", list_below = "<leader>o", list_above = "<leader>O" } },
     { checkboxes = { cycle = { "x" } } },
