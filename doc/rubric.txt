@@ -608,8 +608,8 @@ window, with a scroll bar under it: >
     └────────────┴─────┴──────…     …────┴─────┴────────────┘
     ◂━━━━━━━━━━━━━━━━━───────▸     ◂───────━━━━━━━━━━━━━━━━━▸
 <
-`zl` moves it to the right and `zh` to the left (|rubric-scroll-keys|), as does
-|:Rubric-scroll|. A `…` stands at each edge where the table goes on, and the
+`zl` moves it to the right and `zh` to the left (|rubric-scroll-keys|), as do
+|:Rubric-scroll| and the mouse (|rubric-scroll-mouse|). A `…` stands at each edge where the table goes on, and the
 thumb of the bar shows which part of it is seen. The indentation of a list
 item and the bars of a quote do not move. Each table has a position of its
 own, which it keeps while the text around it is edited, until the buffer is
@@ -630,7 +630,8 @@ That has limits:
 • The cursor line shows its original text in its place among the drawn rows,
   and may wrap there. The cursor still goes through the table row by row.
 • The rows are virtual lines of the next visible line after the table: a mouse
-  click on one puts the cursor on that line.
+  click on one puts the cursor on that line. A click on the scroll bar scrolls
+  (|rubric-scroll-mouse|).
 • When the cursors of two windows are in a table that is partly above the
   window that is not the current one, the rows of both show their text.
 
@@ -1143,9 +1144,9 @@ has 'wrap' on is drawn cut to the window, with a scroll bar under it: >
     ◂━━━━━━━━━━━━───────────▸     ◂───────────━━━━━━━━━━━━▸
 <
 `zl` moves it to the right, up to its last column, and `zh` to the left
-(|rubric-scroll-keys|), as does |:Rubric-scroll|. With the cursor in the block
-all of its source shows, so scroll it with the cursor outside: the keys and
-the command take the nearest diagram or table in sight. The diagram is back at
+(|rubric-scroll-keys|), as do |:Rubric-scroll| and the mouse
+(|rubric-scroll-mouse|). With the cursor in the block all of its source shows,
+so scroll it with the cursor outside: the keys and the command take the nearest diagram or table in sight. The diagram is back at
 its position when the cursor leaves the block. For the rest it goes as with a
 wide table (|rubric-tables-wrap|): the edges and the bar, the indentation and
 the quote bars, how long the position is kept, and several windows.
@@ -1539,6 +1540,40 @@ is one. To use other keys, which then do what `zh` and `zl` do there: >lua
     })
 <
 Set the keys to `false` to turn them off.
+
+                                                         *rubric-scroll-mouse*
+Scrolling with the mouse ~
+The mouse scrolls the table or the diagram it points at, wherever the cursor
+is, and leaves the cursor where it is:
+• The horizontal wheel, or a sideways swipe on a trackpad, over any row of it
+  or over its scroll bar: by 6 columns for each event.
+• A click on an arrow of the scroll bar: by 6 columns.
+• A click on the track beside the thumb: by the width that is seen, towards
+  the click.
+• Dragging the thumb: with the pointer, up to both ends, also when the pointer
+  leaves the bar, until the button is released.
+
+This works in every mode but on the command line, and in windows that are not
+the current one, which are not entered. Anywhere else, and in a window with
+'nowrap', the wheel, clicks and drags do what they do without rubric: they run
+your global mapping of the key when there is one. With `scroll.enabled = false`
+rubric does not use the mouse.
+
+It needs the 'mouse' option to be on in the mode you are in, which it is by
+default in all but the command line, and a terminal that sends mouse events to
+Neovim. For the wheel the terminal has to send horizontal wheel events
+(|<ScrollWheelLeft>|, |<ScrollWheelRight>|): not every terminal does, and some
+need a setting for it, as does a terminal multiplexer such as tmux. Clicks and
+drags need no such events.
+
+Neovim runs the mappings of the current buffer for the mouse, whatever it
+points at. So the current buffer has buffer-local mappings of these keys while
+a window of the tab page shows a table or a diagram that is cut, also when
+rubric does not render that buffer: <ScrollWheelLeft>, <ScrollWheelRight>,
+<LeftMouse>, <LeftDrag> and <LeftRelease>, the last three for double, triple
+and quadruple clicks too. A buffer-local mapping of yours on one of them is
+left alone, and rubric does not use that key there. |:Rubric-disable| removes
+the mappings; they come back only for a table or a diagram in another window.
 
                                                               *rubric-keymaps*
 Keys ~
@@ -2048,7 +2083,8 @@ scroll ~
     (|rubric-tables-wrap|, |rubric-mermaid-wide|):
     • `enabled`: draw them, cut to the window with a scroll bar when they are
       wider (boolean, default `true`). With `false` such a table is left as
-      text, and such a diagram as a code block.
+      text, and such a diagram as a code block, and rubric does not use the
+      mouse (|rubric-scroll-mouse|).
     • `bar_highlight`: the highlight group of the bar, its arrows and the
       `…` at a cut edge, default `RubricScrollBar`.
     • `thumb_highlight`: the highlight group of the bar's thumb, default
@@ -2114,7 +2150,8 @@ keymaps ~
     count. At its first or last column it stays where it is. It reports an
     error when there is nothing in sight to scroll. The number comes last:
     Neovim reads one before the command as a line. The keys `zh` and `zl` do
-    the same (|rubric-scroll-keys|).
+    the same (|rubric-scroll-keys|), and so does the mouse
+    (|rubric-scroll-mouse|).
 
 :Rubric mermaid                                       *:Rubric-mermaid*
     Open the diagram of the Mermaid block under the cursor, fences included,
