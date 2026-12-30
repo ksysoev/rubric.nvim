@@ -1,0 +1,610 @@
+-- The scroll view (lua/rubric/scroll.lua, lua/rubric/cut.lua): tables wider than a window that wraps
+-- its lines, drawn cut to it with a scroll bar, `:Rubric scroll`, and scrolling the window past them.
+
+local MiniTest = require("mini.test")
+local helpers = require("tests.helpers")
+
+local eq = MiniTest.expect.equality
+local child = helpers.new_child()
+
+local T = MiniTest.new_set({ hooks = { pre_case = child.setup, post_once = child.stop } })
+
+local FIXTURE = "tests/fixtures/scroll.md"
+
+local USAGE = "[rubric] usage: :Rubric scroll left|right [number]"
+local NOTHING = "[rubric] scroll: nothing wider than the window is in sight"
+
+-- 59 columns as drawn, in a window of 50: 9 to scroll by.
+local WIDE = {
+  "| Column one | Column two | Column three | Four |",
+  "|---|---|---|---|",
+  "| some longer text | more text here | and more | end |",
+}
+local LEFT = {
+  "┌──────────────────┬────────────────┬────────────…",
+  "│ Column one       │ Column two     │ Column thre…",
+  "├──────────────────┼────────────────┼────────────…",
+  "│ some longer text │ more text here │ and more   …",
+  "└──────────────────┴────────────────┴────────────…",
+  "◂" .. ("━"):rep(40) .. ("─"):rep(8) .. "▸",
+}
+local RIGHT = {
+  "…─────────┬────────────────┬──────────────┬──────┐",
+  "…ne       │ Column two     │ Column three │ Four │",
+  "…─────────┼────────────────┼──────────────┼──────┤",
+  "…ger text │ more text here │ and more     │ end  │",
+  "…─────────┴────────────────┴──────────────┴──────┘",
+  "◂" .. ("─"):rep(8) .. ("━"):rep(40) .. "▸",
+}
+
+local function setup(opts)
+  child.lua([[require("rubric").setup(...)]], { opts })
+end
+
+local function list(...)
+  local out = {}
+  for _, item in ipairs({ ... }) do
+    vim.list_extend(out, type(item) == "table" and item or { item })
+  end
+  return out
+end
+
+local function numbered(text, count)
+  local out = {}
+  for i = 1, count do
+    out[i] = text .. i
+  end
+  return out
+end
+
+-- A table of `count` body rows, 59 columns as drawn, with text in the source that makes a row wrap.
+local function tall(count)
+  local out = { WIDE[1], WIDE[2] }
+  for i = 1, count do
+    out[#out + 1] = ("| row %d | more text here, and here | and more | [end](https://example.com/page) |"):format(i)
+  end
+  return out
+end
+
+-- Open a Markdown file made of `lines`, with the cursor on `line` (default: the first one).
+local function open_lines(lines, line)
+  local path = child.lua_get("vim.fn.tempname() .. '.md'")
+  child.fn.writefile(lines, path)
+  helpers.edit(child, path)
+  child.api.nvim_win_set_cursor(0, { line or 1, 0 })
+end
+
+local function open_fixture(line)
+  child.o.lines = 34
+  helpers.edit(child, FIXTURE)
+  child.cmd("normal! " .. line .. "G")
+end
+
+-- The rows of the screen from `first` to `last` (1-based), without their trailing spaces.
+local function screen_rows(first, last)
+  local rows = vim.split(helpers.screen_text(child), "\n")
+  local out = {}
+  for i = first, last do
+    out[#out + 1] = (rows[i]:gsub("%s+$", ""))
+  end
+  return out
+end
+
+local function scroll(args)
+  child.cmd("Rubric scroll " .. args)
+end
+
+-- What the rows of a tall table show: the text of the first cell of each screen line that is a row.
+local function rows_in_sight()
+  local out = {}
+  for _, row in ipairs(screen_rows(1, child.o.lines - 2)) do
+    out[#out + 1] = row:match("^│ (row %d+)") or row:match("^| (row %d+)")
+  end
+  return out
+end
+
+local function expect_no_errors()
+  eq(helpers.notifications(child), {})
+  eq(child.v.errmsg, "")
+end
+
+T["drawing"] = MiniTest.new_set()
+
+T["drawing"]["shows a wide table at the left end, in the middle and at the right end"] = function()
+  open_fixture(1)
+  helpers.expect_screenshot(child)
+  scroll("right")
+  helpers.expect_screenshot(child)
+  scroll("right 99")
+  helpers.expect_screenshot(child)
+  expect_no_errors()
+end
+
+T["drawing"]["shows the source of the cursor's row in its place, at the same position"] = function()
+  open_fixture(1)
+  scroll("right 2")
+  child.cmd("normal! 7G")
+  helpers.expect_screenshot(child)
+  -- Through the table and out of it: as if the cursor had never been there.
+  local before = {}
+  child.cmd("normal! 1G")
+  before.top = helpers.screen_text(child)
+  child.cmd("normal! 4G")
+  before.below = helpers.screen_text(child)
+  for _ = 1, 5 do
+    child.type_keys("j")
+  end
+  for _ = 1, 5 do
+    child.type_keys("k")
+  end
+  eq(helpers.screen_text(child), before.below)
+  child.cmd("normal! 1G")
+  eq(helpers.screen_text(child), before.top)
+  expect_no_errors()
+end
+
+T["drawing"]["puts no blank screen lines between the rows, and leaves the text around in place"] = function()
+  open_lines(list("before", WIDE, "", "after"))
+  eq(screen_rows(1, 9), list("before", LEFT, "", "after"))
+  scroll("right 2")
+  eq(screen_rows(1, 9), list("before", RIGHT, "", "after"))
+  expect_no_errors()
+end
+
+T["drawing"]["draws tables on the first and on the last line, and two with one blank line between"] = function()
+  child.o.lines = 24
+  open_lines(list(WIDE, "", WIDE), 4)
+  child.cmd("normal! zb")
+  eq(screen_rows(1, 13), list(LEFT, "", LEFT))
+  -- With the cursor on the last line, and on the first one, whose top border is above the window.
+  child.cmd("normal! G")
+  eq(screen_rows(8, 13), { LEFT[1], LEFT[2], LEFT[3], WIDE[3]:sub(1, 50), WIDE[3]:sub(51), LEFT[5] })
+  child.cmd("normal! gg")
+  eq(screen_rows(1, 5), { WIDE[1], LEFT[3], LEFT[4], LEFT[5], LEFT[6] })
+  expect_no_errors()
+end
+
+T["drawing"]["draws a table that is the whole buffer, also when another window is the current one"] = function()
+  child.o.lines = 24
+  open_lines(WIDE, 3)
+  eq(screen_rows(1, 7), { LEFT[1], LEFT[2], LEFT[3], WIDE[3]:sub(1, 50), WIDE[3]:sub(51), LEFT[5], LEFT[6] })
+  child.cmd("below new")
+  local screen = screen_rows(1, 7)
+  eq({ screen[1], screen[2], screen[3] }, { LEFT[1], LEFT[2], LEFT[3] })
+  eq({ screen[6], screen[7] }, { LEFT[5], LEFT[6] })
+  expect_no_errors()
+end
+
+T["drawing"]["draws tables with no line between them"] = function()
+  child.o.lines = 24
+  local lines = { "- " .. WIDE[1], "  " .. WIDE[2], "  " .. WIDE[3], "- " .. WIDE[1], "  " .. WIDE[2], "  " .. WIDE[3] }
+  open_lines(list("", lines, "", "after"))
+  local screen = screen_rows(1, 15)
+  eq({ screen[1], screen[14], screen[15] }, { "", "", "after" })
+  for _, first in ipairs({ 2, 8 }) do
+    eq(screen[first]:sub(1, 5), "  ┌")
+    eq(screen[first + 1]:find("• │ Column one", 1, true), 1)
+    eq(screen[first + 5]:sub(1, 5), "  ◂")
+  end
+  -- The cursor in the second one.
+  child.cmd("normal! 6G")
+  screen = screen_rows(1, 15)
+  eq({ screen[2]:sub(1, 5), screen[7]:sub(1, 5), screen[8]:sub(1, 5) }, { "  ┌", "  ◂", "  ┌" })
+  eq(screen[10], "  " .. WIDE[2])
+  -- Above a table that fits, whose top border is a virtual line of the same row.
+  open_lines(list("", "- " .. WIDE[1], "  " .. WIDE[2], "  " .. WIDE[3], "- | a |", "  |---|", "  | b |", ""))
+  screen = screen_rows(1, 12)
+  eq(
+    { screen[2]:sub(1, 5), screen[7]:sub(1, 5), screen[8], screen[9] },
+    { "  ┌", "  ◂", "  ┌───┐", "• │ a │" }
+  )
+  expect_no_errors()
+end
+
+T["drawing"]["draws a table above a Mermaid diagram that hides its first lines"] = function()
+  child.o.lines = 24
+  open_lines(list("", WIDE, "```mermaid", "flowchart LR", "  %% a comment that is long", "  a", "```", "after"))
+  eq(screen_rows(2, 7), LEFT)
+  expect_no_errors()
+end
+
+T["drawing"]["draws a table with long hidden text in full, without a bar, when it fits as drawn"] = function()
+  open_lines({
+    "",
+    "| Name | Link |",
+    "|---|---|",
+    "| doc | [here](https://example.com/a/long/path/page) |",
+    "",
+    "after",
+  })
+  eq(screen_rows(1, 7), {
+    "",
+    "┌──────┬────────┐",
+    "│ Name │ Link   │",
+    "├──────┼────────┤",
+    "│ doc  │ ↗ here │",
+    "└──────┴────────┘",
+    "",
+  })
+  scroll("right")
+  eq(helpers.notifications(child), { { msg = NOTHING, level = vim.log.levels.ERROR } })
+end
+
+T["drawing"]["does not move a row where an edge cuts a wide character in half"] = function()
+  child.o.columns = 20
+  open_lines({ "", "| 漢字の列の名前 | abcdefghij |", "|---|---|", "| a漢字の列の名 | 0123456789 |" })
+  eq(screen_rows(2, 5), {
+    "┌────────────────┬─…",
+    "│ 漢字の列の名前 │ …",
+    "├────────────────┼─…",
+    "│ a漢字の列の名  │ …",
+  })
+  scroll("right")
+  eq(screen_rows(2, 5), {
+    "…──────────┬───────…",
+    "… 列の名前 │ abcdef…",
+    "…──────────┼───────…",
+    "…の列の名  │ 012345…",
+  })
+  expect_no_errors()
+end
+
+T["drawing"]["keeps the bullet, the indentation and the quote bars in place"] = function()
+  setup({ quotes = { glyph = "▌ " } })
+  local bare = "| Column one | Column two | Column three | Four | Five |"
+  open_lines({ "", "> - " .. bare, ">   |---|---|---|---|---|", ">   | a | b | c | d | e |", "" })
+  local before = { "▌    ", "▌  • ", "▌    ", "▌    ", "▌    ", "▌    " }
+  for _, args in ipairs({ "left", "right", "right" }) do
+    scroll(args)
+    for index, row in ipairs(screen_rows(2, 7)) do
+      eq({ args, row:sub(1, #before[index]) }, { args, before[index] })
+      eq({ args, vim.api.nvim_strwidth(row) }, { args, 50 })
+    end
+  end
+  -- The bars as overlays look the same with a glyph of one column.
+  setup({ quotes = { repeat_linebreak = true } })
+  for _, row in ipairs(screen_rows(2, 7)) do
+    eq(row:sub(1, #"┃ "), "┃ ")
+  end
+  expect_no_errors()
+end
+
+T["drawing"]["leaves a table as text in a window with no room for a useful part of it"] = function()
+  child.o.columns = 14
+  open_lines(list(
+    "",
+    vim.tbl_map(function(line)
+      return "  - " .. line
+    end, { WIDE[1] }),
+    "    " .. WIDE[2],
+    "    " .. WIDE[3],
+    ""
+  ))
+  eq(helpers.screen_text(child):find("…", 1, true) ~= nil, true)
+  child.o.columns = 13
+  child.cmd("redraw")
+  helpers.wait(child, "vim.fn.screenstring(3, 5) ~= '┌' and vim.fn.screenstring(2, 5) ~= '┌'")
+  eq(helpers.screen_text(child):find("…", 1, true), nil)
+  expect_no_errors()
+end
+
+T["drawing"]["shows ASCII signs while the others are not one column wide"] = function()
+  child.o.ambiwidth = "double"
+  local border = {}
+  for _, part in ipairs(child.lua_get([[require("rubric.config").TABLE_BORDER_PARTS]])) do
+    border[part] = "+"
+  end
+  setup({ tables = { border = border } })
+  open_lines(list("before", WIDE, ""))
+  scroll("right")
+  local screen = screen_rows(2, 7)
+  eq({ screen[2]:sub(1, 1), screen[2]:sub(-1) }, { "<", ">" })
+  eq(screen[6]:find("^<%-+=+%-+>$") ~= nil, true)
+  expect_no_errors()
+end
+
+T["drawing"]["gives inline code the color of Neovim's highlighting, when that is on"] = function()
+  open_lines(list("", "| `code` | " .. ("wide "):rep(10) .. " |", "|---|---|", "| a | b |", ""))
+  local function groups()
+    return child.lua([[
+      local ns = vim.api.nvim_get_namespaces().rubric
+      for _, mark in ipairs(vim.api.nvim_buf_get_extmarks(0, ns, 0, -1, { details = true })) do
+        for _, line in ipairs(mark[4].virt_lines or {}) do
+          for _, chunk in ipairs(line) do
+            if chunk[1] == "code" then
+              return chunk[2]
+            end
+          end
+        end
+      end
+    ]])
+  end
+  child.cmd("Rubric disable")
+  child.cmd("Rubric enable")
+  eq(groups(), { "RubricTableHeader", "RubricInlineCode" })
+  child.lua([[vim.treesitter.start(0, "markdown")]])
+  scroll("right")
+  scroll("left")
+  eq(groups(), { "RubricTableHeader", "@markup.raw.markdown_inline", "RubricInlineCode" })
+end
+
+T["options"] = MiniTest.new_set()
+
+T["options"]["leave the table as text when the scroll view is off, and change nothing without 'wrap'"] = function()
+  open_lines(list("", WIDE, ""))
+  eq(screen_rows(2, 7), LEFT)
+  child.cmd("set nowrap")
+  eq(screen_rows(3, 3)[1]:find("│ Column one       │ Column two", 1, true), 1)
+  eq(helpers.screen_text(child):find("…", 1, true), nil)
+  child.cmd("set wrap")
+  setup({ scroll = { enabled = false } })
+  eq(helpers.mark_rows(child), {})
+  eq(screen_rows(2, 2), { WIDE[1] })
+  expect_no_errors()
+end
+
+T["options"]["name the highlight groups of the bar"] = function()
+  open_lines(list("", WIDE, ""))
+  eq(child.lua_get([[vim.api.nvim_get_hl(0, { name = "RubricScrollBar" }).link]]), "NonText")
+  eq(child.lua_get([[vim.api.nvim_get_hl(0, { name = "RubricScrollThumb" }).link]]), "Special")
+  setup({ scroll = { bar_highlight = "Comment", thumb_highlight = "Title" } })
+  local bar = child.lua([[
+    local ns = vim.api.nvim_get_namespaces().rubric
+    for _, mark in ipairs(vim.api.nvim_buf_get_extmarks(0, ns, 0, -1, { details = true })) do
+      if mark[4].virt_lines then
+        return mark[4].virt_lines[#mark[4].virt_lines]
+      end
+    end
+  ]])
+  eq({ bar[1][2], bar[2][2], bar[3][2] }, { "Comment", "Title", "Comment" })
+end
+
+T[":Rubric scroll"] = MiniTest.new_set()
+
+T[":Rubric scroll"]["moves by 6 columns, times the number, and stops at the ends without a message"] = function()
+  child.o.columns = 30
+  open_lines(list("", "| Name | 0123456789012345678901234567890123456789012345678 |", "|---|---|", "| a | b |", ""))
+  -- The digit after the `…`: the text of the second column is 9 columns from the left.
+  local function first_digit()
+    return screen_rows(3, 3)[1]:match("^…(%d)")
+  end
+  scroll("right 3")
+  eq(first_digit(), "0")
+  scroll("right")
+  eq(first_digit(), "6")
+  scroll("left 3")
+  scroll("left")
+  eq(screen_rows(3, 3)[1]:find("│ Name │ 0123", 1, true), 1)
+  scroll("left")
+  scroll("left 5")
+  eq(screen_rows(3, 3)[1]:find("│ Name │ 0123", 1, true), 1)
+  scroll("right 1000000")
+  eq(screen_rows(3, 3)[1]:find("345678 │", 1, true) ~= nil, true)
+  local at_end = helpers.screen_text(child)
+  scroll("right")
+  eq(helpers.screen_text(child), at_end)
+  scroll("left")
+  eq(helpers.screen_text(child) ~= at_end, true)
+  expect_no_errors()
+end
+
+T[":Rubric scroll"]["acts on the table under the cursor, else on the nearest one in sight"] = function()
+  child.o.lines = 30
+  open_lines(list("", WIDE, "", "text", "", "", "", WIDE, ""), 3)
+  local function moved()
+    local out = {}
+    for _, row in ipairs(screen_rows(1, 28)) do
+      if row:find("◂", 1, true) then
+        out[#out + 1] = row:find("◂─", 1, true) == 1
+      end
+    end
+    return out
+  end
+  scroll("right")
+  eq(moved(), { true, false })
+  child.cmd("normal! 6G")
+  scroll("left")
+  eq(moved(), { false, false })
+  child.cmd("normal! 9G")
+  scroll("right")
+  eq(moved(), { false, true })
+  expect_no_errors()
+end
+
+T[":Rubric scroll"]["passes over a nearer table that is out of sight, and says so when none is in sight"] = function()
+  open_lines(list(WIDE, "", numbered("text ", 8), "", WIDE, "", numbered("more ", 20)), 11)
+  -- The window starts right below the first table; the second one is at its bottom.
+  child.fn.winrestview({ topline = 5, lnum = 5 })
+  eq(screen_rows(1, 1), { "text 1" })
+  scroll("right 2")
+  child.fn.winrestview({ topline = 1, lnum = 4 })
+  eq(screen_rows(1, 1), { LEFT[1] })
+  child.cmd("normal! G")
+  local before = helpers.screen_text(child)
+  scroll("right")
+  eq(helpers.notifications(child), { { msg = NOTHING, level = vim.log.levels.ERROR } })
+  eq(helpers.screen_text(child), before)
+  child.cmd("normal! 13Gzt")
+  eq(screen_rows(2, 2), { RIGHT[1] })
+end
+
+T[":Rubric scroll"]["finds a table of which only the bar, or only the top border, is in sight"] = function()
+  open_lines(list("before", WIDE, "", numbered("after ", 30)), 6)
+  child.fn.winrestview({ topline = 5, topfill = 1, lnum = 6 })
+  eq(screen_rows(1, 3), { LEFT[6], "", "after 1" })
+  scroll("right 2")
+  eq(screen_rows(1, 3), { RIGHT[6], "", "after 1" })
+  child.fn.winrestview({ topline = 5, topfill = 0, lnum = 6 })
+  scroll("left")
+  eq(#helpers.notifications(child), 1)
+  open_lines(list(numbered("before ", 9), WIDE, ""))
+  eq(screen_rows(9, 10), { "before 9", LEFT[1] })
+  scroll("right 2")
+  eq(screen_rows(9, 10), { "before 9", RIGHT[1] })
+  eq(#helpers.notifications(child), 1)
+  child.o.lines = 11
+  scroll("left")
+  eq(#helpers.notifications(child), 2)
+end
+
+T[":Rubric scroll"]["reports a wrong direction or number with its usage"] = function()
+  open_lines(list("", WIDE, ""))
+  local wrong = { "", "up", "right 0", "right -1", "right 1.5", "right x", "left 1 2", "3 right" }
+  for index, args in ipairs(wrong) do
+    scroll(args)
+    local notifications = helpers.notifications(child)
+    eq({ args, #notifications }, { args, index })
+    eq(notifications[index], { msg = USAGE, level = vim.log.levels.ERROR })
+  end
+  eq(screen_rows(2, 7), LEFT)
+end
+
+T[":Rubric scroll"]["is completed"] = function()
+  eq(child.fn.getcompletion("Rubric s", "cmdline"), { "scroll" })
+  eq(child.fn.getcompletion("Rubric scroll ", "cmdline"), { "left", "right" })
+  eq(child.fn.getcompletion("Rubric scroll r", "cmdline"), { "right" })
+  eq(child.fn.getcompletion("Rubric scroll right ", "cmdline"), {})
+end
+
+T["position"] = MiniTest.new_set()
+
+T["position"]["is kept when the text around the table and the table itself are edited"] = function()
+  child.o.lines = 24
+  open_lines(list("before", "", WIDE, "", "after"))
+  scroll("right 2")
+  local function wait_for(first)
+    helpers.wait(
+      child,
+      ("vim.fn.screenstring(%d, 1) == '…' and vim.fn.screenstring(%d, 1) ~= '…'"):format(first, first - 1)
+    )
+    eq(screen_rows(first, first + 5), RIGHT)
+  end
+  child.type_keys("O", "new", "<Esc>")
+  wait_for(4)
+  child.type_keys("2G", "dd")
+  wait_for(3)
+  child.type_keys("gg", "dd")
+  wait_for(2)
+  child.api.nvim_buf_set_lines(0, 0, 0, false, { "a", "b" })
+  wait_for(4)
+  -- Text typed into a cell: leaving insert mode aligns the source.
+  child.type_keys("4G", "fna", "x", "<Esc>", "gg")
+  helpers.wait(child, "vim.fn.screenstring(5, 1) == '…'")
+  eq(screen_rows(4, 4)[1]:sub(1, 3), "…")
+  child.type_keys("u", "gg")
+  helpers.wait(child, "vim.fn.screenstring(5, 1) == '…'")
+  -- Deleted and brought back.
+  child.type_keys("4G", "3dd", "gg")
+  helpers.wait(child, "vim.fn.screenstring(4, 1) ~= '…'")
+  child.type_keys("u", "gg")
+  helpers.wait(child, "vim.fn.screenstring(5, 1) == '…'")
+  expect_no_errors()
+end
+
+T["position"]["does not pass from a deleted table to the one after it"] = function()
+  open_lines(list("before", WIDE, "", WIDE, "", "after"))
+  scroll("right 2")
+  child.type_keys("2G", "4dd", "gg")
+  helpers.wait(
+    child,
+    "vim.fn.screenstring(3, 1) == '│' and vim.fn.screenstring(8, 1) == 'a' or vim.fn.screenstring(9, 1) == 'a'"
+  )
+  eq(screen_rows(2, 7), LEFT)
+  expect_no_errors()
+end
+
+T["position"]["is in range after a resize, which cuts the table anew or draws it without a bar"] = function()
+  open_lines(list("before", WIDE, "", "after"))
+  scroll("right 2")
+  eq(screen_rows(2, 7), RIGHT)
+  child.o.columns = 55
+  helpers.wait(child, "vim.fn.screenstring(3, 55) == '│'")
+  eq(screen_rows(7, 7), { "◂" .. ("─"):rep(4) .. ("━"):rep(49) .. "▸" })
+  child.o.columns = 60
+  helpers.wait(child, "vim.fn.screenstring(3, 1) == '│'")
+  local screen = screen_rows(2, 8)
+  eq({ screen[1]:sub(1, 3), screen[6], screen[7] }, { "┌", "", "after" })
+  child.o.columns = 50
+  helpers.wait(child, "vim.fn.screenstring(7, 1) == '◂'")
+  eq(screen_rows(2, 7), RIGHT)
+  expect_no_errors()
+end
+
+T["position"]["is the same in two windows, cut to the narrower one"] = function()
+  child.o.columns = 81
+  open_lines(list("before", WIDE, "", "after"))
+  child.cmd("vsplit | vertical resize 30")
+  helpers.wait(child, "vim.fn.screenstring(3, 30) == '…'")
+  scroll("right")
+  for _, row in ipairs(screen_rows(2, 7)) do
+    local text = vim.fn.split(row, [[\zs]])
+    local narrow, wide = table.concat(text, "", 1, 30), table.concat(text, "", 32)
+    eq(narrow, wide)
+    eq(vim.api.nvim_strwidth(narrow), 30)
+  end
+  expect_no_errors()
+end
+
+T["position"]["is dropped with the buffer's rendering"] = function()
+  open_lines(list("before", WIDE, "", "after"))
+  scroll("right 2")
+  child.cmd("Rubric disable")
+  eq(child.lua_get([[#vim.api.nvim_buf_get_extmarks(0, vim.api.nvim_get_namespaces()["rubric.scroll"], 0, -1, {})]]), 0)
+  child.cmd("Rubric enable")
+  eq(screen_rows(2, 7), LEFT)
+  expect_no_errors()
+end
+
+T["scrolling the window"] = MiniTest.new_set()
+
+T["scrolling the window"]["goes line by line past a table with CTRL-E and CTRL-Y"] = function()
+  child.o.lines = 30
+  open_lines(list(numbered("before ", 4), WIDE, "", numbered("after ", 30)), 8)
+  child.fn.winrestview({ topline = 8, topfill = 0, lnum = 8 })
+  local shown = list(numbered("before ", 4), LEFT, "")
+  eq(screen_rows(1, 1), { "" })
+  for line = 10, 2, -1 do
+    child.type_keys("<C-y>")
+    eq({ line, screen_rows(1, 1)[1] }, { line, shown[line] })
+  end
+  child.fn.winrestview({ topline = 1, lnum = 8 })
+  eq(screen_rows(1, 1), { "before 1" })
+  for line = 2, 11 do
+    child.type_keys("<C-e>")
+    eq({ line, screen_rows(1, 1)[1] }, { line, shown[line] })
+  end
+  expect_no_errors()
+end
+
+T["scrolling the window"]["goes through a table taller than it, up and down"] = function()
+  open_lines(list("before", "", tall(30), "", numbered("after ", 20)))
+  local function cursor_in_sight()
+    local line, height = child.fn.winline(), child.api.nvim_win_get_height(0)
+    eq({ line >= 1, line <= height }, { true, true })
+  end
+  -- Every row is seen on the way down, and the one of the cursor always.
+  child.type_keys("4G")
+  for row = 1, 30 do
+    child.type_keys("j")
+    eq(vim.list_contains(rows_in_sight(), "row " .. row), true)
+    cursor_in_sight()
+  end
+  -- On the way up the window stays where it is until the cursor reaches its top.
+  local top = rows_in_sight()[1]
+  child.type_keys("k")
+  child.type_keys("k")
+  eq(rows_in_sight()[1], top)
+  -- CTRL-Y never sticks, nor leaves the cursor out of sight, and passes no row over.
+  local last = tonumber(top:match("%d+"))
+  for _ = 1, 80 do
+    child.type_keys("<C-y>")
+    cursor_in_sight()
+    local first = tonumber((rows_in_sight()[1] or "row 1"):match("%d+"))
+    eq(first <= last and first >= last - 1, true)
+    last = first
+  end
+  eq(screen_rows(1, 1), { "before" })
+  expect_no_errors()
+end
+
+return T

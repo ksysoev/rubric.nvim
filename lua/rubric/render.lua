@@ -65,6 +65,7 @@ end
 ---@field reveal integer|nil row that shows its original text
 ---@field config rubric.Config
 ---@field private answers table<string, any> what `shared()` was answered, by key: one table for the contexts of a draw
+---@field private blocks rubric.scroll.Block[] what `scroll()` was asked for: one list for the contexts of a draw
 ---@field keeps_conceals boolean|nil the buffer keeps the conceals of Neovim's own Markdown highlighting, and its windows the height made for its lines (an LSP float): see `render()`
 local Context = {}
 Context.__index = Context
@@ -126,6 +127,14 @@ function Context:shared(key, make)
     self.answers[key] = make()
   end
   return self.answers[key]
+end
+
+---Show a drawing in place of rows of the buffer, cut to the window with a scroll bar when it is wider
+---(lua/rubric/scroll.lua). It is placed when all elements are drawn. As with `place()`, for an
+---element drawn as a whole: once for each drawing, whatever part of it the context has.
+---@param block rubric.scroll.Block
+function Context:scroll(block)
+  self.blocks[#self.blocks + 1] = block
 end
 
 ---The text of `row`.
@@ -320,6 +329,8 @@ local function draw(buf, parser, tree, ranges, reveal, keeps_conceals, complete)
   local contexts = {}
   ---@type table<string, any>
   local answers = {}
+  ---@type rubric.scroll.Block[]
+  local blocks = {}
   for i, range in ipairs(ranges) do
     contexts[i] = setmetatable({
       buf = buf,
@@ -332,6 +343,7 @@ local function draw(buf, parser, tree, ranges, reveal, keeps_conceals, complete)
       reveal = reveal,
       config = config,
       answers = answers,
+      blocks = blocks,
       keeps_conceals = keeps_conceals,
     }, Context)
   end
@@ -345,6 +357,12 @@ local function draw(buf, parser, tree, ranges, reveal, keeps_conceals, complete)
     if not ok then
       warn_draw_error(name:match("[^.]+$"), err)
     end
+  end
+  local ok, err = pcall(function()
+    require("rubric.scroll").place(buf, M.ns, blocks, reveal)
+  end)
+  if not ok then
+    warn_draw_error("what is wider than the window", err)
   end
 end
 

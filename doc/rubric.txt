@@ -598,22 +598,53 @@ is scrolled up (CTRL-Y): a table on line 1 seems to lack its top border.
 
                                                           *rubric-tables-wrap*
 Tables that do not fit the window ~
-A table is left as text when it would not fit a window that has 'wrap' on:
-its rows would wrap, and the borders with them. Neovim wraps a line by all
-of its text, hidden parts included, and by what is added to it; so a table
-is drawn only when its drawn width, and every row's text with the padding
-and glyphs added to it (a row with a long hidden URL; the bar of a quote and
-the bullet of a list item before the row count too), fit the text width of
-the narrowest window that shows the buffer and wraps. A window that shows
-the ends of its lines ('list' with an `eol` in 'listchars') has one column
-less for it. The spaces written around a cell are its padding as far as
-they go, so a table that is aligned in the source needs nothing added. The
-choice is made again when a window is resized, when 'wrap' is set, and when
-the text of a window gets narrower or wider otherwise ('number',
-'signcolumn', 'foldcolumn', 'list'). With 'nowrap' a table is always drawn,
-however wide, and scrolls sideways with the text; Neovim scrolls a line by
-its text, so a row with hidden text left of the window's edge is then shown
-that much further right than the others.
+A table that is wider than a window that has 'wrap' on is drawn cut to the
+window, with a scroll bar under it: >
+
+    ┌────────────┬─────┬──────…     …────┬─────┬────────────┐
+    │ Name       │ Qty │ Where…     …    │ Qty │ Where from │
+    ├────────────┼─────┼──────…     …────┼─────┼────────────┤
+    │ watermelon │ 120 │ the m…     …lon │ 120 │ the market │
+    └────────────┴─────┴──────…     …────┴─────┴────────────┘
+    ◂━━━━━━━━━━━━━━━━━───────▸     ◂───────━━━━━━━━━━━━━━━━━▸
+<
+|:Rubric-scroll| moves it sideways. A `…` stands at each edge where the table
+goes on, and the thumb of the bar shows which part of it is seen. The
+indentation of a list item and the bars of a quote do not move. Each table
+has a position of its own, which it keeps while the text around it is edited,
+until the buffer is unloaded or |:Rubric-disable| is run in it. All windows
+that show the buffer show the same part, cut to the narrowest one that wraps.
+
+Neovim wraps a line by all of its text, hidden parts included, and by what is
+added to it: a row with a long hidden URL would take several screen lines,
+though the table drawn fits. Such a table is drawn in full, without a bar.
+
+For both, the source lines are hidden and the rows drawn are virtual lines.
+That has limits:
+• Search matches, the Visual selection and what other plugins draw on the
+  source lines do not show in the drawn rows. Nor do Neovim's own colors of
+  the text, but for that of inline code.
+• The cursor line shows its original text in its place among the drawn rows,
+  and may wrap there. The cursor still goes through the table row by row.
+• Neovim counts no screen lines for the hidden rows. In a table taller than
+  the window, CTRL-D, CTRL-U, CTRL-F and CTRL-B may pass over rows: move with
+  `j` and `k`, or scroll with CTRL-E and CTRL-Y.
+• The rows are shown at the next visible line after the table. When a closed
+  fold ends right at the last row of the table, they stay in sight.
+
+Such a table stays text when there are fewer than 10 columns for it beside
+its indentation, and with `scroll.enabled = false` (|rubric-config-scroll|).
+
+The width a table has to fit is that of the text of the narrowest window that
+shows the buffer and wraps. A window that shows the ends of its lines ('list'
+with an `eol` in 'listchars') has one column less for it. The spaces written
+around a cell are its padding as far as they go, so a table that is aligned in
+the source needs nothing added. A table is drawn again when a window is
+resized, when 'wrap' is set, and when the text of a window gets narrower or
+wider otherwise ('number', 'signcolumn', 'foldcolumn', 'list'). With 'nowrap' a
+table is always drawn in full, however wide, and scrolls sideways with the
+text; Neovim scrolls a line by its text, so a row with hidden text left of the
+window's edge is then shown that much further right than the others.
 
 Uneven rows ~
 A row with fewer cells than the table has columns gets empty cells; the
@@ -1624,6 +1655,11 @@ Defaults: >lua
         header_highlight = "RubricTableHeader",
         auto_align = true,
       },
+      scroll = {
+        enabled = true,
+        bar_highlight = "RubricScrollBar",
+        thumb_highlight = "RubricScrollThumb",
+      },
       keymaps = {
         checkbox = "<C-Space>",
         list_enter = "<CR>",
@@ -1641,6 +1677,7 @@ glyph only. Lists, like `filetypes`, `bullets.glyphs` and
 `quotes`, `callouts`, `rules`, `code`, `mermaid`, `emphasis`, `inline_code`,
 `links`, `images` and `tables` has `enabled` (boolean, default `true`): with
 `false` the element is left as text (a Mermaid block: as a code block).
+`scroll.enabled` is for what is wider than the window only.
 
                                                               *rubric-presets*
 Presets ~
@@ -1938,6 +1975,16 @@ tables ~
       each time insert mode is left, and does not depend on `enabled`.
       With `false`, |:Rubric-table-align| still aligns.
 
+                                                        *rubric-config-scroll*
+scroll ~
+    Tables that do not fit a window with 'wrap' on (|rubric-tables-wrap|):
+    • `enabled`: draw them, cut to the window with a scroll bar when they are
+      wider (boolean, default `true`). With `false` they are left as text.
+    • `bar_highlight`: the highlight group of the bar, its arrows and the
+      `…` at a cut edge, default `RubricScrollBar`.
+    • `thumb_highlight`: the highlight group of the bar's thumb, default
+      `RubricScrollThumb`.
+
                                                       *rubric-config-keymaps*
 keymaps ~
     The keys of the editing helpers (|rubric-editing|), set in rendered
@@ -1986,6 +2033,17 @@ keymaps ~
     They work in any buffer, rendered or not, and report an error when there
     is no table under the cursor.
 
+:Rubric scroll left [number]                           *:Rubric-scroll*
+:Rubric scroll right [number]
+    Move a table that is wider than the window (|rubric-tables-wrap|) by 6
+    columns, or by [number] times 6: the one under the cursor, else the
+    nearest one in sight. At its first or last column it stays where it is.
+    It reports an error when no such table is in sight. The number comes
+    last: Neovim reads one before the command as a line. For keys: >lua
+
+    vim.keymap.set("n", "<S-Left>", "<Cmd>Rubric scroll left<CR>")
+    vim.keymap.set("n", "<S-Right>", "<Cmd>Rubric scroll right<CR>")
+<
 :Rubric mermaid                                       *:Rubric-mermaid*
     Open the diagram of the Mermaid block under the cursor, fences included,
     in a floating window, and go there. The diagram is the text of the
@@ -2074,6 +2132,8 @@ another group, or give it a `bg`, to change how inline code stands out.
   RubricMermaidHint         DiagnosticHint           why one is not drawn
   RubricTableBorder         @punctuation.special     table border
   RubricTableHeader         @markup.heading          table header text
+  RubricScrollBar           NonText                  scroll bar, `…` at an edge
+  RubricScrollThumb         Special                  thumb of the scroll bar
 
 A callout group colors the callout's glyph, its title and the bars of its
 quote. `RubricCode` gives the band its background; a foreground in it would
@@ -2180,11 +2240,12 @@ Details: |rubric-mermaid-undrawn|, |rubric-mermaid-width|,
 
                                                 *rubric-troubleshooting-table*
 A table stays as text ~
-Cause: most often it does not fit a window that wraps its lines. Neovim counts
+Cause: `tables.enabled` is `false`, or a border character is not one column
+wide, as with 'ambiwidth' set to "double".
+Or the table does not fit a window that wraps its lines, and `scroll.enabled`
+is `false` or the window has fewer than 10 columns for the table. Neovim counts
 the hidden text of a row too, such as a long URL.
-Fix: widen the window or use `:set nowrap`.
-Other causes: `tables.enabled` is `false`, or a border character is not one
-column wide, as with 'ambiwidth' set to "double".
+Fix for that: set `scroll.enabled`, widen the window or use `:set nowrap`.
 Details: |rubric-tables-wrap|, which is followed by the other tables that are
 left as text, and |rubric-config-tables|.
 

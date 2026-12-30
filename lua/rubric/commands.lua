@@ -213,6 +213,26 @@ M.register("table", {
   end,
 })
 
+M.register("scroll", {
+  desc = "Scroll the table wider than the window under the cursor, or the nearest one in sight, sideways",
+  impl = function(args)
+    local direction, steps = args[1], args[2] or "1"
+    if #args > 2 or not vim.list_contains({ "left", "right" }, direction) or not steps:find("^0*[1-9]%d*$") then
+      return nil, "usage: :Rubric scroll left|right [number]"
+    end
+    return require("rubric.scroll").move(direction == "right" and 1 or -1, tonumber(steps) --[[@as integer]])
+  end,
+  complete = function(arglead, args)
+    -- Nothing to offer for the number.
+    if #args > 0 then
+      return {}
+    end
+    return vim.tbl_filter(function(direction)
+      return vim.startswith(direction, arglead)
+    end, { "left", "right" })
+  end,
+})
+
 M.register("mermaid", {
   desc = "Open the Mermaid diagram under the cursor in a window of its own",
   impl = function()

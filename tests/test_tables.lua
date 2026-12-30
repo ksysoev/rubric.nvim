@@ -333,6 +333,7 @@ T["cursor line"]["leaves nothing behind when the cursor moves through the table"
   expect_no_errors()
 end
 
+-- With the scroll view off: tests/test_scroll.lua has the cases of the one that is on.
 T["wrap"] = MiniTest.new_set()
 
 local WIDE = {
@@ -342,6 +343,7 @@ local WIDE = {
 }
 
 T["wrap"]["leaves a table wider than the window as text when 'wrap' is on, and draws it when off"] = function()
+  setup({ scroll = { enabled = false } })
   -- 59 columns as drawn, in a window of 50.
   open_lines(WIDE)
   eq(child.wo.wrap, true)
@@ -355,6 +357,7 @@ T["wrap"]["leaves a table wider than the window as text when 'wrap' is on, and d
 end
 
 T["wrap"]["decides again when the window is resized"] = function()
+  setup({ scroll = { enabled = false } })
   open_lines(WIDE)
   eq(helpers.mark_rows(child), {})
   local count = "#vim.api.nvim_buf_get_extmarks(0, vim.api.nvim_get_namespaces().rubric, 0, -1, {})"
@@ -367,6 +370,7 @@ T["wrap"]["decides again when the window is resized"] = function()
 end
 
 T["wrap"]["leaves a table as text when a row's own text would wrap, though the table fits"] = function()
+  setup({ scroll = { enabled = false } })
   -- The table is 16 columns as drawn; the text of its last row is 54 columns, and Neovim wraps
   -- a line by its text, the hidden URL included.
   open_lines({ "| Name | Link |", "|---|---|", "| doc | [here](https://example.com/a/long/path/page) |" })
@@ -383,6 +387,7 @@ T["wrap"]["leaves a table as text when a row's own text would wrap, though the t
 end
 
 T["wrap"]["counts what is added to a row: text and padding wider than the window would wrap"] = function()
+  setup({ scroll = { enabled = false } })
   -- 27 columns as drawn. `| [b](https://example.com/page) | c |` is 37 columns of text, and
   -- gets 16 of padding after the link and the 2 of its glyph: 55.
   local lines = { "| A | B |", "|---|---|", "| [b](https://example.com/page) | c |", "| a cell that is long | d |" }
@@ -552,6 +557,7 @@ T["options"]["link the highlight groups to standard groups"] = function()
 end
 
 T["wrap"]["counts the bar of a quote and the bullet of a list item in a row's width"] = function()
+  setup({ scroll = { enabled = false } })
   -- The table is 22 columns as drawn, its indentation included. Its header is 16 columns of text
   -- and gets 6 of padding, and the bar or the bullet, whose `>` or `-` is hidden but counts for
   -- wrapping: 23.
@@ -1127,6 +1133,7 @@ T["cache"]["does not keep the size of a row measured after a parse that threw"] 
 end
 
 T["wrap"]["does not count 'showbreak' in a row wider than the window it was measured in"] = function()
+  setup({ scroll = { enabled = false } })
   child.o.columns = 60
   child.o.showbreak = ">>>>>>>>"
   open_lines({ "| a | b |", "|---|---|", "| [link](http://" .. ("x"):rep(80) .. ") | c |", "", "text" })
@@ -1650,6 +1657,7 @@ T["options"]["draw tables whatever else the border option holds"] = function()
 end
 
 T["wrap"]["decides again when the text of the window gets narrower or wider without a resize"] = function()
+  setup({ scroll = { enabled = false } })
   -- 39 columns as drawn, in a window of 40.
   local count = "#vim.api.nvim_buf_get_extmarks(0, vim.api.nvim_get_namespaces().rubric, 0, -1, {})"
   child.o.columns = 40
@@ -1670,6 +1678,7 @@ T["wrap"]["decides again when the text of the window gets narrower or wider with
 end
 
 T["wrap"]["leaves one column for the end of the line that 'list' shows"] = function()
+  setup({ scroll = { enabled = false } })
   -- 39 columns as drawn, in a window of 39: with the character of 'listchars' for the end of a
   -- line after it, a row would take a second screen line.
   local count = "#vim.api.nvim_buf_get_extmarks(0, vim.api.nvim_get_namespaces().rubric, 0, -1, {})"

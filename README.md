@@ -70,7 +70,8 @@ block quote with the right marker, and the numbers after a new item are updated.
 ### Tables
 
 Tables show with borders and aligned columns, however uneven the source is. Leaving Insert mode in a table aligns the
-source too. Tab and Shift-Tab move between the cells, and Tab in the last cell adds a row.
+source too. Tab and Shift-Tab move between the cells, and Tab in the last cell adds a row. A table wider than the window
+is cut to it, with a scroll bar under it: `:Rubric scroll right` shows the rest.
 [More in the manual](https://ksysoev.github.io/rubric.nvim/editing.html#rubric-table-align)
 
 <details><summary>Watch the demo</summary>

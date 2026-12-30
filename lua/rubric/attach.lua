@@ -204,6 +204,12 @@ local function render(buf)
   end, not state.full)
 end
 
+---Draw `buf` again now, if it is rendered: something that is not in its text changed.
+---@param buf integer
+function M.redraw(buf)
+  render(buf)
+end
+
 local function stop_timer(state)
   if state.timer then
     state.timer:stop()
@@ -459,6 +465,7 @@ local function on_scrolled()
   local seen = {}
   for _, win in ipairs(event_windows()) do
     local buf = vim.api.nvim_win_get_buf(win)
+    require("rubric.scroll").settle(win)
     if attached[buf] and not seen[buf] then
       seen[buf] = true
       render(buf)
@@ -500,7 +507,7 @@ end
 
 -- The width the lines of a buffer wrap at changes without an event when the text of a window
 -- gets narrower or wider at the same window width ('number', 'signcolumn', 'foldcolumn', the
--- first sign, 'list'). A table is drawn or not by that width. And the width of the text itself
+-- first sign, 'list'). A table is drawn whole or cut by that width. And the width of the text itself
 -- changes without one when an autocommand that is not `nested` sets 'tabstop', 'vartabstop',
 -- 'ambiwidth' or 'emoji', and with setcellwidths(). Draw again when one is another than at the
 -- last draw. Checked whenever a window showing the buffer is drawn, so kept cheap; the draw
@@ -765,8 +772,8 @@ local function create_global_autocmds()
     require("rubric.highlights").setup()
   end)
   -- What fits a window depends on 'wrap', on the columns beside the text and on the cell 'list'
-  -- shows at the end of a line: a table, and a Mermaid diagram wider than the window's text
-  -- area, is drawn only where it fits a window that wraps its lines. And no diagram is drawn
+  -- shows at the end of a line: a table wider than the text area of a window that wraps its lines
+  -- is cut to it, and a Mermaid diagram is drawn only where it fits. And no diagram is drawn
   -- while 'ambiwidth' makes its glyphs two cells wide. (A sign column that appears by itself
   -- sets no option: watch_widths() sees the width change when the window is drawn.)
   -- The widths of the text, which the padding of code blocks and tables goes by, depend on the
@@ -864,6 +871,7 @@ function M.detach(buf, unloading)
   pcall(vim.api.nvim_del_augroup_by_name, buffer_group(buf))
   require("rubric.render").clear(buf)
   require("rubric.elements.tables").forget(buf)
+  require("rubric.scroll").forget(buf)
   require("rubric.keymaps").remove(buf)
   if unloading then
     require("rubric.conceals").forget(buf)

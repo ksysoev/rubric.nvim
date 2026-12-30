@@ -2,12 +2,13 @@
 --- the delimiter row as the line under the header, and every cell padded to its column's width
 --- and aligned as the delimiter row says. A column is as wide as its widest cell as it is shown:
 --- markup the inline elements hide is not counted, the glyphs they add are. The cursor line shows
---- its original text. A table that would not fit a window that wraps its lines is left as text.
+--- its original text. A table that would not fit a window that wraps its lines is drawn by the scroll
+--- view (lua/rubric/scroll.lua), cut to the window when it is wider; with that off it is left as text.
 --- The model of a table is lua/rubric/tables.lua. A row is read and measured once, however often
 --- the table is drawn: again only when its text, the options or, for a row with links, the link
 --- definitions change. A change of the text elsewhere costs a table no more than going through its
 --- rows, and a scroll step or a move of the cursor not even that. Only the rows in range are laid
---- out.
+--- out, but for a table in the scroll view, which shows as a whole.
 
 local M = {}
 
@@ -19,6 +20,7 @@ local M = {}
 ---@field hidden { col: integer, end_col: integer, char: string }[] concealed ranges, each with what shows in its place
 ---@field glyphs { col: integer, width: integer }[] inline virtual text
 ---@field added integer screen columns of all the glyphs
+---@field marks rubric.elements.tables.Mark[] all marks, in placing order
 
 -- The elements that draw on the rows of a table: the bullet of a list item and the bars of a
 -- quote before it, the inline elements in its cells.
@@ -37,10 +39,11 @@ local function shown_on(recorder)
   for _, mark in ipairs(recorder.marks) do
     local on_row = shown[mark.row]
     if not on_row then
-      on_row = { hidden = {}, glyphs = {}, added = 0 }
+      on_row = { hidden = {}, glyphs = {}, added = 0, marks = {} }
       shown[mark.row] = on_row
     end
     local opts = mark.opts
+    on_row.marks[#on_row.marks + 1] = { mark.col, opts }
     if opts.conceal and opts.end_col then
       on_row.hidden[#on_row.hidden + 1] = { col = mark.col, end_col = opts.end_col, char = opts.conceal }
     elseif opts.virt_text and opts.virt_text_pos == "inline" then
@@ -121,6 +124,7 @@ end
 ---@field widths integer[] of each cell, as shown
 ---@field before integer[] of each cell: the spaces before its content that can be its padding (of an empty cell, all its spaces)
 ---@field after integer[] of each cell: the spaces after its content that can be its padding
+---@field marks rubric.elements.tables.Mark[] what the inline elements show in the cells, in placing order
 ---@field tabbed boolean a cell has a tab in its text
 ---@field linked boolean the row may have a reference link
 ---@field lasting boolean the size holds for the next text too: not with a control character in the row, whose width goes by the current window
@@ -150,6 +154,10 @@ local function size_of(row, line, shown)
     widths = {},
     before = {},
     after = {},
+    marks = vim.tbl_filter(function(mark)
+      -- Not the bullet and the quote bars before the row: their color may change with the text around.
+      return mark[1] >= row.col
+    end, shown and shown.marks or {}),
     tabbed = false,
     linked = line:find("[", 1, true) ~= nil,
     lasting = not line:find("%c"),
@@ -351,6 +359,7 @@ end
 ---@field measured rubric.elements.tables.Measured|nil
 ---@field trees integer|nil the number of inline trees `measured` was made with
 ---@field complete boolean|nil the `complete` of the context `measured` was made for
+---@field block rubric.elements.tables.Block|nil the table for the scroll view, as last made
 
 ---The sizes of rows, by group and kind (see sizes_key()) and by text.
 ---@alias rubric.elements.tables.Sizes table<string, table<string, rubric.elements.tables.Size>>
@@ -644,16 +653,160 @@ local function measured_of(ctx, of_buf, reading)
   return measured
 end
 
----Draw the rows of a table that are the context's, or leave the table as text: when it is
----malformed in a way that cannot be drawn straight, or would not fit a window that wraps.
+---The lines of a table for the scroll view, and what they were made from.
+---@class rubric.elements.tables.Block
+---@field measured rubric.elements.tables.Measured
+---@field colored boolean Neovim's tree-sitter highlighting is on in the buffer
+---@field lines rubric.scroll.Line[]
+
+---The top and the bottom border of a table.
+---@param border rubric.config.TableBorder
+---@param widths integer[]
+---@return string top
+---@return string bottom
+local function outer_borders(border, widths)
+  return horizontal(widths, border.top_left, border.top, border.top_mid, border.top_right),
+    horizontal(widths, border.bottom_left, border.bottom, border.bottom_mid, border.bottom_right)
+end
+
+---What stands before the rows of a table, by row: the indentation of a list item with its bullet and
+---the bars of a quote, as virtual text. And before a border line: the bars only.
+---@param ctx rubric.render.Context
+---@param tbl rubric.tables.Table
+---@param indent integer screen columns before the table
+---@return table<integer, rubric.cut.Chunk[]> rows
+---@return rubric.cut.Chunk[] border
+local function chunks_before(ctx, tbl, indent)
+  ---@type table<integer, rubric.cut.Chunk[]>
+  local rows = {}
+  if indent == 0 then
+    return rows, {}
+  end
+  local cut = require("rubric.cut")
+  local recorder = ctx:recorder(tbl.first, tbl.last + 1)
+  require("rubric.elements.lists").render(recorder)
+  local of_lists = #recorder.marks
+  require("rubric.elements.quotes").render(recorder)
+  ---@type table<integer, rubric.elements.tables.Mark[]>
+  local marks = {}
+  -- Those of the first row with blanks for the bullet.
+  ---@type rubric.elements.tables.Mark[]
+  local bars = {}
+  for index, mark in ipairs(recorder.marks) do
+    local opts = mark.opts
+    marks[mark.row] = marks[mark.row] or {}
+    table.insert(marks[mark.row], { mark.col, opts })
+    if mark.row == tbl.first then
+      if index <= of_lists and opts.virt_text then
+        local blank = (" "):rep(cut.width(opts.virt_text --[[@as rubric.cut.Chunk[] ]]))
+        opts = vim.tbl_extend("force", opts, { virt_text = { { blank } } })
+      end
+      bars[#bars + 1] = { mark.col, opts }
+    end
+  end
+  for _, row in ipairs(tbl.rows) do
+    -- Up to the separator the row starts with: what is inline at its column is the row's.
+    local chunks = cut.compose(ctx:line(row.row), 0, row.col, marks[row.row] or {})
+    rows[row.row] = cut.slice(chunks, 0, indent)
+  end
+  local header = tbl.rows[1]
+  local blank = ctx:line(tbl.first):sub(1, header.col):gsub("[^%s>]", " ")
+  return rows, cut.slice(cut.compose(blank, 0, header.col, bars), 0, indent)
+end
+
+---The marks the inline elements have in the cells of a row, for virtual text: Neovim's own colors
+---are not under it. Of what the elements show, only inline code has a group that leaves the color of
+---the text to them.
+---@param ctx rubric.render.Context
+---@param marks rubric.elements.tables.Mark[]
+---@param colored boolean Neovim's tree-sitter highlighting is on in the buffer
+---@return rubric.elements.tables.Mark[]
+local function with_code_color(ctx, marks, colored)
+  if not colored then
+    return marks
+  end
+  local out = {}
+  for _, mark in ipairs(marks) do
+    if mark[2].hl_group and mark[2].hl_group == ctx.config.inline_code.highlight then
+      out[#out + 1] = { mark[1], { end_col = mark[2].end_col, hl_group = "@markup.raw.markdown_inline" } }
+    end
+    out[#out + 1] = mark
+  end
+  return out
+end
+
+---The lines of a table for the scroll view, its borders included.
 ---@param ctx rubric.render.Context
 ---@param tbl rubric.tables.Table
 ---@param measured rubric.elements.tables.Measured of `tbl`
----@param limit integer|nil screen columns of the narrowest window that wraps the buffer's lines
-local function render_table(ctx, tbl, measured, limit)
-  if not measured.drawable or (limit and (measured.width > limit or measured.flow > limit)) then
+---@param colored boolean Neovim's tree-sitter highlighting is on in the buffer
+---@return rubric.scroll.Line[]
+local function lines_of(ctx, tbl, measured, colored)
+  local config, widths = ctx.config.tables, measured.widths
+  local compose = require("rubric.cut").compose
+  local before, before_border = chunks_before(ctx, tbl, measured.indent)
+  local top, bottom = outer_borders(config.border, widths)
+  local buf_lines = vim.api.nvim_buf_get_lines(ctx.buf, tbl.first, tbl.last + 1, false)
+  ---@type rubric.scroll.Line[]
+  local lines = { { before = before_border, chunks = { { top, config.highlight } } } }
+  for _, row in ipairs(tbl.rows) do
+    ---@type rubric.cut.Chunk[]
+    local chunks
+    if row.kind == "delimiter" then
+      local border = config.border
+      chunks = { { horizontal(widths, border.left, border.horizontal, border.mid, border.right), config.highlight } }
+    else
+      local size = measured.sizes[row.row]
+      local marks = layout_row(config, tbl, size, widths)
+      vim.list_extend(marks, with_code_color(ctx, size.marks, colored))
+      chunks = compose(buf_lines[row.row - tbl.first + 1], row.col, row.end_col, marks)
+    end
+    lines[#lines + 1] = { row = row.row, before = before[row.row] or {}, chunks = chunks }
+  end
+  lines[#lines + 1] = { before = before_border, chunks = { { bottom, config.highlight } } }
+  return lines
+end
+
+---Give a table that does not fit a window that wraps its lines to the scroll view, or leave it as
+---text: when that is off, or there is no room for a useful part of the table.
+---@param ctx rubric.render.Context
+---@param reading rubric.elements.tables.Reading
+---@param measured rubric.elements.tables.Measured of its table
+---@param limit integer screen columns of the narrowest window that wraps the buffer's lines
+local function scroll_table(ctx, reading, measured, limit)
+  local total, room = measured.width - measured.indent, limit - measured.indent
+  if not ctx.config.scroll.enabled or room < math.min(total, require("rubric.scroll").MIN_WIDTH) then
     return
   end
+  local tbl = reading.tbl
+  -- A table that reaches into two contexts is shown as a whole, once.
+  ctx:shared("table:" .. tbl.first, function()
+    local colored = vim.treesitter.highlighter.active[ctx.buf] ~= nil
+    local block = reading.block
+    if not block or block.measured ~= measured or block.colored ~= colored then
+      block = { measured = measured, colored = colored, lines = lines_of(ctx, tbl, measured, colored) }
+      reading.block = block
+    end
+    ctx:scroll({ first = tbl.first, last = tbl.last, lines = block.lines, total = total, width = room })
+    return true
+  end)
+end
+
+---Draw the rows of a table that are the context's. One that would not fit a window that wraps goes to
+---the scroll view, and one that is malformed in a way that cannot be drawn straight is left as text.
+---@param ctx rubric.render.Context
+---@param reading rubric.elements.tables.Reading
+---@param measured rubric.elements.tables.Measured of its table
+---@param limit integer|nil screen columns of the narrowest window that wraps the buffer's lines
+local function render_table(ctx, reading, measured, limit)
+  if not measured.drawable then
+    return
+  end
+  if limit and (measured.width > limit or measured.flow > limit) then
+    scroll_table(ctx, reading, measured, limit)
+    return
+  end
+  local tbl = reading.tbl
   local config = ctx.config.tables
   local widths = measured.widths
 
@@ -674,10 +827,8 @@ local function render_table(ctx, tbl, measured, limit)
   -- The top and bottom borders are lines of their own: they hide nothing, so they stay when the
   -- cursor is on the first or last row. They scroll sideways with the text of a window that
   -- does not wrap.
-  local border = config.border
   local pad = { (" "):rep(measured.indent) }
-  local top = horizontal(widths, border.top_left, border.top, border.top_mid, border.top_right)
-  local bottom = horizontal(widths, border.bottom_left, border.bottom, border.bottom_mid, border.bottom_right)
+  local top, bottom = outer_borders(config.border, widths)
   ctx:decorate(tbl.first, 0, {
     virt_lines = { { pad, { top, config.highlight } } },
     virt_lines_above = true,
@@ -734,7 +885,7 @@ local function draw(ctx)
   for _, node in ipairs(nodes) do
     local reading = reading_of(ctx, of_buf, node)
     if has_row_in(reading.tbl, ctx.first, ctx.last) then
-      render_table(ctx, reading.tbl, measured_of(ctx, of_buf, reading), limit)
+      render_table(ctx, reading, measured_of(ctx, of_buf, reading), limit)
     end
   end
 end
