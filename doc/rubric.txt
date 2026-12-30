@@ -636,9 +636,10 @@ That has limits:
 Such a table stays text when there are fewer than 10 columns for it beside
 its indentation, and with `scroll.enabled = false` (|rubric-config-scroll|).
 Also while a window that shows it does not hide lines ('conceallevel' below
-2), or has a closed fold that reaches across the table's first or last line,
-starts right after it, or holds the cursor in it. A table at the end of the
-buffer is text while a closed fold ends right before it, too.
+2), shows differences ('diff'), or has a closed fold that reaches across the
+table's first or last line, starts right after it, or holds the cursor in it.
+A table at the end of the buffer is text while a closed fold ends right before
+it, too.
 
 The width a table has to fit is that of the text of the narrowest window that
 shows the buffer and wraps. A window that shows the ends of its lines ('list'

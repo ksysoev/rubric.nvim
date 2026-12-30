@@ -378,6 +378,19 @@ T["drawing"]["does not fail where a Mermaid diagram right below hides its first 
   expect_no_errors()
 end
 
+T["drawing"]["leaves a table as text in a window that shows differences"] = function()
+  open_lines(list("before", WIDE, "", "after"))
+  child.o.diffopt = child.o.diffopt .. ",followwrap"
+  child.cmd("diffthis")
+  child.cmd("redraw")
+  helpers.wait(child, "vim.fn.screenstring(2, 1) ~= '┌'")
+  eq(helpers.screen_text(child):find("┌", 1, true), nil)
+  child.cmd("diffoff")
+  child.cmd("redraw")
+  helpers.wait(child, "vim.fn.screenstring(2, 1) == '┌'")
+  expect_no_errors()
+end
+
 T["drawing"]["leaves a table as text in a window that does not hide lines"] = function()
   open_lines(list("before", WIDE, "", "after"))
   child.cmd("setlocal conceallevel=0")
@@ -574,6 +587,17 @@ T["position"]["is kept when all lines are replaced"] = function()
   expect_no_errors()
 end
 
+T["position"]["does not pass to a table drawn for the first time after another one was deleted"] = function()
+  open_lines(list("before", WIDE, "", numbered("text ", 200), "", WIDE, "", "after"))
+  scroll("right 2")
+  child.type_keys("2G", "3dd")
+  vim.uv.sleep(200)
+  child.type_keys("G")
+  local rows = table.concat(screen_rows(1, 10), "\n")
+  eq({ rows:find(LEFT[2], 1, true) ~= nil, rows:find(RIGHT[2], 1, true) }, { true, nil })
+  expect_no_errors()
+end
+
 T["position"]["does not pass from a deleted table to the one after it"] = function()
   open_lines(list("before", WIDE, "", WIDE, "", "after"))
   scroll("right 2")
@@ -748,6 +772,89 @@ T["scrolling the window"]["goes on at both edges of a table taller than it with 
       eq({ case, step, above() }, { case, step, top })
     end
   end
+  expect_no_errors()
+end
+
+T["scrolling the window"]["takes no part of another command for a key that scrolls"] = function()
+  child.o.lines = 24
+  open_lines(list("before MLH mlh gz", "", tall(30), "", "after"))
+  for _, case in ipairs({ { "fM", 7 }, { "0fL", 8 }, { "0tH", 8 }, { "0rM", 0 }, { "0mM", 0 }, { "yL", 0 } }) do
+    child.type_keys(case[1])
+    vim.uv.sleep(10)
+    eq({ case[1], child.api.nvim_win_get_cursor(0) }, { case[1], { 1, case[2] } })
+  end
+  -- A character that starts a command, but is the one of `f` or typed as text.
+  open_lines(list(numbered("before ", 6), tall(60), "", "after"), 30)
+  child.type_keys("zz", "0fg")
+  local top = first_row()
+  child.type_keys("<C-d>")
+  eq(first_row(), top + 11)
+  child.type_keys("i", "g", "<PageDown>")
+  eq(first_row(), top + 31)
+  child.type_keys("<Esc>")
+  expect_no_errors()
+end
+
+T["scrolling the window"]["works right after a change of the text"] = function()
+  child.o.lines = 24
+  open_lines(list(numbered("before ", 6), tall(60), "", "after"), 30)
+  child.type_keys("zz", "fh")
+  for keys, lines in pairs({ ["rx<C-e>"] = 1, ["ry<C-d>"] = 11, ["rz<C-u>"] = -11 }) do
+    local top = first_row()
+    child.type_keys(keys)
+    eq({ keys, first_row() - top }, { keys, lines })
+    vim.uv.sleep(200)
+    eq({ keys, first_row() - top }, { keys, lines })
+  end
+  expect_no_errors()
+end
+
+T["scrolling the window"]["does not happen when the window gets another height or shows the buffer again"] = function()
+  child.o.lines = 18
+  open_lines(list(numbered("before ", 6), tall(30), "", "after"), 20)
+  child.type_keys("zz")
+  local top = first_row()
+  for _, commands in ipairs({ { "help", "close" }, { "botright 3new", "close" }, { "enew", "buffer #" } }) do
+    for _, command in ipairs(commands) do
+      child.cmd(command)
+      child.cmd("redraw")
+    end
+    eq({ commands[1], first_row() }, { commands[1], top })
+  end
+  child.o.lines = 10
+  child.cmd("redraw")
+  child.o.lines = 18
+  child.cmd("redraw")
+  eq(first_row(), top)
+  expect_no_errors()
+end
+
+T["scrolling the window"]["does not happen when the table becomes text or fits"] = function()
+  child.o.lines = 18
+  local lines = list(numbered("before ", 6), tall(30), "", "after")
+  for command, undo in pairs({ ["set nowrap"] = "set wrap", ["set columns=140"] = "set columns=50" }) do
+    open_lines(lines, 20)
+    child.type_keys("zz")
+    local top = first_row()
+    child.cmd(command)
+    child.cmd("redraw")
+    vim.uv.sleep(50)
+    eq({ command, first_row() }, { command, top })
+    child.cmd(undo)
+  end
+  expect_no_errors()
+end
+
+T["scrolling the window"]["goes by 'window' for a page when there is one window"] = function()
+  child.o.lines = 18
+  child.o.window = 6
+  open_lines(list(numbered("before ", 6), tall(60), "", "after"), 30)
+  child.type_keys("zt")
+  local top = first_row()
+  child.type_keys("<C-f>")
+  eq(first_row(), top + 4)
+  child.type_keys("<C-b>")
+  eq(first_row(), top)
   expect_no_errors()
 end
 

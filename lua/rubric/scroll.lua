@@ -79,16 +79,18 @@ end
 
 ---Forget how far the blocks of `buf` are scrolled: it is no longer rendered.
 ---@param buf integer
-function M.forget(buf)
+---@param unloading? boolean the buffer is being unloaded
+function M.forget(buf, unloading)
   kept[buf] = nil
-  require("rubric.topline").forget(buf)
+  require("rubric.topline").forget(buf, unloading)
   if vim.api.nvim_buf_is_valid(buf) then
     vim.api.nvim_buf_clear_namespace(buf, M.ns, 0, -1)
   end
 end
 
 ---Whether every window of the current tab page that shows `buf` can show a block in place of the rows
----`first` to `last`: it hides the lines Neovim is told to hide ('conceallevel'), and has no closed fold
+---`first` to `last`: it hides the lines Neovim is told to hide ('conceallevel'), shows no differences, which virtual lines
+---cannot ('diff'), and has no closed fold
 ---that starts or ends with them, starts right after them, or has the cursor in them. The virtual lines of a folded row are not
 ---shown, nor is the line of a fold that starts on a hidden row.
 ---@param buf integer
@@ -99,7 +101,7 @@ local function windows_can_show(buf, first, last)
   local tab = vim.api.nvim_get_current_tabpage()
   for _, win in ipairs(vim.fn.win_findbuf(buf)) do
     if vim.api.nvim_win_get_tabpage(win) == tab then
-      if vim.wo[win].conceallevel < 2 then
+      if vim.wo[win].conceallevel < 2 or vim.wo[win].diff then
         return false
       end
       local at = vim.api.nvim_win_get_cursor(win)[1]
@@ -493,6 +495,14 @@ function M.place(buf, ns, blocks, reveal)
   local groups = {}
   for _, blocks_of_group in ipairs(group(blocks)) do
     groups[#groups + 1] = place_group(buf, ns, blocks_of_group, reveal)
+  end
+  if kept[buf] then
+    -- Only the draw after a replacement of lines takes the anchor of a block that is gone.
+    for anchor in pairs(kept[buf].titles) do
+      if not rows_of(buf, anchor) then
+        kept[buf].titles[anchor] = nil
+      end
+    end
   end
   require("rubric.topline").restore(buf, groups)
 end

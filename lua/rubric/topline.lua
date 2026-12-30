@@ -33,24 +33,31 @@ local M = {}
 ---@field buf integer
 ---@field tick integer the changedtick then
 ---@field view rubric.topline.View
+---@field height integer
+---@field wish { first: integer, line: integer }|nil the group and the line that a window that got smaller had at its top
 ---@field group rubric.topline.Group|nil the one at its top
 ---@field line integer|nil the line of the group at its top
 ---@field mark integer|nil the extmark on the row of that line, or of the next one that has a row
 ---@field view_after { topline: integer, topfill: integer }|nil where it is to start after the next draw, when that is in no group
+---@field undrawn true|nil the line was found by look(), and the buffer is not drawn since
+---@field entering true|nil it is given its buffer again: see shown_again()
 ---@field away true|nil its tab page is not the current one
 ---@field delta integer|nil from the line of that row to the line at the top
 
 ---@type table<integer, rubric.topline.State> by window
 local states = {}
----@type table<integer, { tick: integer, groups: rubric.topline.Group[] }> by buffer, as last drawn
+---@type table<integer, { tick: integer, lines: integer, groups: rubric.topline.Group[] }> by buffer, as last drawn
 local drawn = {}
 
 local ns = vim.api.nvim_create_namespace("rubric.topline")
 
----The last key typed, while a buffer has groups; nil for one that goes with the key before it.
+---The last key typed as a command of its own, while a buffer has groups; nil for one that belongs to the
+---command before it (the motion of an operator, the character of `f`).
 ---@type string|nil
 local last_key
-local after_prefix = false
+---The key that waits for the next one, and the one the last key belonged to.
+---@type string|nil, string|nil
+local pending, prefix
 local watching = false
 
 ---The keys that scroll a window: the direction, and what tells the number of lines.
@@ -82,10 +89,45 @@ end
 
 -- The keys that move the cursor to a line of the window, and those that make another command of the next key.
 local WINDOW_KEYS = { H = true, M = true, L = true }
-local PREFIXES = { ["'"] = true, ["`"] = true, g = true, z = true, ["["] = true, ["]"] = true }
+local PREFIXES = {}
+for key in ("'`gz[]Zftrm\"q@FT"):gmatch(".") do
+  PREFIXES[key] = true
+end
+local CTRL_W = vim.keycode("<C-w>")
+PREFIXES[CTRL_W] = true
 
 ---@type fun()
 local look_at_window_key
+
+---Note a key: whether it is a command of its own.
+---@param key string
+local function note_key(key)
+  if pending then
+    prefix, last_key = pending, nil
+    if not (pending == CTRL_W and key:find("^%d$")) then
+      pending = nil
+    end
+    -- It tells only of what this command does: `zz` may change nothing.
+    vim.schedule(function()
+      prefix = nil
+    end)
+    return
+  end
+  prefix, last_key = nil, key
+  local mode = vim.api.nvim_get_mode().mode
+  if not mode:find("^[nvV\22]") then
+    return
+  end
+  -- `q` ends a recording without another key.
+  if PREFIXES[key] and not (key == "q" and vim.fn.reg_recording() ~= "") then
+    pending = key
+  end
+  if mode:sub(1, 2) == "no" then
+    last_key = nil
+  elseif WINDOW_KEYS[key] then
+    vim.schedule(look_at_window_key)
+  end
+end
 
 ---Watch the keys while a buffer has groups, and only then.
 local function watch_keys()
@@ -94,14 +136,8 @@ local function watch_keys()
     return
   end
   watching = needed
-  last_key, after_prefix = nil, false
-  vim.on_key(needed and function(key)
-    last_key = not after_prefix and key or nil
-    after_prefix = not after_prefix and PREFIXES[key] or false
-    if WINDOW_KEYS[last_key] then
-      vim.schedule(look_at_window_key)
-    end
-  end or nil, ns)
+  last_key, pending, prefix = nil, nil, nil
+  vim.on_key(needed and note_key or nil, ns)
 end
 
 ---@param win integer
@@ -127,7 +163,12 @@ local function steps_of(win)
     -- A count sets the option.
     count = math.max(vim.wo[win].scroll, 1)
   elseif key[2] == "page" then
-    count = count * math.max(height_of(win) - 2, 1)
+    -- With one window the option tells the size of a page.
+    local wins = vim.tbl_filter(function(other)
+      return vim.api.nvim_win_get_config(other).relative == ""
+    end, vim.api.nvim_tabpage_list_wins(0))
+    local lines = #wins == 1 and vim.o.window < vim.o.lines - 1 and vim.o.window or height_of(win)
+    count = count * math.max(lines - 2, 1)
   end
   return key[1] * count
 end
@@ -313,7 +354,7 @@ local function note(win, buf, view, group, line)
     vim.api.nvim_buf_del_extmark(old.buf, ns, old.mark)
   end
   ---@type rubric.topline.State
-  local state = { buf = buf, tick = vim.api.nvim_buf_get_changedtick(buf), view = view }
+  local state = { buf = buf, tick = vim.api.nvim_buf_get_changedtick(buf), view = view, height = height_of(win) }
   if group and line then
     local at = group.last
     for row = group.first, group.last do
@@ -674,17 +715,37 @@ local function look(win, buf, groups)
   if not last or last.buf ~= buf then
     note(win, buf, view, read(groups, view))
     return
+  elseif last.entering then
+    return
   elseif last.away then
     -- Its tab page is entered again: the line is kept as it was.
     last.away, last.view = nil, view
     return
-  elseif vim.deep_equal(last.view, view) then
+  elseif vim.deep_equal(last.view, view) and last.height == height_of(win) then
     return
   end
 
-  local group, line = read(groups, view)
   local moved = last.view.lnum ~= view.lnum
   local steps = steps_of(win)
+  local resized = last.height ~= height_of(win)
+  local edited = last.tick ~= vim.api.nvim_buf_get_changedtick(buf)
+  if not (steps or moved or prefix == "z") and (resized or edited or last.undrawn) then
+    -- Nobody scrolled: Neovim forgets the virtual lines at the top when a window gets another height, and
+    -- when the text changes. And until the draw is done, which may wait for a parse, the lines are not
+    -- where they will be.
+    last.view = view
+    if resized then
+      last.height = height_of(win)
+      for _, group in ipairs(groups) do
+        if last.wish and last.wish.first == group.first then
+          note(win, buf, view, group, last.wish.line)
+        end
+      end
+    end
+    return
+  end
+  prefix = nil
+  local group, line = read(groups, view)
   if steps then
     local kind = SCROLL_KEYS[last_key][2]
     -- The key is done: what Neovim corrects after it is no other step.
@@ -699,6 +760,7 @@ local function look(win, buf, groups)
         end)
       end
       note(win, buf, view_of(win), top.group, top.line)
+      states[win].undrawn = true
       states[win].view_after = top.row and { topline = top.row + 1, topfill = top.fill } or nil
       return
     end
@@ -713,6 +775,7 @@ local function look(win, buf, groups)
     end
   end
   note(win, buf, view, group, line)
+  states[win].undrawn = true
 end
 
 ---Move the cursor for a key of WINDOW_KEYS that did nothing: Neovim took the cursor to be on that line.
@@ -722,7 +785,7 @@ function look_at_window_key()
   local groups = drawn[buf]
   if
     not (groups and last and last.buf == buf and WINDOW_KEYS[last_key])
-    or groups.tick ~= vim.api.nvim_buf_get_changedtick(buf)
+    or groups.lines ~= vim.api.nvim_buf_line_count(buf)
     or not vim.deep_equal(last.view, view_of(win))
   then
     return
@@ -748,8 +811,9 @@ end
 ---@param buf integer
 function M.capture(buf)
   local last = drawn[buf]
-  -- After a change of the text the last draw tells nothing of the views: the lines are kept as they were.
-  if not last or last.tick ~= vim.api.nvim_buf_get_changedtick(buf) then
+  -- When lines were added or removed the last draw tells nothing of the views: the lines at the top are
+  -- kept as they were.
+  if not last or last.lines ~= vim.api.nvim_buf_line_count(buf) then
     return
   end
   for _, win in ipairs(windows_of(buf)) do
@@ -832,8 +896,13 @@ local function put(win, group, line)
     local margin = margin_of(win, own)
     line = math.max(line, at + own + margin_below(win, group, cursor, margin) - height)
     line = math.max(math.min(line, at - margin), 0)
-  elseif cursor < group.first or not after or group.count - line + lines_after(win, after, cursor) > height then
+  elseif cursor < group.first or not after then
     return
+  else
+    line = math.max(line, group.count + lines_after(win, after, cursor) - height)
+    if line >= group.count then
+      return
+    end
   end
   for _, host in ipairs(group.hosts) do
     -- The first row that has the line above it, or is it.
@@ -853,11 +922,89 @@ local function put(win, group, line)
   end)
 end
 
+---Start `win`, that has a line of a group at its top, at the row of that line: the group is text now.
+---@param win integer
+---@param mark integer
+local function show_row(win, mark)
+  local row = vim.api.nvim_buf_get_extmark_by_id(vim.api.nvim_win_get_buf(win), ns, mark, {})[1]
+  if row then
+    vim.api.nvim_win_call(win, function()
+      vim.fn.winrestview({ topline = row + 1, topfill = 0 })
+    end)
+  end
+end
+
+---Put `win` back at its line, and note where it is then.
+---@param win integer
+---@param buf integer
+---@param groups rubric.topline.Group[]
+local function restore_window(win, buf, groups)
+  if states[win] then
+    states[win].away = nil
+  end
+  if states[win] and states[win].entering then
+    return
+  end
+  if #groups == 0 and not states[win] then
+    -- Nothing to keep, nor to note: the rows at the top may become a group later.
+    note(win, buf, view_of(win))
+  else
+    local found = false
+    local wanted = states[win]
+    ---@type { first: integer, line: integer }|nil
+    local wish
+    if wanted and wanted.view_after and wanted.tick == vim.api.nvim_buf_get_changedtick(buf) then
+      vim.api.nvim_win_call(win, function()
+        vim.fn.winrestview(wanted.view_after)
+      end)
+      found = true
+    end
+    for _, group in ipairs(groups) do
+      local line = not found and line_in(win, buf, group)
+      if line then
+        put(win, group, line)
+        -- Until the window is scrolled or gets another height: look().
+        wish = wanted and wanted.wish or { first = group.first, line = line }
+        found = true
+        break
+      end
+    end
+    local view, state = view_of(win), states[win]
+    local group, line = read(groups, view)
+    if not (group or found) and state and state.buf == buf and state.mark then
+      -- The group is text for now, maybe for one draw only: a floating window that opens shows the
+      -- buffer for a moment. The line is kept as long as the window stays where it is.
+      local moved = not state.group and state.view.topline ~= view.topline
+      if state.group then
+        vim.schedule(function()
+          if states[win] == state and not state.group and vim.api.nvim_win_is_valid(win) then
+            show_row(win, state.mark)
+            state.view = view_of(win)
+          end
+        end)
+      end
+      state.group, state.view, state.tick = nil, view, vim.api.nvim_buf_get_changedtick(buf)
+      if moved then
+        note(win, buf, view)
+      end
+    else
+      note(win, buf, view, group, line)
+      states[win].wish = wish
+    end
+  end
+end
+
 ---Put the windows of `buf` back at their lines. To be called when it was drawn.
 ---@param buf integer
 ---@param groups rubric.topline.Group[] from top to bottom
 function M.restore(buf, groups)
-  drawn[buf] = #groups > 0 and { tick = vim.api.nvim_buf_get_changedtick(buf), groups = groups } or nil
+  drawn[buf] = #groups > 0
+      and {
+        tick = vim.api.nvim_buf_get_changedtick(buf),
+        lines = vim.api.nvim_buf_line_count(buf),
+        groups = groups,
+      }
+    or nil
   watch_keys()
   for _, win in ipairs(vim.fn.win_findbuf(buf)) do
     if states[win] then
@@ -865,43 +1012,7 @@ function M.restore(buf, groups)
     end
   end
   for _, win in ipairs(windows_of(buf)) do
-    if states[win] then
-      states[win].away = nil
-    end
-    if #groups == 0 and not states[win] then
-      -- Nothing to keep, nor to note: the rows at the top may become a group later.
-      note(win, buf, view_of(win))
-    else
-      local found = false
-      local wanted = states[win]
-      if wanted and wanted.view_after and wanted.tick == vim.api.nvim_buf_get_changedtick(buf) then
-        vim.api.nvim_win_call(win, function()
-          vim.fn.winrestview(wanted.view_after)
-        end)
-        found = true
-      end
-      for _, group in ipairs(groups) do
-        local line = not found and line_in(win, buf, group)
-        if line then
-          put(win, group, line)
-          found = true
-          break
-        end
-      end
-      local view, state = view_of(win), states[win]
-      local group, line = read(groups, view)
-      if not (group or found) and state and state.buf == buf and state.mark then
-        -- The group is text for now, maybe for one draw only: a floating window that opens shows the
-        -- buffer for a moment. The line is kept as long as the window stays where it is.
-        local moved = not state.group and state.view.topline ~= view.topline
-        state.group, state.view, state.tick = nil, view, vim.api.nvim_buf_get_changedtick(buf)
-        if moved then
-          note(win, buf, view)
-        end
-      else
-        note(win, buf, view, group, line)
-      end
-    end
+    restore_window(win, buf, groups)
   end
   for win in pairs(states) do
     if not vim.api.nvim_win_is_valid(win) then
@@ -910,10 +1021,38 @@ function M.restore(buf, groups)
   end
 end
 
----Forget what is kept of `buf`.
+---Note that `win` shows its buffer again after another one: it starts at the row it did, but without the
+---virtual lines above. Neovim puts the cursor on its row only later in the command, so the window is left
+---alone until that is over.
+---@param win integer
+function M.shown_again(win)
+  local state = states[win]
+  if not state or not state.group or state.buf ~= vim.api.nvim_win_get_buf(win) then
+    return
+  end
+  state.entering = true
+  vim.schedule(function()
+    state.entering = nil
+    if states[win] == state and vim.api.nvim_win_is_valid(win) and vim.api.nvim_win_get_buf(win) == state.buf then
+      state.away = true
+      require("rubric.attach").redraw(state.buf)
+    end
+  end)
+end
+
+---Forget what is kept of `buf`, whose groups are text now.
 ---@param buf integer
-function M.forget(buf)
+---@param unloading? boolean the buffer is being unloaded: its windows are left alone
+function M.forget(buf, unloading)
   drawn[buf] = nil
+  if not unloading and vim.api.nvim_buf_is_loaded(buf) then
+    for _, win in ipairs(windows_of(buf)) do
+      local state = states[win]
+      if state and state.buf == buf and state.group and state.mark then
+        show_row(win, state.mark)
+      end
+    end
+  end
   watch_keys()
   for win, state in pairs(states) do
     if state.buf == buf then
