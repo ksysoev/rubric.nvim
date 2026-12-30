@@ -1076,6 +1076,56 @@ special["disabled by an autocommand for the options keep Neovim's highlighting"]
   draw()
   eq(child.lua_get("require('rubric.attach').is_enabled(...)", { buf }), false)
   eq(child.lua_get("vim.treesitter.highlighter.active[...] == _G.highlighter", { buf }), true)
+  eq(winopts_of(win), { 3, "nvic" })
+end
+
+special["give a floating window opened besides a normal one its options back"] = function()
+  local normal = child.api.nvim_get_current_win()
+  local float = open_page_float()
+  local buf = child.api.nvim_win_get_buf(float)
+  child.api.nvim_win_close(float, true)
+  local win = child.api.nvim_open_win(buf, false, { split = "below", win = normal })
+  eq(in_full(win), true)
+  float = child.lua(
+    [[
+      local win = vim.api.nvim_open_win(...)
+      vim.wo[win].conceallevel = 3
+      vim.wo[win].concealcursor = "nvic"
+      return win
+    ]],
+    { buf, false, without_autocommands(PAGE_FLOAT) }
+  )
+  draw()
+  eq(winopts_of(float), { 2, "v" })
+  child.api.nvim_win_close(win, true)
+  eq(in_full(float), false)
+  eq(winopts_of(float), { 3, "nvic" })
+end
+
+special["keep rubric's options in a normal window made a floating one when no plugin set them"] = function()
+  local win = child.lua([[
+      local buf = vim.api.nvim_create_buf(false, true)
+      vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "Text", "", "| A | B |", "|---|---|", "| 1 | 2 |" })
+      vim.bo[buf].filetype = "markdown"
+      return vim.api.nvim_open_win(buf, false, { split = "below", win = 0, noautocmd = true })
+    ]])
+  eq(in_full(win), true)
+  child.api.nvim_win_set_config(win, PAGE_FLOAT)
+  eq(in_full(win), false)
+  eq(winopts_of(win), { 2, "v" })
+end
+
+special["give back the options a plugin set last"] = function()
+  local win = open_page_float()
+  child.api.nvim_win_set_config(win, { split = "below", win = child.api.nvim_get_current_win() })
+  eq(in_full(win), true)
+  child.api.nvim_win_set_config(win, PAGE_FLOAT)
+  eq(in_full(win), false)
+  child.api.nvim_set_option_value("conceallevel", 1, { scope = "local", win = win })
+  child.api.nvim_set_current_win(win)
+  draw()
+  child.cmd("Rubric disable")
+  eq(winopts_of(win), { 1, "nvic" })
 end
 
 special["are drawn in full in a floating window by :Rubric enable"] = function()

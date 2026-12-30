@@ -26,7 +26,6 @@ M.DEBOUNCE_MS = 100
 ---@field reveal? integer|false row revealed by the last draw (false: none)
 ---@field auto boolean enabled because of its filetype, rather than by :Rubric enable
 ---@field full boolean rendered in full: without Neovim's own conceals, and with tables and diagrams (wants_full())
----@field custom? table<integer, rubric.winopts.Values> the options its windows had before it was rendered in full
 ---@field full_pending? boolean a draw for another `full` is scheduled
 ---@field conceals_pending? boolean a `conceals.apply()` is scheduled
 ---@field syntax_pending? boolean a `legacy_conceals.apply()` is scheduled, or runs
@@ -159,7 +158,6 @@ local function sync_full(buf, state)
   if full then
     -- The plugin that owns a floating window may have set its options: they come back when only
     -- floating windows show the buffer again, and when it is disabled.
-    state.custom = winopts.custom(buf)
     winopts.sync_unannounced(buf, false)
     sync_windows(buf, true)
     -- An OptionSet autocommand of the user's may have disabled the buffer.
@@ -171,8 +169,7 @@ local function sync_full(buf, state)
     require("rubric.conceals").restore(buf)
     require("rubric.legacy_conceals").restore(buf)
     if attached[buf] == state then
-      winopts.give_back(buf, state.custom or {})
-      state.custom = nil
+      winopts.give_back(buf)
     end
   end
   return true
