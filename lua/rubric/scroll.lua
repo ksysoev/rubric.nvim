@@ -64,8 +64,9 @@ M.ns = vim.api.nvim_create_namespace("rubric.scroll")
 ---@field asked rubric.scroll.Asked[] what the last draw asked can_show()
 ---@field revealed { first: integer, last: integer, title: string }|nil the block given to keep() in this draw
 
----An answer of can_show().
+---An answer of can_show(), or of is_folded().
 ---@class rubric.scroll.Asked
+---@field check fun(buf: integer, first: integer, last: integer): boolean what was asked
 ---@field first integer
 ---@field last integer
 ---@field answer boolean
@@ -125,6 +126,25 @@ local function windows_can_show(buf, first, last)
   return true
 end
 
+---Whether a window of the current tab page that shows `buf` has `row` in a closed fold.
+---@param buf integer
+---@param row integer
+---@return boolean
+local function is_folded(buf, row)
+  local tab = vim.api.nvim_get_current_tabpage()
+  for _, win in ipairs(vim.fn.win_findbuf(buf)) do
+    if vim.api.nvim_win_get_tabpage(win) == tab and vim.wo[win].foldenable then
+      local fold = vim.api.nvim_win_call(win, function()
+        return vim.fn.foldclosed(row + 1)
+      end)
+      if fold ~= -1 then
+        return true
+      end
+    end
+  end
+  return false
+end
+
 ---Whether a block can be shown in place of the rows `first` to `last` now. To be asked in a draw, before
 ---the block is given: when the answer becomes another one, the buffer is drawn again (is_stale()).
 ---@param buf integer
@@ -134,7 +154,7 @@ end
 function M.can_show(buf, first, last)
   local answer = windows_can_show(buf, first, last)
   local asked = kept_of(buf).asked
-  asked[#asked + 1] = { first = first, last = last, answer = answer }
+  asked[#asked + 1] = { check = windows_can_show, first = first, last = last, answer = answer }
   return answer
 end
 
@@ -145,12 +165,12 @@ function M.has_asked(buf)
   return kept[buf] ~= nil and #kept[buf].asked > 0
 end
 
----Whether can_show() has another answer now than in the last draw of `buf`.
+---Whether something asked in the last draw of `buf` has another answer now.
 ---@param buf integer
 ---@return boolean
 function M.is_stale(buf)
   for _, asked in ipairs(kept[buf] and kept[buf].asked or {}) do
-    if windows_can_show(buf, asked.first, asked.last) ~= asked.answer then
+    if asked.check(buf, asked.first, asked.last) ~= asked.answer then
       return true
     end
   end
@@ -465,11 +485,12 @@ end
 ---@class rubric.scroll.Content
 ---@field blocks { rows: rubric.cut.Chunk[][], before: integer, drawn: rubric.scroll.Drawn|nil }[] with the lines of the group before each
 ---@field count integer
+---@field above integer the first lines, that are of the element above the group
 ---@field line_of table<integer, integer> the line of each row, 0-based
 ---@field whole table<integer, integer> of the rows of blocks that are `whole`: the screen columns of the window
 
 ---Take the virtual lines away that other elements hang below `row`: the bottom border of a table, or
----the rows of a diagram taller than its block.
+---the rows of a diagram taller than its block. None while the row is in a closed fold, which hides them.
 ---@param buf integer
 ---@param ns integer
 ---@param row integer
@@ -480,12 +501,26 @@ local function take_lines_below(buf, ns, row)
   if row < 0 then
     return lines
   end
+  ---@type integer[]
+  local marks = {}
   for _, mark in ipairs(vim.api.nvim_buf_get_extmarks(buf, ns, { row, 0 }, { row, -1 }, { details = true })) do
     local details = mark[4]
     if details and details.virt_lines and not details.virt_lines_above then
       vim.list_extend(lines, details.virt_lines --[[@as rubric.cut.Chunk[][] ]])
-      vim.api.nvim_buf_del_extmark(buf, ns, mark[1])
+      marks[#marks + 1] = mark[1]
     end
+  end
+  if #marks == 0 then
+    return lines
+  end
+  local folded = is_folded(buf, row)
+  local asked = kept_of(buf).asked
+  asked[#asked + 1] = { check = is_folded, first = row, last = row, answer = folded }
+  if folded then
+    return {}
+  end
+  for _, mark in ipairs(marks) do
+    vim.api.nvim_buf_del_extmark(buf, ns, mark)
   end
   return lines
 end
@@ -497,12 +532,12 @@ end
 local function content_of(buf, ns, blocks)
   local of_buf = kept_of(buf)
   ---@type rubric.scroll.Content
-  local content = { blocks = {}, count = 0, line_of = {}, whole = {} }
+  local content = { blocks = {}, count = 0, above = 0, line_of = {}, whole = {} }
   -- Lines right before the hidden rows would be miscounted: they become a part of the group.
   local above = take_lines_below(buf, ns, blocks.first - 1)
   if #above > 0 then
     content.blocks[1] = { rows = above, before = 0 }
-    content.count = #above
+    content.count, content.above = #above, #above
   end
   for _, block in ipairs(blocks.blocks) do
     local furthest, offset = block.total - block.width, 0
@@ -563,7 +598,23 @@ end
 local function text_width(buf, ns, row)
   local util = require("rubric.util")
   local line = vim.api.nvim_buf_get_lines(buf, row, row + 1, false)[1] or ""
-  return util.display_width(line) + util.inline_width(buf, ns, row)
+  -- In the buffer, for its 'tabstop'.
+  local width = vim.api.nvim_buf_call(buf, function()
+    return util.display_width(line)
+  end)
+  return width + util.inline_width(buf, ns, row)
+end
+
+---Whether a window that shows `buf` is scrolled sideways, as one can be that does not wrap its lines.
+---@param buf integer
+---@return boolean
+local function is_scrolled_sideways(buf)
+  for _, win in ipairs(vim.fn.win_findbuf(buf)) do
+    if vim.api.nvim_win_call(win, vim.fn.winsaveview).leftcol > 0 then
+      return true
+    end
+  end
+  return false
 end
 
 ---Show `chunks`, a line of a drawing, in place of the text of `row`.
@@ -589,19 +640,29 @@ end
 local function place_group(buf, ns, blocks, reveal)
   local content = content_of(buf, ns, blocks)
   ---@type rubric.topline.Group
-  local placed =
-    { first = blocks.first, last = blocks.last, count = content.count, line_of = content.line_of, hosts = {} }
+  local placed = {
+    first = blocks.first,
+    last = blocks.last,
+    count = content.count,
+    above = content.above,
+    line_of = content.line_of,
+    hosts = {},
+  }
   local shown = require("rubric.topline").rows_to_show(buf, placed)
   ---@type table<integer, true>
   local covered = {}
-  for row in pairs(shown) do
+  local rows = vim.tbl_keys(shown)
+  table.sort(rows)
+  for _, row in ipairs(rows) do
     local width, line = content.whole[row], content.line_of[row]
     if width then
-      -- A line of the drawing covers the row, if that takes one screen line, and one row the line.
-      if covered[line] or text_width(buf, ns, row) > width then
+      -- A line of the drawing covers the row, if that takes one screen line, and one row the line. It
+      -- does not scroll sideways, as the other lines do.
+      if covered[line] or text_width(buf, ns, row) > width or is_scrolled_sideways(buf) then
         shown[row] = nil
+      else
+        covered[line] = true
       end
-      covered[line] = true
     end
   end
   if reveal and reveal >= blocks.first and reveal <= blocks.last then

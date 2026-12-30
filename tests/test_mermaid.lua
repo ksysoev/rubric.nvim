@@ -2195,4 +2195,131 @@ T["scroll view"]["keeps a window at its line of a tall diagram when another one 
   expect_no_errors()
 end
 
+T["scroll view"]["leaves no line of the table right above on the screen when that is folded"] = function()
+  child.o.lines = 20
+  local fitting = { "| a | b |", "|---|---|", "| c | d |" }
+  buffer(list("Text", "", fitting, fenced(WIDE_SOURCE), "After"))
+  local unfolded = screen()
+  eq(vim.list_slice(unfolded, 7), list("└───┴───┘", WIDE_LEFT, "After"))
+  child.cmd("3,5fold")
+  child.cmd("redraw")
+  helpers.wait(child, "vim.fn.screenstring(4, 1) == '┌'")
+  eq(vim.list_slice(screen(), 4), list(WIDE_LEFT, "After"))
+  child.cmd("normal! zRgg")
+  child.cmd("redraw")
+  helpers.wait(child, "vim.fn.screenstring(7, 1) == '└'")
+  eq(screen(), unfolded)
+  expect_no_errors()
+end
+
+T["scroll view"]["shows the table right below a diagram that fits when the cursor goes to its header"] = function()
+  child.o.lines = 14
+  local source = { "graph TD", "A --> B --> C --> D --> E --> F --> G" }
+  local wide = {
+    "| Column one | Column two | Column three | Four |",
+    "|---|---|---|---|",
+    "| some longer text | more text here | and more | end |",
+  }
+  local after = {}
+  for index = 1, 14 do
+    after[index] = "after " .. index
+  end
+  buffer(list("Text", "", fenced(source), wide, "", after))
+  child.type_keys("G")
+  child.type_keys("7G")
+  local rows = table.concat(screen(), "\n")
+  eq(rows:find(wide[1], 1, true) ~= nil, true)
+  -- With its scroll bar.
+  eq(rows:find("◂", 1, true) ~= nil, true)
+  expect_no_errors()
+end
+
+-- A diagram taller than each of two windows, with a tab before the lines of its source.
+local function tall_in_two_windows()
+  child.o.lines = 26
+  local source = { "graph TD" }
+  for index = 1, 8 do
+    source[#source + 1] = ("\tA%d[Box %d<br>w] --> A%d"):format(index, index, index + 1)
+  end
+  source[#source + 1] = "A9[" .. ("The last one "):rep(5) .. "]"
+  local after = {}
+  for index = 1, 20 do
+    after[index] = "after " .. index
+  end
+  buffer(list("Text", fenced(source), after))
+  child.cmd("split")
+end
+
+T["scroll view"]["goes by the 'tabstop' of the buffer when another one is entered"] = function()
+  tall_in_two_windows()
+  child.cmd("setlocal tabstop=30")
+  child.cmd("wincmd j")
+  child.cmd("enew!")
+  child.cmd("setlocal tabstop=2")
+  child.cmd("wincmd k")
+  child.cmd("normal! 8Gzt")
+  child.cmd("wincmd j")
+  child.cmd("redraw")
+  local rows = vim.split(helpers.screen_text(child), "\n")
+  for index = 1, 8 do
+    eq({ index, vim.trim(rows[index]) == "" }, { index, false })
+  end
+  expect_no_errors()
+end
+
+T["scroll view"]["shifts no line in a window that is scrolled sideways"] = function()
+  tall_in_two_windows()
+  child.cmd("setlocal nowrap")
+  child.cmd("normal! 8Gzt")
+  child.cmd("normal! 12zl")
+  child.cmd("wincmd j")
+  child.cmd("redraw")
+  eq(
+    child.lua_get([[#vim.tbl_filter(function(mark)
+      return mark[4].virt_text_win_col ~= nil
+    end, vim.api.nvim_buf_get_extmarks(0, vim.api.nvim_get_namespaces().rubric, 0, -1, { details = true }))]]),
+    0
+  )
+  expect_no_errors()
+end
+
+T["scroll view"]["covers a short line under the cursor of a window, whatever another window has"] = function()
+  child.o.lines = 40
+  -- Several lines of the source for each one of the drawing.
+  local source = vim.list_slice(WIDE_SOURCE)
+  for index = 1, 12 do
+    source[#source + 1] = "%% c"
+    source[#source + 1] = "%% " .. ("long "):rep(12) .. index
+  end
+  buffer(list(fenced(source), "After"))
+  child.cmd("split")
+  child.cmd("split")
+  local function covered(first, second)
+    child.cmd("1wincmd w")
+    child.cmd("resize 3")
+    child.cmd("normal! " .. first .. "Gzt")
+    child.cmd("2wincmd w")
+    child.cmd("resize 3")
+    child.cmd("normal! " .. second .. "Gzt")
+    child.cmd("3wincmd w")
+    child.cmd("normal! G")
+    child.cmd("redraw")
+    return child.lua([[
+      local rows = {}
+      local ns = vim.api.nvim_get_namespaces().rubric
+      for _, mark in ipairs(vim.api.nvim_buf_get_extmarks(0, ns, 0, -1, { details = true })) do
+        if mark[4].virt_text_win_col then
+          rows[#rows + 1] = mark[2] + 1
+        end
+      end
+      return rows
+    ]])
+  end
+  -- Lines 19 (long) and 20 (short) stand for the same line of the drawing.
+  eq(child.fn.getline(20), "%% c")
+  eq(covered(19, 20), { 20 })
+  eq(covered(20, 19), { 20 })
+  expect_no_errors()
+end
+
 return T

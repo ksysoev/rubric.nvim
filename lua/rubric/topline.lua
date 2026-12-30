@@ -21,6 +21,7 @@ local M = {}
 ---@field first integer 0-based
 ---@field last integer
 ---@field count integer the lines
+---@field above integer how many of them, the first ones, are of the element above the group
 ---@field line_of table<integer, integer> the line of each row, 0-based
 ---@field hosts rubric.topline.Host[]
 
@@ -690,7 +691,7 @@ local function top_after_move(win, last, cursor, group, line)
     end
   end
   if group and has(group, cursor) then
-    return group, cursor == group.first and 0 or group.line_of[cursor]
+    return group, cursor == group.first and group.above or group.line_of[cursor]
   end
   return group, line
 end
