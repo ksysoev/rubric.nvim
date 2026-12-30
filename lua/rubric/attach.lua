@@ -13,8 +13,8 @@
 --- See |rubric-activation|.
 --- A rendered buffer also loses the conceals of Neovim's own Markdown highlighting
 --- (lua/rubric/conceals.lua for tree-sitter, lua/rubric/legacy_conceals.lua for the syntax file),
---- until it is detached. Not so a special buffer that only floating windows show (wants_full()). And the table under its cursor is aligned when insert mode is left
---- (lua/rubric/align.lua).
+--- until it is detached. Not so a special buffer that only floating windows show (wants_full()).
+--- And the table under its cursor is aligned when insert mode is left (lua/rubric/align.lua).
 
 local M = {}
 
@@ -26,6 +26,7 @@ M.DEBOUNCE_MS = 100
 ---@field reveal? integer|false row revealed by the last draw (false: none)
 ---@field auto boolean enabled because of its filetype, rather than by :Rubric enable
 ---@field full boolean rendered in full: without Neovim's own conceals, and with tables and diagrams (wants_full())
+---@field custom? table<integer, rubric.winopts.Values> the options its windows had before it was rendered in full
 ---@field full_pending? boolean a draw for another `full` is scheduled
 ---@field conceals_pending? boolean a `conceals.apply()` is scheduled
 ---@field syntax_pending? boolean a `legacy_conceals.apply()` is scheduled, or runs
@@ -154,15 +155,25 @@ local function sync_full(buf, state)
     return false
   end
   state.full = full
+  local winopts = require("rubric.winopts")
   if full then
-    -- A floating window made a normal one has the options the plugin that owns it set.
-    require("rubric.winopts").sync_unannounced(buf, false)
-    sync_windows(buf)
-    strip_conceals(buf, state)
-    strip_syntax_later(buf)
+    -- The plugin that owns a floating window may have set its options: they come back when only
+    -- floating windows show the buffer again, and when it is disabled.
+    state.custom = winopts.custom(buf)
+    winopts.sync_unannounced(buf, false)
+    sync_windows(buf, true)
+    -- An OptionSet autocommand of the user's may have disabled the buffer.
+    if attached[buf] == state then
+      strip_conceals(buf, state)
+      strip_syntax_later(buf)
+    end
   else
     require("rubric.conceals").restore(buf)
     require("rubric.legacy_conceals").restore(buf)
+    if attached[buf] == state then
+      winopts.give_back(buf, state.custom or {})
+      state.custom = nil
+    end
   end
   return true
 end
@@ -527,7 +538,12 @@ local function watch_windows(win, buf, state)
     if attached[buf] ~= state or not vim.api.nvim_buf_is_loaded(buf) then
       return
     end
-    winopts.sync_unannounced(buf, not wants_full(buf, state))
+    -- First: it notes the options the windows have.
+    sync_full(buf, state)
+    if attached[buf] ~= state then
+      return
+    end
+    winopts.sync_unannounced(buf, not state.full)
     -- The lines the window shows may not be drawn yet.
     render(buf)
   end)
@@ -884,12 +900,15 @@ function M.enable(buf, auto)
   if attached[buf] then
     local state = attached[buf]
     state.auto = state.auto and auto == true
-    -- A FileType autocommand that ran before this one (a filetype plugin) may have set the
-    -- options of its windows.
-    sync_windows(buf)
     -- A special buffer the user now enabled loses Neovim's conceals, and gets what is not drawn
     -- while it keeps them (tables).
     local changed = sync_full(buf, state)
+    if attached[buf] ~= state then
+      return true
+    end
+    -- A FileType autocommand that ran before this one (a filetype plugin) may have set the
+    -- options of its windows.
+    sync_windows(buf)
     strip_conceals(buf, state)
     strip_syntax_later(buf)
     if not state.watched and vim.api.nvim_buf_is_loaded(buf) then
@@ -998,7 +1017,12 @@ function M.on_filetype(buf)
     state.winopts_pending = true
     vim.schedule(function()
       state.winopts_pending = nil
-      if attached[buf] == state and vim.api.nvim_buf_is_valid(buf) and wants_full(buf, state) then
+      if attached[buf] ~= state or not vim.api.nvim_buf_is_valid(buf) then
+        return
+      end
+      if wants_full(buf, state) ~= state.full then
+        render(buf)
+      elseif state.full then
         sync_windows(buf)
       end
     end)

@@ -772,8 +772,8 @@ end
 
 ---Draw the tables that have a row between `ctx.first` and `ctx.last`. None in a buffer that
 ---keeps the conceals of Neovim's own Markdown highlighting (one that only floating windows show, as
----those of LSP hover and of diagnostics): the cells are measured without those conceals, and such a window is as high
----as its lines, with no room for the border lines.
+---those of LSP hover and of diagnostics): the cells are measured without those conceals, and such a
+---window is as high as its lines, with no room for the border lines.
 ---@param ctx rubric.render.Context
 function M.render(ctx)
   if not draws_tables(ctx.config, ctx.keeps_conceals) then

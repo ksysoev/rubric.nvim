@@ -295,6 +295,31 @@ function M.sync_unannounced(buf, keep_custom)
   end
 end
 
+---The options of the windows of `buf` that have others than rubric's: those the plugin that owns
+---a window set. For give_back().
+---@param buf integer
+---@return table<integer, rubric.winopts.Values> by window id
+function M.custom(buf)
+  local custom = {}
+  for _, win in ipairs(vim.fn.win_findbuf(buf)) do
+    if not has_values(win) then
+      custom[win] = current(win)
+    end
+  end
+  return custom
+end
+
+---Give the windows that still show `buf`, with rubric's options, those of custom() back.
+---@param buf integer
+---@param custom table<integer, rubric.winopts.Values>
+function M.give_back(buf, custom)
+  for win, values in pairs(custom) do
+    if vim.api.nvim_win_is_valid(win) and vim.api.nvim_win_get_buf(win) == buf and has_values(win) then
+      set(win, values)
+    end
+  end
+end
+
 ---`buf` is rendered from now on: a window that showed it before and shows another buffer now needs
 ---its options set when it shows `buf` again, also without an event.
 ---@param buf integer

@@ -998,6 +998,12 @@ special["are drawn in full once their floating window is a normal one"] = MiniTe
     -- And back.
     child.api.nvim_win_set_config(win, PAGE_FLOAT)
     eq(in_full(win), false)
+    eq(winopts_of(win), { 3, "nvic" })
+    -- Disabled in a normal window, it has them too.
+    child.lua(move, { win })
+    eq(in_full(win), true)
+    child.lua("vim.api.nvim_win_call(..., function() vim.cmd('Rubric disable') end)", { win })
+    eq(winopts_of(win), { 3, "nvic" })
   end,
 })
 
@@ -1010,8 +1016,10 @@ special["are drawn in full while a normal window shows them besides a floating o
     local win = child.api.nvim_open_win(buf, false, { split = "below", win = 0, noautocmd = noautocmd or nil })
     eq(in_full(float), true)
     eq(winopts_of(win), { 2, "v" })
+    eq(winopts_of(float), { 2, "v" })
     child.api.nvim_win_close(win, true)
     eq(in_full(float), false)
+    eq(winopts_of(float), { 3, "nvic" })
   end,
 })
 
@@ -1036,6 +1044,38 @@ special["shown in a floating window after a normal one are not drawn in full the
   )
   eq(in_full(float), false)
   eq(winopts_of(float)[1], 3)
+end
+
+special["disabled by an autocommand for the options keep Neovim's highlighting"] = function()
+  local win = open_page_float()
+  local buf = child.api.nvim_win_get_buf(win)
+  child.lua("vim.treesitter.start(..., 'markdown')", { buf })
+  draw()
+  child.lua(
+    [[
+      local buf = ...
+      _G.highlighter = vim.treesitter.highlighter.active[buf]
+      vim.api.nvim_create_autocmd("OptionSet", {
+        pattern = "conceallevel",
+        callback = function()
+          require("rubric.attach").disable(buf)
+        end,
+      })
+    ]],
+    { buf }
+  )
+  -- Drawn at once: rubric notices the normal window then, before an event tells of it. Neovim has no
+  -- OptionSet event for an option set in another autocommand.
+  child.lua(
+    [[
+      vim.api.nvim_win_set_config(..., { split = "below", win = vim.api.nvim_get_current_win() })
+      vim.cmd("redraw")
+    ]],
+    { win }
+  )
+  draw()
+  eq(child.lua_get("require('rubric.attach').is_enabled(...)", { buf }), false)
+  eq(child.lua_get("vim.treesitter.highlighter.active[...] == _G.highlighter", { buf }), true)
 end
 
 special["are drawn in full in a floating window by :Rubric enable"] = function()

@@ -248,8 +248,9 @@ Mermaid diagram (|rubric-mermaid|) is drawn. The text of such a window is
 written for those conceals, and its height made for its lines.
 
 A buffer shown in both kinds of window is rendered in full in both. One that
-moves from one kind to the other is drawn again. |:Rubric-enable| renders any
-special buffer in full, in a floating window too.
+moves from one kind to the other is drawn again, and a floating window gets
+the options back that the plugin that owns it had set. |:Rubric-enable|
+renders any special buffer in full, in a floating window too.
 
 Headings ~
 An ATX heading (`#` to `######`) shows its level's glyph in place of its `#`
