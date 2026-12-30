@@ -471,11 +471,16 @@ end
 -- without a CursorMoved when the window's cursor was at that position before. And the window may
 -- be the current one only while the event runs. So look at the revealed lines once more when the
 -- command is over.
+-- In a special buffer that only floating windows show (wants_full()), a window that is only entered
+-- keeps the options the plugin that owns it set. Also when that is about to change, or just did:
+-- the draw then sets them or gives them back (sync_full()).
 ---@param got_buffer boolean the window shows the buffer from now on
 local function on_win_enter(got_buffer)
   local win = vim.api.nvim_get_current_win()
   local buf = vim.api.nvim_win_get_buf(win)
-  require("rubric.winopts").entered(win, attached[buf] ~= nil, got_buffer)
+  local state = attached[buf]
+  local keep_custom = state ~= nil and not (state.full and wants_full(buf, state))
+  require("rubric.winopts").entered(win, state ~= nil, got_buffer, keep_custom)
   render_visible()
   check_reveals_later()
 end

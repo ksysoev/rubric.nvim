@@ -53,6 +53,11 @@ local starting = {}
 ---@type integer|nil
 local last_window
 
+---The global values of the options in the window last entered or left, noted then: it may be closed
+---when the next one is entered.
+---@type rubric.winopts.Values
+local last_globals = {}
+
 ---@param win integer
 ---@return rubric.winopts.Values
 local function current(win)
@@ -262,15 +267,18 @@ end
 
 ---Whether something set `values`, options of `win`: one is another value than a new window gets, the
 ---user's global one. The global value of the current window is no help for that window itself
----(`vim.wo[win]` sets both): it is compared with Neovim's default.
+---(`vim.wo[win]` sets both): it is compared with Neovim's default, or with `globals`.
 ---@param win integer
 ---@param values rubric.winopts.Values
+---@param globals? rubric.winopts.Values the global values of the window that was current before `win`
 ---@return boolean
-local function is_custom(win, values)
+local function is_custom(win, values, globals)
   local is_current = win == vim.api.nvim_get_current_win()
   for name, value in pairs(values) do
     local initial
-    if is_current then
+    if globals then
+      initial = globals[name]
+    elseif is_current then
       initial = vim.api.nvim_get_option_info2(name, {}).default
     else
       initial = vim.api.nvim_get_option_value(name, { scope = "global" })
@@ -340,12 +348,33 @@ local function opened(win)
   end)
 end
 
+---Whether something set the options of `win`, just entered, after rubric did: the plugin that owns a
+---floating window.
+---@param win integer
+---@return boolean
+local function was_set_since(win)
+  if has_values(win) then
+    return false
+  end
+  if M.is_announced(win) or saved_for(win, vim.api.nvim_win_get_buf(win)) then
+    -- It had rubric's values, or was opened from a window that has the plugin's.
+    return true
+  end
+  -- Opened without autocommands, and not drawn yet: as sync_unannounced() does then.
+  return is_custom(win, current(win), last_globals)
+end
+
 ---`win` was entered, or shows another buffer or one loaded again.
 ---@param win integer
 ---@param rendered boolean whether that buffer is rendered
 ---@param got_buffer boolean it shows the buffer from now on, with the options Neovim gave it
-function M.entered(win, rendered, got_buffer)
+---@param keep_custom boolean leave the window alone when it is only entered and something set its options
+function M.entered(win, rendered, got_buffer, keep_custom)
   leaving[win] = nil
+  if rendered and not got_buffer and keep_custom and was_set_since(win) then
+    note_shown(win)
+    return
+  end
   if not rendered and not got_buffer then
     -- Opened without autocommands, it may have been given options since: they are its own.
     announce(win)
@@ -360,6 +389,9 @@ end
 ---@param win integer
 local function visited(win)
   last_window = win
+  for name in pairs(VALUES) do
+    last_globals[name] = vim.api.nvim_get_option_value(name, { scope = "global" })
+  end
 end
 
 ---`win` is about to close: keep the user's values for the next window that shows its buffer.

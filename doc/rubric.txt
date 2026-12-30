@@ -381,7 +381,8 @@ a FileType autocommand sets them on a later FileType event
 (`:set filetype=markdown`, `:filetype detect`), rubric sets its values again,
 and so does |:Rubric-enable|. Not once the event is over in a special buffer
 that only floating windows show (|rubric-special-buffers|): what the plugin
-that owns such a window sets after the filetype is kept.
+that owns such a window sets after the filetype is kept, also when the window
+is entered.
 
 A window that shows a rendered buffer without autocommands (|nvim_open_win()|
 with `noautocmd`, as some preview windows are opened, or `:noautocmd buffer`)
