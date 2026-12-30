@@ -126,4 +126,23 @@ function M.wrap_width(buf)
   return width
 end
 
+---The screen columns of the inline virtual text that marks of the namespace `ns` have on `row`. Neovim
+---lays a line out with it and with all of the line's text, the hidden part included.
+---@param buf integer
+---@param ns integer
+---@param row integer 0-based
+---@return integer
+function M.inline_width(buf, ns, row)
+  local width = 0
+  for _, mark in ipairs(vim.api.nvim_buf_get_extmarks(buf, ns, { row, 0 }, { row, -1 }, { details = true })) do
+    local details = mark[4]
+    if details and details.virt_text and details.virt_text_pos == "inline" then
+      for _, chunk in ipairs(details.virt_text) do
+        width = width + vim.api.nvim_strwidth(chunk[1])
+      end
+    end
+  end
+  return width
+end
+
 return M

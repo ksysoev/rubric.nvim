@@ -786,12 +786,14 @@ Most diagrams are as wide as what is in them. The types with a `*` in
   quote bars before the block count as a part of its lines. A chart is not as
   wide as the window, because Neovim wraps a line by all of its text, the
   hidden source included (|rubric-mermaid-wide|): short source lines leave
-  more room for it.
+  more room for it. Only when that is too little to draw the chart at all, it
+  gets the width of the window, at most 80 columns, and its source lines are
+  hidden as a whole.
 • In place, with 'nowrap': 80 columns.
 • In the window of |:Rubric-mermaid|: the width of the editor, less the
   window's border. A chart is at most 700 columns wide.
 A chart is drawn again when the window leaves it another width. Some types
-stay narrower when their texts are short. When the width is too small for the
+stay narrower when their texts are short. When the window is too narrow for the
 type, the block stays a code block with a reason that tells the width it
 needs, such as
 `mermaid: too large to draw (32 bits in a row need a width of 33)`. Widen the
@@ -1132,12 +1134,36 @@ a block is left as text.
 Diagrams wider than the window ~
 Charts and the other types that fill a width are fitted to the window
 (|rubric-mermaid-width|). Any other diagram that is wider than a window that
-wraps its lines would be torn apart, so it stays a code block there, without a
-reason. Neovim wraps a line by all of its text, hidden text included: so each
-row of the diagram must fit the window together with the source line it stands
-on, and a diagram narrower than the window may stay a code block too when the
-lines of its source are long. In a window with 'nowrap' it is drawn whatever
-its width, and scrolls sideways with the text. With 'list' and an `eol` in
+has 'wrap' on is drawn cut to the window, with a scroll bar under it: >
+
+    ┌───────────┐   ┌───────…     …─────────┐   ┌─────────┐
+    │ Check out ├──►│ Run th…     …he specs ├──►│ Release │
+    └───────────┘   └───────…     …─────────┘   └─────────┘
+    ◂━━━━━━━━━━━━───────────▸     ◂───────────━━━━━━━━━━━━▸
+<
+|:Rubric-scroll| moves it sideways, up to its last column. With the cursor in
+the block all of its source shows, so scroll it with the cursor outside: the
+command takes the nearest diagram or table in sight. The diagram is back at
+its position when the cursor leaves the block. For the rest it goes as with a
+wide table (|rubric-tables-wrap|): the edges and the bar, the indentation and
+the quote bars, how long the position is kept, and several windows.
+
+Neovim wraps a line by all of its text, hidden text included. So when the rows
+of a diagram do not fit the window together with the source lines they stand
+on, though the diagram alone fits, the source lines are hidden as a whole and
+the diagram is drawn in full, without a bar.
+
+With `scroll.enabled = false` (|rubric-config-scroll|) both stay a code block,
+without a reason. So they do when there are fewer than 10 columns for the
+diagram beside its indentation, and while a window that shows it does not hide
+lines ('conceallevel' below 2), shows differences ('diff'), or has a closed
+fold that reaches across the block's first or last line or starts right after
+it. At the end of the buffer also while a closed fold ends right before it.
+When you leave a window with the cursor in a diagram taller than it, that
+window may move to the start of the diagram.
+
+In a window with 'nowrap' a diagram is always drawn in full, however wide, and
+scrolls sideways with the text. With 'list' and an `eol` in
 'listchars', a line needs one more column, for the cell at its end. The
 windows of the current tab page count. This is decided again when a window is
 resized or entered and when 'wrap' or an option that takes columns from the
@@ -1146,13 +1172,13 @@ text is set ('number', 'relativenumber', 'numberwidth', 'signcolumn',
 
                                                        *rubric-mermaid-window*
 Seeing all of a large diagram ~
-Parts of a diagram larger than the window cannot be scrolled into view in
-place, because Neovim ties scrolling to the lines of the buffer and to the
-cursor:
-• Too tall: the rows below the block are virtual lines, which the window
-  scrolls past. The middle rows of a diagram much taller than the window
-  never show, and when the block ends the buffer, scrolling to its lower rows
-  moves the cursor into the block, which then shows its source.
+With 'wrap', |:Rubric-scroll| shows every column of a diagram that is too wide
+(|rubric-mermaid-wide|). Other parts of a diagram larger than the window
+cannot all be scrolled into view in place, because Neovim ties scrolling to
+the lines of the buffer and to the cursor:
+• Too tall: the rows of the diagram are virtual lines, and rows in the middle
+  of one much taller than the window may never show. Scrolling can move the
+  cursor into the block, which then shows its source.
 • Too wide, with 'nowrap': sideways scrolling stops at the length of the
   cursor's line, and the columns further right stay out of reach.
 |:Rubric-mermaid| opens the diagram in a window of its own, as text, where
@@ -1983,9 +2009,11 @@ tables ~
 
                                                         *rubric-config-scroll*
 scroll ~
-    Tables that do not fit a window with 'wrap' on (|rubric-tables-wrap|):
+    Tables and Mermaid diagrams that do not fit a window with 'wrap' on
+    (|rubric-tables-wrap|, |rubric-mermaid-wide|):
     • `enabled`: draw them, cut to the window with a scroll bar when they are
-      wider (boolean, default `true`). With `false` they are left as text.
+      wider (boolean, default `true`). With `false` such a table is left as
+      text, and such a diagram as a code block.
     • `bar_highlight`: the highlight group of the bar, its arrows and the
       `…` at a cut edge, default `RubricScrollBar`.
     • `thumb_highlight`: the highlight group of the bar's thumb, default
@@ -2041,11 +2069,13 @@ keymaps ~
 
 :Rubric scroll left [number]                           *:Rubric-scroll*
 :Rubric scroll right [number]
-    Move a table that is wider than the window (|rubric-tables-wrap|) by 6
-    columns, or by [number] times 6: the one under the cursor, else the
-    nearest one in sight. At its first or last column it stays where it is.
-    It reports an error when no such table is in sight. The number comes
-    last: Neovim reads one before the command as a line. For keys: >lua
+    Move a table (|rubric-tables-wrap|) or a Mermaid diagram
+    (|rubric-mermaid-wide|) that is wider than the window by 6 columns, or by
+    [number] times 6: the table under the cursor, else the nearest one of both
+    in sight. A block that shows its source, with the cursor in it, does not
+    count. At its first or last column it stays where it is. It reports an
+    error when there is nothing in sight to scroll. The number comes last:
+    Neovim reads one before the command as a line. For keys: >lua
 
     vim.keymap.set("n", "<S-Left>", "<Cmd>Rubric scroll left<CR>")
     vim.keymap.set("n", "<S-Right>", "<Cmd>Rubric scroll right<CR>")
@@ -2231,14 +2261,19 @@ outside the block:
   `mermaid: needs single-width box characters`, set 'ambiwidth' to "single",
   or remove the |setcellwidths()| call that widens these characters.
 • A reason with a width, such as
-  `mermaid: too large to draw (needs a width of 19)`: the window leaves a
-  chart too little room beside the source of the block. Widen the window,
-  shorten the longest line of the block or use `:set nowrap`. A chart that
-  needs more than 80 columns is only drawn by `:Rubric mermaid`, in an editor
-  that is wide enough.
+  `mermaid: too large to draw (needs a width of 19)`: the window is too narrow
+  for a chart. Widen it or use `:set nowrap`. With `scroll.enabled = false`,
+  and in a window that cannot hide lines, the chart has only the room beside
+  the source of the block: shorten its longest line. A chart that needs more
+  than 80 columns is only drawn by `:Rubric mermaid`, in an editor that is wide
+  enough.
 • No reason, at most the label `mermaid`: the diagram does not fit a window
-  that wraps its lines. Widen the window, use `:set nowrap`, or open the diagram
-  with `:Rubric mermaid`. Or the diagrams are turned off, with
+  that wraps its lines, and `scroll.enabled` is `false`, or the window has
+  fewer than 10 columns for it or cannot hide its source lines
+  (|rubric-mermaid-wide|). Set `scroll.enabled`: a diagram wider than the
+  window is then drawn cut to it, and `:Rubric scroll right` shows the rest
+  (|:Rubric-scroll|). Or widen the window, use `:set nowrap`, or open the
+  diagram with `:Rubric mermaid`. Or the diagrams are turned off, with
   `mermaid.enabled = false`.
 With the cursor in the block it always shows its source.
 Details: |rubric-mermaid-undrawn|, |rubric-mermaid-width|,

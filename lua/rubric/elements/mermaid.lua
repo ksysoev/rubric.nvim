@@ -3,9 +3,10 @@
 --- text: each of its rows stands on a line of the block, whose text is hidden; the rows of a
 --- drawing taller than its block are virtual lines below the block's last line, and the lines a
 --- shorter one leaves over (the longest ones) are hidden. So the buffer's text is untouched. With the cursor in the
---- block, the whole block shows its source. A block that cannot be drawn, or whose drawing does
---- not fit a window that wraps its lines, stays a code block. This is not an element of its own
---- in lua/rubric/render.lua: the code element owns fenced blocks and asks here first. See
+--- block, the whole block shows its source. A drawing that does not fit a window that wraps its lines
+--- goes to the scroll view (lua/rubric/scroll.lua), which cuts it to the window when it is wider;
+--- with that off, and when it cannot be drawn, the block stays a code block. This is not an element
+--- of its own in lua/rubric/render.lua: the code element owns fenced blocks and asks here first. See
 --- |rubric-mermaid|.
 
 local M = {}
@@ -110,26 +111,6 @@ local function drawn_rows(ctx, block, height)
   return rows
 end
 
----The screen columns of the inline virtual text that the elements drawn before (the bars of a
----quote, the glyphs of a list) have put on `row`. Neovim lays a line out with it and with all
----of the line's text, the text those elements hid included.
----@param ctx rubric.render.Context
----@param row integer
----@return integer
-local function inline_width(ctx, row)
-  local width = 0
-  local ns = require("rubric.render").ns
-  for _, mark in ipairs(vim.api.nvim_buf_get_extmarks(ctx.buf, ns, { row, 0 }, { row, -1 }, { details = true })) do
-    local details = mark[4]
-    if details and details.virt_text and details.virt_text_pos == "inline" then
-      for _, chunk in ipairs(details.virt_text) do
-        width = width + vim.api.nvim_strwidth(chunk[1])
-      end
-    end
-  end
-  return width
-end
-
 ---The line `row` of `block` as one that shows a row of a diagram, which starts at the screen column
 ---`left`. Its `width` is without the diagram's row.
 ---@param ctx rubric.render.Context
@@ -143,7 +124,9 @@ local function slot_at(ctx, block, row, left)
   local col = math.min(row ~= block.first and block.prefixes[row] or block.col, #line)
   -- A line shorter than the block's indentation (a blank one in a list item) is filled up.
   local pad = math.max(left - display_width(line:sub(1, col)), 0)
-  return { row = row, col = col, pad = pad, width = display_width(line) + inline_width(ctx, row) + pad }
+  -- With what the elements drawn before (the bars of a quote, the glyphs of a list) have put on it.
+  local added = require("rubric.util").inline_width(ctx.buf, require("rubric.render").ns, row)
+  return { row = row, col = col, pad = pad, width = display_width(line) + added + pad }
 end
 
 ---The lines of `block` that show a row of `diagram` each, in the order of the diagram's rows.
@@ -244,6 +227,94 @@ local function place(ctx, block, diagram, slots, before)
   end
 end
 
+---What stands before the lines of `block` in the scroll view: before the first one, and before the
+---others.
+---@param ctx rubric.render.Context
+---@param block rubric.elements.code.Block
+---@return rubric.cut.Chunk[] first
+---@return rubric.cut.Chunk[] rest
+---@return integer width screen columns of each
+local function chunks_before(ctx, block)
+  if block.col == 0 then
+    return {}, {}, 0
+  end
+  local by_row, rest, width = require("rubric.elements.prefix").chunks(ctx, { { row = block.first, col = block.col } })
+  return by_row[block.first], rest, width
+end
+
+---The lines of a diagram for the scroll view, and what they were made from.
+---@class rubric.elements.mermaid.Lines
+---@field first rubric.cut.Chunk[]
+---@field rest rubric.cut.Chunk[]
+---@field config rubric.Config
+---@field lines rubric.scroll.Line[]
+
+---As last made. The scroll view cuts lines again only when they are another table.
+---@type table<mermaid_text.Diagram, rubric.elements.mermaid.Lines>
+local last_lines = setmetatable({}, { __mode = "k" })
+
+---The lines of `diagram` for the scroll view.
+---@param ctx rubric.render.Context
+---@param diagram mermaid_text.Diagram
+---@param first rubric.cut.Chunk[] what stands before the first line
+---@param rest rubric.cut.Chunk[] and before the others
+---@return rubric.scroll.Line[]
+local function lines_of(ctx, diagram, first, rest)
+  local last = last_lines[diagram]
+  if last and last.config == ctx.config and vim.deep_equal(last.first, first) and vim.deep_equal(last.rest, rest) then
+    return last.lines
+  end
+  ---@type rubric.scroll.Line[]
+  local lines = {}
+  for index, chunks in ipairs(diagram.chunks) do
+    lines[index] = { before = index == 1 and first or rest, chunks = virtual_row(ctx, chunks, {}) }
+  end
+  last_lines[diagram] = { first = first, rest = rest, config = ctx.config, lines = lines }
+  return lines
+end
+
+---Give the diagram of a block that does not fit a window that wraps its lines at `limit` beside its
+---source to the scroll view. A chart the source leaves too little room for is drawn as wide as the
+---window: its source is hidden there.
+---@param ctx rubric.render.Context
+---@param block rubric.elements.code.Block
+---@param source string
+---@param diagram mermaid_text.Diagram|nil nil for such a chart
+---@param limit integer
+---@return boolean shown false when the scroll view is off, cannot show it now or has no room for a useful part of it
+---@return string|nil err why such a chart cannot be drawn as wide as the window either
+local function scroll_block(ctx, block, source, diagram, limit)
+  if not ctx.config.scroll.enabled then
+    return false
+  end
+  local first, rest, before_width = chunks_before(ctx, block)
+  local width = limit - before_width
+  if not diagram and width > 0 then
+    local err
+    diagram, err = require("rubric.mermaid").render(source, math.min(width, MAX_WIDTH))
+    if not diagram then
+      return false, err
+    end
+  end
+  if
+    not diagram
+    or width < math.min(diagram.width, require("rubric.scroll").MIN_WIDTH)
+    or not ctx:can_scroll(block.first, block.last)
+  then
+    return false
+  end
+  ctx:scroll({
+    first = block.first,
+    last = block.last,
+    lines = lines_of(ctx, diagram, first, rest),
+    total = diagram.width,
+    width = width,
+    whole = true,
+    title = source,
+  })
+  return true
+end
+
 ---Draw the diagram of `block` as a whole, or find why not.
 ---@param ctx rubric.render.Context
 ---@param block rubric.elements.code.Block
@@ -253,8 +324,21 @@ local function draw_block(ctx, block)
   local left = util.display_width(ctx:line(block.first):sub(1, block.col))
   -- Less the cell 'list' shows at the end of a line, where it does.
   local limit = util.wrap_width(ctx.buf)
-  local diagram, err = require("rubric.mermaid").render(M.source(ctx.buf, block), room(ctx, block, left, limit))
+  local source, width = M.source(ctx.buf, block), room(ctx, block, left, limit)
+  local render = require("rubric.mermaid").render
+  local diagram = render(source, width, true)
   if not diagram then
+    ---@type boolean, string|nil
+    local shown, err = false, nil
+    if limit then
+      shown, err = scroll_block(ctx, block, source, nil, limit)
+    end
+    if shown then
+      return { shown = "drawn" }
+    elseif not err then
+      -- Again, for the reason and the log.
+      err = select(2, render(source, width))
+    end
     return { shown = "fallback", hint = "mermaid: " .. tostring(err) }
   end
   local slots = slots_of(ctx, block, diagram, left)
@@ -263,7 +347,7 @@ local function draw_block(ctx, block)
   local before, before_width = require("rubric.elements.quotes").prefix(ctx, block.first, block.col)
   if limit and not fits(diagram, slots, before_width, limit) then
     -- Wrapped, the drawing would be torn apart. Not an error: it is drawn where lines do not wrap.
-    return { shown = "fallback" }
+    return { shown = scroll_block(ctx, block, source, diagram, limit) and "drawn" or "fallback" }
   end
   place(ctx, block, diagram, slots, before)
   return { shown = "drawn" }
@@ -281,6 +365,7 @@ function M.draw(ctx, block)
     return "fallback"
   end
   if ctx.reveal and ctx.reveal >= block.first and ctx.reveal <= block.last then
+    require("rubric.scroll").keep(ctx.buf, block.first, block.last, M.source(ctx.buf, block))
     return "revealed"
   end
   -- A block that reaches into two contexts is drawn as a whole by the first one, which decides

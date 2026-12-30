@@ -669,51 +669,6 @@ local function outer_borders(border, widths)
     horizontal(widths, border.bottom_left, border.bottom, border.bottom_mid, border.bottom_right)
 end
 
----What stands before the rows of a table, by row: the indentation of a list item with its bullet and
----the bars of a quote, as virtual text. And before a border line: the bars only.
----@param ctx rubric.render.Context
----@param tbl rubric.tables.Table
----@param indent integer screen columns before the table
----@return table<integer, rubric.cut.Chunk[]> rows
----@return rubric.cut.Chunk[] border
-local function chunks_before(ctx, tbl, indent)
-  ---@type table<integer, rubric.cut.Chunk[]>
-  local rows = {}
-  if indent == 0 then
-    return rows, {}
-  end
-  local cut = require("rubric.cut")
-  local recorder = ctx:recorder(tbl.first, tbl.last + 1)
-  require("rubric.elements.lists").render(recorder)
-  local of_lists = #recorder.marks
-  require("rubric.elements.quotes").render(recorder)
-  ---@type table<integer, rubric.elements.tables.Mark[]>
-  local marks = {}
-  -- Those of the first row with blanks for the bullet.
-  ---@type rubric.elements.tables.Mark[]
-  local bars = {}
-  for index, mark in ipairs(recorder.marks) do
-    local opts = mark.opts
-    marks[mark.row] = marks[mark.row] or {}
-    table.insert(marks[mark.row], { mark.col, opts })
-    if mark.row == tbl.first then
-      if index <= of_lists and opts.virt_text then
-        local blank = (" "):rep(cut.width(opts.virt_text --[[@as rubric.cut.Chunk[] ]]))
-        opts = vim.tbl_extend("force", opts, { virt_text = { { blank } } })
-      end
-      bars[#bars + 1] = { mark.col, opts }
-    end
-  end
-  for _, row in ipairs(tbl.rows) do
-    -- Up to the separator the row starts with: what is inline at its column is the row's.
-    local chunks = cut.compose(ctx:line(row.row), 0, row.col, marks[row.row] or {})
-    rows[row.row] = cut.slice(chunks, 0, indent)
-  end
-  local header = tbl.rows[1]
-  local blank = ctx:line(tbl.first):sub(1, header.col):gsub("[^%s>]", " ")
-  return rows, cut.slice(cut.compose(blank, 0, header.col, bars), 0, indent)
-end
-
 ---The marks the inline elements have in the cells of a row, for virtual text: Neovim's own colors
 ---are not under it. Of what the elements show, only inline code has a group that leaves the color of
 ---the text to them.
@@ -744,7 +699,12 @@ end
 local function lines_of(ctx, tbl, measured, colored)
   local config, widths = ctx.config.tables, measured.widths
   local compose = require("rubric.cut").compose
-  local before, before_border = chunks_before(ctx, tbl, measured.indent)
+  ---@type table<integer, rubric.cut.Chunk[]>, rubric.cut.Chunk[]
+  local before, before_border = {}, {}
+  if measured.indent > 0 then
+    -- Up to the separator each row starts with.
+    before, before_border = require("rubric.elements.prefix").chunks(ctx, tbl.rows, measured.indent)
+  end
   local top, bottom = outer_borders(config.border, widths)
   local buf_lines = vim.api.nvim_buf_get_lines(ctx.buf, tbl.first, tbl.last + 1, false)
   ---@type rubric.scroll.Line[]

@@ -214,7 +214,7 @@ M.register("table", {
 })
 
 M.register("scroll", {
-  desc = "Scroll the table wider than the window under the cursor, or the nearest one in sight, sideways",
+  desc = "Scroll the table under the cursor, or the nearest table or diagram in sight, sideways when it is wider than the window",
   impl = function(args)
     local direction, steps = args[1], args[2] or "1"
     if #args > 2 or not vim.list_contains({ "left", "right" }, direction) or not steps:find("^0*[1-9]%d*$") then
