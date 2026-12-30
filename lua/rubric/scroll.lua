@@ -775,21 +775,34 @@ end
 ---@field buf integer
 ---@field top integer the row at its top
 ---@field fill integer the virtual lines in sight above that row
----@field skipped integer the screen columns of that row above the top ('smoothscroll')
+---@field height integer the screen lines of that row in sight
+---@field above integer those above the top, with 'smoothscroll'
 
 ---@param win integer
 ---@return rubric.scroll.Screen
 local function screen_of(win)
   local view = vim.api.nvim_win_call(win, vim.fn.winsaveview)
   local top, skipped = view.topline - 1, view.skipcol
-  if skipped > 0 then
-    local rest = vim.api.nvim_win_text_height(win, { start_row = top, start_vcol = skipped, end_row = top })
-    if rest.all - rest.fill < 1 then
-      -- Left from another row: Neovim shows all of one that is shorter.
-      skipped = 0
-    end
+  ---@param column integer
+  ---@return integer
+  local function lines_from(column)
+    local rest = vim.api.nvim_win_text_height(win, { start_row = top, start_vcol = column, end_row = top })
+    return rest.all - rest.fill
   end
-  return { win = win, buf = vim.api.nvim_win_get_buf(win), top = top, fill = view.topfill, skipped = skipped }
+  local all = lines_from(0)
+  local height = skipped > 0 and lines_from(skipped) or all
+  if height < 1 then
+    -- Left from another row, and past the end of this one: Neovim shows one line of it, if it is not hidden.
+    height = math.min(all, 1)
+  end
+  return {
+    win = win,
+    buf = vim.api.nvim_win_get_buf(win),
+    top = top,
+    fill = view.topfill,
+    height = height,
+    above = all - height,
+  }
 end
 
 ---The screen line of the text of `row`, which is not above the row at the top.
@@ -800,8 +813,8 @@ local function line_of(screen, row)
   if row == screen.top then
     return screen.fill
   end
-  local range = { start_row = screen.top, start_vcol = screen.skipped, end_row = row, end_vcol = 0 }
-  return screen.fill + vim.api.nvim_win_text_height(screen.win, range).all
+  local range = { start_row = screen.top, start_vcol = 0, end_row = row, end_vcol = 0 }
+  return screen.fill - screen.above + vim.api.nvim_win_text_height(screen.win, range).all
 end
 
 ---The screen lines the text of `row` takes.
@@ -809,8 +822,10 @@ end
 ---@param row integer
 ---@return integer
 local function height_of(screen, row)
-  local start = row == screen.top and screen.skipped or 0
-  local height = vim.api.nvim_win_text_height(screen.win, { start_row = row, start_vcol = start, end_row = row })
+  if row == screen.top then
+    return screen.height
+  end
+  local height = vim.api.nvim_win_text_height(screen.win, { start_row = row, start_vcol = 0, end_row = row })
   return height.all - height.fill
 end
 

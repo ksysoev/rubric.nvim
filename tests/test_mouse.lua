@@ -322,15 +322,19 @@ end
 
 T["wheel"]["goes by the screen when 'smoothscroll' left columns to skip in a row without them"] = function()
   child.o.lines = 24
-  open_lines(list(("a"):rep(120), "", WIDE, "", "after", vim.split(("x\n"):rep(30), "\n")), 8)
-  child.wo.smoothscroll = true
-  child.fn.winrestview({ topline = 2, skipcol = 50 })
-  settle()
-  local bar = bars()[1]
-  click(bar, 50)
-  eq({ child.fn.winsaveview().skipcol, offsets() }, { 50, { 6 } })
-  mouse("wheel", "left", bar + 1, 9)
-  eq(offsets(), { 6 })
+  -- An empty row, and one that wraps: Neovim shows one line of either.
+  for _, case in ipairs({ { "", 50 }, { ("b"):rep(70), 100 } }) do
+    open_lines(list(("a"):rep(120), case[1], "", WIDE, "", "after", vim.split(("x\n"):rep(30), "\n")), 10)
+    child.wo.smoothscroll = true
+    child.fn.winrestview({ topline = 2, skipcol = case[2] })
+    settle()
+    local bar = bars()[1]
+    eq({ case, bar }, { case, 8 })
+    click(bar, 50)
+    eq({ case, child.fn.winsaveview().skipcol, offsets() }, { case, case[2], { 6 } })
+    mouse("wheel", "left", bar + 1, 9)
+    eq({ case, offsets() }, { case, { 6 } })
+  end
   expect_no_errors()
 end
 
