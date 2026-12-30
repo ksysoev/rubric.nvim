@@ -1159,6 +1159,8 @@ diagram beside its indentation, and while a window that shows it does not hide
 lines ('conceallevel' below 2), shows differences ('diff'), or has a closed
 fold that reaches across the block's first or last line or starts right after
 it. At the end of the buffer also while a closed fold ends right before it.
+When you leave a window with the cursor in a diagram taller than it, that
+window may move to the start of the diagram.
 
 In a window with 'nowrap' a diagram is always drawn in full, however wide, and
 scrolls sideways with the text. With 'list' and an `eol` in

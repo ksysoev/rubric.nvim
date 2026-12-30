@@ -62,6 +62,7 @@ M.ns = vim.api.nvim_create_namespace("rubric.scroll")
 ---@field drawn rubric.scroll.Drawn[] from top to bottom
 ---@field titles table<integer, string> by anchor: the block's title
 ---@field asked rubric.scroll.Asked[] what the last draw asked can_show()
+---@field revealed { first: integer, last: integer, title: string }|nil the block given to keep() in this draw
 
 ---An answer of can_show().
 ---@class rubric.scroll.Asked
@@ -160,7 +161,7 @@ end
 ---@param buf integer
 function M.begin(buf)
   if kept[buf] then
-    kept[buf].drawn, kept[buf].asked = {}, {}
+    kept[buf].drawn, kept[buf].asked, kept[buf].revealed = {}, {}, nil
   end
 end
 
@@ -259,17 +260,36 @@ local function anchor_of(buf, block)
 end
 
 ---Keep how far a block is scrolled that shows its text in this draw, all of its rows, also when its lines
----are replaced meanwhile. For one that is not scrolled this does nothing.
+---are replaced meanwhile. For one that is not scrolled this does nothing. To be asked in a draw, at most
+---for one block: the one with the cursor.
 ---@param buf integer
 ---@param first integer
 ---@param last integer
 ---@param title string the block's `title`
 function M.keep(buf, first, last, title)
-  if not kept[buf] or not next(kept[buf].titles) then
+  if kept[buf] then
+    -- For place(), which goes through the blocks in order: blocks of the same title need that.
+    kept[buf].revealed = { first = first, last = last, title = (title:gsub("%s+", " ")) }
+  end
+end
+
+---Put the anchor of the block given to keep() on its rows, when it has one. Only an anchor that starts
+---where the block does is its own: a block without its end yet reaches over those that follow.
+---@param buf integer
+local function keep_revealed(buf)
+  local revealed = kept[buf].revealed
+  kept[buf].revealed = nil
+  if not revealed then
     return
   end
-  title = title:gsub("%s+", " ")
-  local anchor = find_anchor(buf, first, last, title)
+  local first, last, title = revealed.first, revealed.last, revealed.title
+  local anchor = lost_anchor(buf, title)
+  for _, mark in ipairs(vim.api.nvim_buf_get_extmarks(buf, M.ns, { first, 0 }, { first, -1 }, { details = true })) do
+    if not is_deleted({ mark[2], mark[3], mark[4] }) then
+      anchor = mark[1]
+      break
+    end
+  end
   if anchor then
     set_anchor(buf, anchor, first, last, title)
   end
@@ -446,15 +466,44 @@ end
 ---@field blocks { rows: rubric.cut.Chunk[][], before: integer, drawn: rubric.scroll.Drawn|nil }[] with the lines of the group before each
 ---@field count integer
 ---@field line_of table<integer, integer> the line of each row, 0-based
----@field whole table<integer, true> the rows of blocks that are `whole`
+---@field whole table<integer, integer> of the rows of blocks that are `whole`: the screen columns of the window
+
+---Take the virtual lines away that other elements hang below `row`: the bottom border of a table, or
+---the rows of a diagram taller than its block.
+---@param buf integer
+---@param ns integer
+---@param row integer
+---@return rubric.cut.Chunk[][]
+local function take_lines_below(buf, ns, row)
+  ---@type rubric.cut.Chunk[][]
+  local lines = {}
+  if row < 0 then
+    return lines
+  end
+  for _, mark in ipairs(vim.api.nvim_buf_get_extmarks(buf, ns, { row, 0 }, { row, -1 }, { details = true })) do
+    local details = mark[4]
+    if details and details.virt_lines and not details.virt_lines_above then
+      vim.list_extend(lines, details.virt_lines --[[@as rubric.cut.Chunk[][] ]])
+      vim.api.nvim_buf_del_extmark(buf, ns, mark[1])
+    end
+  end
+  return lines
+end
 
 ---@param buf integer
+---@param ns integer
 ---@param blocks rubric.scroll.Group
 ---@return rubric.scroll.Content
-local function content_of(buf, blocks)
+local function content_of(buf, ns, blocks)
   local of_buf = kept_of(buf)
   ---@type rubric.scroll.Content
   local content = { blocks = {}, count = 0, line_of = {}, whole = {} }
+  -- Lines right before the hidden rows would be miscounted: they become a part of the group.
+  local above = take_lines_below(buf, ns, blocks.first - 1)
+  if #above > 0 then
+    content.blocks[1] = { rows = above, before = 0 }
+    content.count = #above
+  end
   for _, block in ipairs(blocks.blocks) do
     local furthest, offset = block.total - block.width, 0
     ---@type rubric.scroll.Drawn|nil
@@ -474,10 +523,11 @@ local function content_of(buf, blocks)
     end
     if block.whole then
       local height = block.last - block.first + 1
+      local width = block.width + require("rubric.cut").width(block.lines[1].before)
       for index = 0, height - 1 do
         local row = block.first + index
         content.line_of[row] = content.count + math.floor(index * #rows / height)
-        content.whole[row] = true
+        content.whole[row] = width
       end
     end
     content.count = content.count + #rows
@@ -505,6 +555,17 @@ local function lines_between(content, from, to)
   return lines
 end
 
+---The screen columns Neovim lays `row` out in: its text, the hidden part too, and inline virtual text.
+---@param buf integer
+---@param ns integer
+---@param row integer
+---@return integer
+local function text_width(buf, ns, row)
+  local util = require("rubric.util")
+  local line = vim.api.nvim_buf_get_lines(buf, row, row + 1, false)[1] or ""
+  return util.display_width(line) + util.inline_width(buf, ns, row)
+end
+
 ---Show `chunks`, a line of a drawing, in place of the text of `row`.
 ---@param buf integer
 ---@param ns integer
@@ -526,13 +587,22 @@ end
 ---@param reveal integer|nil the row that shows its text
 ---@return rubric.topline.Group
 local function place_group(buf, ns, blocks, reveal)
-  local content = content_of(buf, blocks)
+  local content = content_of(buf, ns, blocks)
   ---@type rubric.topline.Group
   local placed =
     { first = blocks.first, last = blocks.last, count = content.count, line_of = content.line_of, hosts = {} }
   local shown = require("rubric.topline").rows_to_show(buf, placed)
-  for row in pairs(content.whole) do
-    shown[row] = nil
+  ---@type table<integer, true>
+  local covered = {}
+  for row in pairs(shown) do
+    local width, line = content.whole[row], content.line_of[row]
+    if width then
+      -- A line of the drawing covers the row, if that takes one screen line, and one row the line.
+      if covered[line] or text_width(buf, ns, row) > width then
+        shown[row] = nil
+      end
+      covered[line] = true
+    end
   end
   if reveal and reveal >= blocks.first and reveal <= blocks.last then
     shown[reveal] = true
@@ -578,9 +648,13 @@ end
 function M.place(buf, ns, blocks, reveal)
   local groups = {}
   for _, blocks_of_group in ipairs(group(blocks)) do
+    if kept[buf] and kept[buf].revealed and kept[buf].revealed.first < blocks_of_group.first then
+      keep_revealed(buf)
+    end
     groups[#groups + 1] = place_group(buf, ns, blocks_of_group, reveal)
   end
   if kept[buf] then
+    keep_revealed(buf)
     -- Only the draw after a replacement of lines takes the anchor of a block that is gone.
     for anchor in pairs(kept[buf].titles) do
       if not rows_of(buf, anchor) then

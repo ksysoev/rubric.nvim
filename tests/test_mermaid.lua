@@ -2088,4 +2088,111 @@ T["scroll view"]["does not keep ':Rubric mermaid' from opening the diagram"] = f
   expect_no_errors()
 end
 
+T["scroll view"]["leaves the positions of the blocks below a new one without its end alone"] = function()
+  child.o.lines = 24
+  local wide = {
+    "| Column one | Column two | Column three | Four |",
+    "|---|---|---|---|",
+    "| some longer text | more text here | and more | end |",
+  }
+  buffer(list("Text", "", wide, "", wide, "", "After"))
+  child.cmd("Rubric scroll right")
+  child.cmd("normal! G")
+  child.cmd("Rubric scroll right 9")
+  local before = screen()
+  -- The new block reaches to the end of the buffer.
+  child.api.nvim_win_set_cursor(0, { 2, 0 })
+  child.api.nvim_buf_set_lines(0, 1, 2, false, { "```mermaid" })
+  child.lua([[require("rubric.attach").redraw(vim.api.nvim_get_current_buf())]])
+  eq(screen()[2], "```mermaid")
+  eq(screen()[3], wide[1])
+  child.api.nvim_buf_set_lines(0, 1, 2, false, { "" })
+  child.lua([[require("rubric.attach").redraw(vim.api.nvim_get_current_buf())]])
+  child.cmd("normal! gg")
+  eq(screen(), before)
+  expect_no_errors()
+end
+
+T["scroll view"]["keeps the positions of equal diagrams when all lines are replaced with the cursor in the second"] = function()
+  child.o.lines = 24
+  buffer(list("Text", fenced(WIDE_SOURCE), "Between", fenced(WIDE_SOURCE), "After"))
+  child.cmd("Rubric scroll right")
+  child.cmd("normal! G")
+  child.cmd("Rubric scroll right 9")
+  local before = screen()
+  eq(before, list("Text", WIDE_STEP, "Between", WIDE_RIGHT, "After"))
+  child.api.nvim_win_set_cursor(0, { 8, 0 })
+  child.cmd("redraw")
+  child.api.nvim_buf_set_lines(0, 0, -1, false, child.api.nvim_buf_get_lines(0, 0, -1, false))
+  child.api.nvim_win_set_cursor(0, { 8, 0 })
+  child.lua([[require("rubric.attach").redraw(vim.api.nvim_get_current_buf())]])
+  child.cmd("normal! G")
+  eq(screen(), before)
+end
+
+T["scroll view"]["gives the reason that holds in the whole window for a chart it cannot draw"] = function()
+  local reasons = fresh_log()
+  -- Beside its source the chart lacks the width, and in the whole window it has too many rows.
+  local source = { "gantt", "dateFormat YYYY-MM-DD" }
+  for index = 1, 60 do
+    source[#source + 1] = ("%d%s : 2024-01-01, 1d"):format(index, (" long"):rep(100))
+  end
+  child.o.columns = 60
+  buffer(list("Text", fenced(source), "After"))
+  local hint = parts(1).inline.chunks[1][1]
+  eq({ hint, hint:find("too large to draw %(%d+ rows%)") ~= nil }, { hint, true })
+  eq(reasons(), { hint })
+end
+
+T["scroll view"]["scrolls the window line by line where a table or a diagram that fits is right above"] = function()
+  child.o.lines = 16
+  for name, above in pairs({
+    diagram = fenced({ "graph TD", "A --> B" }),
+    table = { "", "| a | b |", "|---|---|", "| c | d |" },
+  }) do
+    local before, after = {}, {}
+    for index = 1, 30 do
+      before[index], after[index] = "before " .. index, "after " .. index
+    end
+    child.cmd("enew!")
+    buffer(list(before, above, fenced(WIDE_SOURCE), after))
+    child.type_keys("G")
+    child.type_keys("18<C-y>")
+    local rows = screen()
+    for step = 1, 9 do
+      child.type_keys("<C-y>")
+      local up = screen()
+      eq({ name, step, vim.list_slice(up, 2) }, { name, step, vim.list_slice(rows, 1, #rows - 1) })
+      rows = up
+    end
+  end
+  expect_no_errors()
+end
+
+T["scroll view"]["keeps a window at its line of a tall diagram when another one is entered"] = function()
+  child.o.lines = 26
+  local source = { "graph TD" }
+  for index = 1, 8 do
+    source[#source + 1] = ("A%d[Box %d<br>w] --> A%d"):format(index, index, index + 1)
+  end
+  source[#source + 1] = "A9[" .. ("The last one "):rep(5) .. "]"
+  local after = {}
+  for index = 1, 20 do
+    after[index] = "after " .. index
+  end
+  buffer(list("Text", fenced(source), after))
+  child.cmd("split")
+  child.cmd("normal! 8Gzt")
+  child.cmd("wincmd j")
+  child.cmd("normal! G")
+  child.cmd("redraw")
+  local rows = vim.split(helpers.screen_text(child), "\n")
+  -- In the middle, not at the first box; each row is one of the drawing.
+  for index = 1, 8 do
+    eq({ index, rows[index]:find("Box 1", 1, true) }, { index, nil })
+    eq({ index, rows[index]:find("…", 1, true) ~= nil }, { index, true })
+  end
+  expect_no_errors()
+end
+
 return T

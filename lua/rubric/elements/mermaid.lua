@@ -111,26 +111,6 @@ local function drawn_rows(ctx, block, height)
   return rows
 end
 
----The screen columns of the inline virtual text that the elements drawn before (the bars of a
----quote, the glyphs of a list) have put on `row`. Neovim lays a line out with it and with all
----of the line's text, the text those elements hid included.
----@param ctx rubric.render.Context
----@param row integer
----@return integer
-local function inline_width(ctx, row)
-  local width = 0
-  local ns = require("rubric.render").ns
-  for _, mark in ipairs(vim.api.nvim_buf_get_extmarks(ctx.buf, ns, { row, 0 }, { row, -1 }, { details = true })) do
-    local details = mark[4]
-    if details and details.virt_text and details.virt_text_pos == "inline" then
-      for _, chunk in ipairs(details.virt_text) do
-        width = width + vim.api.nvim_strwidth(chunk[1])
-      end
-    end
-  end
-  return width
-end
-
 ---The line `row` of `block` as one that shows a row of a diagram, which starts at the screen column
 ---`left`. Its `width` is without the diagram's row.
 ---@param ctx rubric.render.Context
@@ -144,7 +124,9 @@ local function slot_at(ctx, block, row, left)
   local col = math.min(row ~= block.first and block.prefixes[row] or block.col, #line)
   -- A line shorter than the block's indentation (a blank one in a list item) is filled up.
   local pad = math.max(left - display_width(line:sub(1, col)), 0)
-  return { row = row, col = col, pad = pad, width = display_width(line) + inline_width(ctx, row) + pad }
+  -- With what the elements drawn before (the bars of a quote, the glyphs of a list) have put on it.
+  local added = require("rubric.util").inline_width(ctx.buf, require("rubric.render").ns, row)
+  return { row = row, col = col, pad = pad, width = display_width(line) + added + pad }
 end
 
 ---The lines of `block` that show a row of `diagram` each, in the order of the diagram's rows.
@@ -300,6 +282,7 @@ end
 ---@param diagram mermaid_text.Diagram|nil nil for such a chart
 ---@param limit integer
 ---@return boolean shown false when the scroll view is off, cannot show it now or has no room for a useful part of it
+---@return string|nil err why such a chart cannot be drawn as wide as the window either
 local function scroll_block(ctx, block, source, diagram, limit)
   if not ctx.config.scroll.enabled then
     return false
@@ -307,7 +290,11 @@ local function scroll_block(ctx, block, source, diagram, limit)
   local first, rest, before_width = chunks_before(ctx, block)
   local width = limit - before_width
   if not diagram and width > 0 then
-    diagram = require("rubric.mermaid").render(source, math.min(width, MAX_WIDTH), true)
+    local err
+    diagram, err = require("rubric.mermaid").render(source, math.min(width, MAX_WIDTH))
+    if not diagram then
+      return false, err
+    end
   end
   if
     not diagram
@@ -341,11 +328,17 @@ local function draw_block(ctx, block)
   local render = require("rubric.mermaid").render
   local diagram = render(source, width, true)
   if not diagram then
-    if limit and scroll_block(ctx, block, source, nil, limit) then
-      return { shown = "drawn" }
+    ---@type boolean, string|nil
+    local shown, err = false, nil
+    if limit then
+      shown, err = scroll_block(ctx, block, source, nil, limit)
     end
-    -- Again, for the reason and the log.
-    local _, err = render(source, width)
+    if shown then
+      return { shown = "drawn" }
+    elseif not err then
+      -- Again, for the reason and the log.
+      err = select(2, render(source, width))
+    end
     return { shown = "fallback", hint = "mermaid: " .. tostring(err) }
   end
   local slots = slots_of(ctx, block, diagram, left)
