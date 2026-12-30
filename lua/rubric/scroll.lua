@@ -1,6 +1,6 @@
 ---@brief The scroll view: what an element draws wider than a window that wraps its lines is shown cut
 --- to the window, with a scroll bar under it, and `:Rubric scroll` moves it sideways, as do the keys
---- `zh` and `zl`. An element gives a block (rubric.scroll.Block): the rows to hide and the lines to
+--- `zh` and `zl` and the mouse (lua/rubric/mouse.lua). An element gives a block (rubric.scroll.Block): the rows to hide and the lines to
 --- show in their place. This module knows nothing of what the lines are.
 ---
 --- Neovim wraps a line by all of its text, the hidden part included, so a row cannot be cut in
@@ -49,12 +49,20 @@ M.ns = vim.api.nvim_create_namespace("rubric.scroll")
 ---@field to integer the last one
 ---@field count integer the lines of the mark
 
+---A row of a block that is shown itself: its text, or a line of the drawing over it.
+---@class rubric.scroll.Own
+---@field delta integer the row, counted from the first one of the block
+---@field bar boolean the scroll bar covers it
+
 ---A block that is cut, as it was last drawn.
 ---@class rubric.scroll.Drawn
 ---@field anchor integer its extmark in M.ns
 ---@field offset integer screen columns scrolled away
 ---@field furthest integer the largest offset
----@field spots rubric.scroll.Spot[]
+---@field width integer screen columns it is cut to
+---@field indent integer screen columns before its scroll bar
+---@field spots rubric.scroll.Spot[] from top to bottom; the scroll bar is the last line of the last one, or in `own`
+---@field own rubric.scroll.Own[] from top to bottom
 
 ---What is kept of a buffer.
 ---@class rubric.scroll.Kept
@@ -90,6 +98,7 @@ function M.forget(buf, unloading)
   if vim.api.nvim_buf_is_valid(buf) then
     vim.api.nvim_buf_clear_namespace(buf, M.ns, 0, -1)
   end
+  require("rubric.mouse").forget(buf)
 end
 
 ---Whether every window of the current tab page that shows `buf` can show a block in place of the rows
@@ -546,7 +555,15 @@ local function content_of(buf, ns, blocks)
     if furthest > 0 then
       local anchor = anchor_of(buf, block)
       offset = math.min(of_buf.offsets[anchor] or 0, furthest)
-      drawn = { anchor = anchor, offset = offset, furthest = furthest, spots = {} }
+      drawn = {
+        anchor = anchor,
+        offset = offset,
+        furthest = furthest,
+        width = block.width,
+        indent = require("rubric.cut").width(block.lines[#block.lines].before),
+        spots = {},
+        own = {},
+      }
       of_buf.drawn[#of_buf.drawn + 1] = drawn
     end
     local rows = rows_shown(block, offset)
@@ -631,6 +648,24 @@ local function cover(buf, ns, row, chunks)
   vim.api.nvim_buf_set_extmark(buf, ns, row, 0, { virt_text = chunks, virt_text_win_col = 0 })
 end
 
+---Keep which rows of the blocks that are cut are shown themselves.
+---@param content rubric.scroll.Content
+---@param blocks rubric.scroll.Group
+---@param shown table<integer, true>
+local function note_own(content, blocks, shown)
+  -- The first lines may be those of the element above the group.
+  local skipped = #content.blocks - #blocks.blocks
+  for index, block in ipairs(blocks.blocks) do
+    local placed = content.blocks[skipped + index]
+    for row = block.first, placed.drawn and block.last or -1 do
+      if shown[row] then
+        local bar = content.whole[row] ~= nil and content.line_of[row] == placed.before + #placed.rows - 1
+        table.insert(placed.drawn.own, { delta = row - block.first, bar = bar })
+      end
+    end
+  end
+end
+
 ---Show a group of blocks: hide their rows and hang their lines on the visible rows around.
 ---@param buf integer
 ---@param ns integer
@@ -682,6 +717,7 @@ local function place_group(buf, ns, blocks, reveal)
       cover(buf, ns, row, lines_between(content, line, line + 1).rows[1])
     end
   end
+  note_own(content, blocks, shown)
   -- The lines above each visible row, from the one after the last visible row on.
   local from, start = blocks.first, 0
   local hosts = vim.tbl_keys(shown)
@@ -726,40 +762,166 @@ function M.place(buf, ns, blocks, reveal)
   require("rubric.topline").restore(buf, groups)
 end
 
+---Whether the last draw of `buf` cut a block.
+---@param buf integer
+---@return boolean
+function M.is_cut(buf)
+  return kept[buf] ~= nil and #kept[buf].drawn > 0
+end
+
+---A window, to ask on which of its screen lines something is: 0-based, negative above its top.
+---@class rubric.scroll.Screen
+---@field win integer
+---@field buf integer
+---@field top integer the row at its top
+---@field fill integer the virtual lines in sight above that row
+---@field height integer the screen lines of that row in sight
+---@field above integer those above the top, with 'smoothscroll'
+
+---@param win integer
+---@return rubric.scroll.Screen
+local function screen_of(win)
+  local view = vim.api.nvim_win_call(win, vim.fn.winsaveview)
+  local top, skipped = view.topline - 1, view.skipcol
+  ---@param column integer
+  ---@return integer
+  local function lines_from(column)
+    local rest = vim.api.nvim_win_text_height(win, { start_row = top, start_vcol = column, end_row = top })
+    return rest.all - rest.fill
+  end
+  local all = lines_from(0)
+  local height = skipped > 0 and lines_from(skipped) or all
+  if height < 1 then
+    -- Left from another row, and past the end of this one: Neovim shows one line of it, if it is not hidden.
+    height = math.min(all, 1)
+  end
+  return {
+    win = win,
+    buf = vim.api.nvim_win_get_buf(win),
+    top = top,
+    fill = view.topfill,
+    height = height,
+    above = all - height,
+  }
+end
+
+---The screen line of the text of `row`, which is not above the row at the top.
+---@param screen rubric.scroll.Screen
+---@param row integer
+---@return integer
+local function line_of(screen, row)
+  if row == screen.top then
+    return screen.fill
+  end
+  local range = { start_row = screen.top, start_vcol = 0, end_row = row, end_vcol = 0 }
+  return screen.fill - screen.above + vim.api.nvim_win_text_height(screen.win, range).all
+end
+
+---The screen lines the text of `row` takes.
+---@param screen rubric.scroll.Screen
+---@param row integer
+---@return integer
+local function height_of(screen, row)
+  if row == screen.top then
+    return screen.height
+  end
+  local height = vim.api.nvim_win_text_height(screen.win, { start_row = row, start_vcol = 0, end_row = row })
+  return height.all - height.fill
+end
+
+---The virtual lines that other marks on `row` put before and after those of `mark`, on the same side of
+---the row.
+---@param buf integer
+---@param row integer
+---@param mark integer an extmark of rubric's namespace
+---@param above boolean its lines are above the row
+---@return integer before
+---@return integer after
+local function lines_around(buf, row, mark, above)
+  local ns = require("rubric.render").ns
+  local before, after, passed = 0, 0, false
+  -- In the order Neovim shows their lines in.
+  for _, other in ipairs(vim.api.nvim_buf_get_extmarks(buf, -1, { row, 0 }, { row, -1 }, { details = true })) do
+    local details = other[4] --[[@as vim.api.keyset.extmark_details]]
+    if other[1] == mark and details.ns_id == ns then
+      passed = true
+    elseif details.virt_lines and (details.virt_lines_above or false) == above then
+      if passed then
+        after = after + #details.virt_lines
+      else
+        before = before + #details.virt_lines
+      end
+    end
+  end
+  return before, after
+end
+
+---The screen line of the first of the virtual lines `spot` is among, or nil when they are above the top.
+---@param screen rubric.scroll.Screen
+---@param spot rubric.scroll.Spot
+---@return integer|nil
+local function start_of(screen, spot)
+  local row = vim.api.nvim_buf_get_extmark_by_id(screen.buf, require("rubric.render").ns, spot.mark, {})[1]
+  if not row or spot.above and row < screen.top then
+    return nil
+  end
+  local before, after = lines_around(screen.buf, row, spot.mark, spot.above)
+  if spot.above then
+    return line_of(screen, row) - after - spot.count
+  elseif row < screen.top then
+    -- The rows after it are hidden, and the window starts at one of them: with the last of these lines.
+    return screen.fill - after - spot.count
+  end
+  return line_of(screen, row) + height_of(screen, row) + before
+end
+
 ---Whether a line of a block shows in `win`.
 ---@param win integer
----@param buf integer the window's
 ---@param drawn rubric.scroll.Drawn
 ---@return boolean
-local function in_sight(win, buf, drawn)
-  local info = vim.fn.getwininfo(win)[1]
-  local view = vim.api.nvim_win_call(win, vim.fn.winsaveview)
-  local top = view.topline - 1
-  ---The screen lines from the top of the window to the text of `row`, which is not above it.
-  ---@param row integer
-  ---@return integer
-  local function lines_to(row)
-    if row == top then
-      return view.topfill
-    end
-    local height = vim.api.nvim_win_text_height(win, { start_row = top, start_vcol = 0, end_row = row, end_vcol = 0 })
-    return view.topfill + height.all
-  end
+local function in_sight(win, drawn)
+  local screen, height = screen_of(win), vim.fn.getwininfo(win)[1].height
   for _, spot in ipairs(drawn.spots) do
-    local row = vim.api.nvim_buf_get_extmark_by_id(buf, require("rubric.render").ns, spot.mark, {})[1]
-    if row and row >= top then
-      -- The screen line of the first virtual line of the mark, 0-based.
-      local start = lines_to(row) - spot.count
-      if not spot.above then
-        local own = vim.api.nvim_win_text_height(win, { start_row = row, start_vcol = 0, end_row = row })
-        start = lines_to(row) + own.all - own.fill
-      end
-      if start + spot.to > 0 and start + spot.from <= info.height then
-        return true
-      end
+    local start = start_of(screen, spot)
+    if start and start + spot.to > 0 and start + spot.from <= height then
+      return true
     end
   end
   return false
+end
+
+---The block that is cut and has a line, or a row that shows its text, on a screen line of `win`.
+---@param win integer
+---@param line integer 0-based from the top of the text
+---@return rubric.scroll.Drawn|nil
+---@return boolean bar the line is its scroll bar
+function M.block_at(win, line)
+  local screen = screen_of(win)
+  for _, drawn in ipairs(kept[screen.buf] and kept[screen.buf].drawn or {}) do
+    local first = rows_of(screen.buf, drawn.anchor)
+    for _, own in ipairs(first and drawn.own or {}) do
+      local row = first + own.delta
+      if row >= screen.top then
+        local start = line_of(screen, row)
+        if line >= start and line < start + height_of(screen, row) then
+          return drawn, own.bar
+        end
+      end
+    end
+    for index, spot in ipairs(drawn.spots) do
+      local start = start_of(screen, spot)
+      if start and line < start + spot.from - 1 and index == 1 and #drawn.own == 0 then
+        -- The blocks after it are further down.
+        return nil, false
+      end
+      if start and line >= start + spot.from - 1 and line < start + spot.to then
+        local last_own = drawn.own[#drawn.own]
+        local bar = index == #drawn.spots and line == start + spot.to - 1 and not (last_own and last_own.bar)
+        return drawn, bar
+      end
+    end
+  end
+  return nil, false
 end
 
 ---The block a command acts on in `win`: the one the cursor is in, else the nearest one in sight.
@@ -777,12 +939,32 @@ local function target(win)
       if away == 0 then
         return drawn
       end
-      if (not distance or away < distance) and in_sight(win, buf, drawn) then
+      if (not distance or away < distance) and in_sight(win, drawn) then
         nearest, distance = drawn, away
       end
     end
   end
   return nearest
+end
+
+---Scroll a block of `buf` to `offset`, or to the end it is past. Nothing happens when the block is no
+---longer drawn cut.
+---@param buf integer
+---@param anchor integer the block's
+---@param offset integer
+function M.scroll_to(buf, anchor, offset)
+  for _, drawn in ipairs(kept[buf] and kept[buf].drawn or {}) do
+    if drawn.anchor == anchor then
+      offset = math.min(math.max(offset, 0), drawn.furthest)
+      if offset ~= drawn.offset then
+        kept[buf].offsets[anchor] = offset
+        -- Also for a move that comes before the draw, which may have to wait for a parse.
+        drawn.offset = offset
+        require("rubric.attach").redraw(buf)
+      end
+      return
+    end
+  end
 end
 
 ---Move the block under the cursor of the current window, else the nearest one in sight, sideways. At
@@ -797,14 +979,7 @@ function M.move(direction, steps)
   if not drawn then
     return nil, "scroll: nothing wider than the window is in sight"
   end
-  local offset = math.min(math.max(drawn.offset + direction * steps * M.STEP, 0), drawn.furthest)
-  if offset ~= drawn.offset then
-    local buf = vim.api.nvim_win_get_buf(win)
-    kept_of(buf).offsets[drawn.anchor] = offset
-    -- Also for a move that comes before the draw, which may have to wait for a parse.
-    drawn.offset = offset
-    require("rubric.attach").redraw(buf)
-  end
+  M.scroll_to(vim.api.nvim_win_get_buf(win), drawn.anchor, drawn.offset + direction * steps * M.STEP)
   return true
 end
 

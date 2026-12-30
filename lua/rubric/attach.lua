@@ -604,7 +604,7 @@ end
 -- the text (watch_widths()), and setting the options of a window no event told of (watch_windows()).
 -- And a window closed without a WinClosed event is noticed when the screen is drawn without it,
 -- as is a rendered buffer wiped without events after its text stopped being watched, and a special
--- buffer shown in another kind of window (watch_full()).
+-- buffer shown in another kind of window (watch_full()), and what the mouse has mappings for.
 local function watch_highlighters()
   local winopts = require("rubric.winopts")
   vim.api.nvim_set_decoration_provider(require("rubric.render").ns, {
@@ -612,6 +612,8 @@ local function watch_highlighters()
       winopts.forget_closed()
       release_wiped()
       watch_full()
+      -- A block that is cut came into a window, or is gone.
+      require("rubric.mouse").update()
     end,
     on_win = function(_, win, buf)
       local state = attached[buf]
@@ -744,6 +746,10 @@ local function create_global_autocmds()
     on_win_enter(false)
   end)
   add({ "WinScrolled", "WinResized" }, on_scrolled)
+  -- Neovim goes by the mappings of the current buffer, wherever the pointer is.
+  add({ "WinEnter", "BufEnter", "VimEnter" }, function()
+    require("rubric.mouse").update()
+  end)
   -- After on_win_enter(): that one goes by the window that was current before the one entered.
   require("rubric.winopts").start(global_group)
   -- Also for disabled buffers: unloading detaches rubric's own parser, which must not be reused.

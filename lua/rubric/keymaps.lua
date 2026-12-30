@@ -174,9 +174,9 @@ end
 ---@param map table<string, any> a mapping as maparg() gives it
 ---@param lhs string
 ---@param mode string
----@param name string the helper's key in the `keymaps` option
+---@param name string the helper's key in the `keymaps` option, or another name
 ---@return boolean ok
-local function copy_map(map, lhs, mode, name)
+function M.copy_map(map, lhs, mode, name)
   local copy = vim.deepcopy(map)
   if map.noremap == 0 then
     -- Under another key the right side would be mapped from its start, back to rubric's key.
@@ -370,7 +370,7 @@ function M.fallback(name)
   local map = applied_map(name)
   local global = map and global_map(map)
   local plug
-  if map and global and copy_map(global, fallback_plug(name), map.mode, name) then
+  if map and global and M.copy_map(global, fallback_plug(name), map.mode, name) then
     plug = fallback_plug(name)
   end
 

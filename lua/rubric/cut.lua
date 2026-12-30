@@ -224,14 +224,13 @@ function M.row(chunks, view, highlight)
   return cut
 end
 
----The scroll bar of `view`: an arrow at each end, and between them a track with a thumb. The thumb is
----at an end of the track only when the drawing is scrolled to that end, where the track has room to
----show it.
+---The thumb in the scroll bar of `view`. It is at an end of the track only when the drawing is scrolled
+---to that end, where the track has room to show it.
 ---@param view rubric.cut.View at least 4 columns wide, and narrower than the drawing
----@param highlight string highlight group of the arrows and the track
----@param thumb_highlight string
----@return rubric.cut.Chunk[]
-function M.bar(view, highlight, thumb_highlight)
+---@return integer before the columns of the track before the thumb
+---@return integer thumb those of the thumb
+---@return integer free those of the track without the thumb, at least 1
+function M.thumb(view)
   local track, furthest = view.width - 2, view.total - view.width
   local thumb = math.min(math.max(math.floor(track * view.width / view.total), 1), track - 1)
   local free = track - thumb
@@ -239,6 +238,16 @@ function M.bar(view, highlight, thumb_highlight)
   if free > 1 and view.offset > 0 and view.offset < furthest then
     before = math.min(math.max(before, 1), free - 1)
   end
+  return before, thumb, free
+end
+
+---The scroll bar of `view`: an arrow at each end, and between them a track with a thumb.
+---@param view rubric.cut.View at least 4 columns wide, and narrower than the drawing
+---@param highlight string highlight group of the arrows and the track
+---@param thumb_highlight string
+---@return rubric.cut.Chunk[]
+function M.bar(view, highlight, thumb_highlight)
+  local before, thumb, free = M.thumb(view)
   local signs = symbols()
   return {
     { signs.arrow_left .. signs.track:rep(before), highlight },
