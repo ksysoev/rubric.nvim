@@ -36,6 +36,7 @@ local M = {}
 ---@field group rubric.topline.Group|nil the one at its top
 ---@field line integer|nil the line of the group at its top
 ---@field mark integer|nil the extmark on the row of that line, or of the next one that has a row
+---@field away true|nil its tab page is not the current one
 ---@field delta integer|nil from the line of that row to the line at the top
 
 ---@type table<integer, rubric.topline.State> by window
@@ -45,9 +46,10 @@ local drawn = {}
 
 local ns = vim.api.nvim_create_namespace("rubric.topline")
 
----The last key typed, while a buffer has groups.
+---The last key typed, while a buffer has groups; nil for one that goes with the key before it.
 ---@type string|nil
 local last_key
+local after_prefix = false
 local watching = false
 
 ---The keys that scroll a window: the direction, and what tells the number of lines.
@@ -63,7 +65,26 @@ local SCROLL_KEYS = {
   [vim.keycode("<PageDown>")] = { 1, "page" },
   [vim.keycode("<C-b>")] = { -1, "page" },
   [vim.keycode("<PageUp>")] = { -1, "page" },
+  [vim.keycode("<S-Down>")] = { 1, "page" },
+  [vim.keycode("<S-Up>")] = { -1, "page" },
+  [vim.keycode("<S-ScrollWheelDown>")] = { 1, "page" },
+  [vim.keycode("<S-ScrollWheelUp>")] = { -1, "page" },
+  [vim.keycode("<C-ScrollWheelDown>")] = { 1, "page" },
+  [vim.keycode("<C-ScrollWheelUp>")] = { -1, "page" },
 }
+
+-- Of the keys above, those that do something else in Insert mode.
+local NOT_IN_INSERT = {}
+for _, key in ipairs({ "<C-e>", "<C-y>", "<C-d>", "<C-u>", "<C-f>", "<C-b>" }) do
+  NOT_IN_INSERT[vim.keycode(key)] = true
+end
+
+-- The keys that move the cursor to a line of the window, and those that make another command of the next key.
+local WINDOW_KEYS = { H = true, M = true, L = true }
+local PREFIXES = { ["'"] = true, ["`"] = true, g = true, z = true, ["["] = true, ["]"] = true }
+
+---@type fun()
+local look_at_window_key
 
 ---Watch the keys while a buffer has groups, and only then.
 local function watch_keys()
@@ -72,9 +93,13 @@ local function watch_keys()
     return
   end
   watching = needed
-  last_key = nil
+  last_key, after_prefix = nil, false
   vim.on_key(needed and function(key)
-    last_key = key
+    last_key = not after_prefix and key or nil
+    after_prefix = not after_prefix and PREFIXES[key] or false
+    if WINDOW_KEYS[last_key] then
+      vim.schedule(look_at_window_key)
+    end
   end or nil, ns)
 end
 
@@ -90,10 +115,11 @@ end
 ---@return integer|nil
 local function steps_of(win)
   local key = last_key and SCROLL_KEYS[last_key]
-  if not key or vim.api.nvim_get_mode().mode:sub(1, 1) == "i" and key[2] ~= "wheel" then
+  local inserting = vim.api.nvim_get_mode().mode:find("^[iR]") ~= nil
+  if not key or inserting and NOT_IN_INSERT[last_key] then
     return nil
   end
-  local count = vim.v.count1
+  local count = inserting and 1 or vim.v.count1
   if key[2] == "wheel" then
     count = tonumber(vim.o.mousescroll:match("ver:(%d+)")) or 3
   elseif key[2] == "half" then
@@ -178,6 +204,10 @@ end
 ---@param row integer
 ---@return integer
 local function lines_after(win, after, row)
+  if row < after then
+    -- Another element hides it, until the next draw.
+    return 0
+  end
   return vim.api.nvim_win_text_height(win, { start_row = after, start_vcol = 0, end_row = row }).all
 end
 
@@ -186,14 +216,22 @@ end
 ---@param win integer
 ---@param group rubric.topline.Group
 ---@param line integer
----@param cursor integer its row
+---@param cursor integer the row it was on: Neovim may have moved it past lines it does not count
 local function drag_cursor(win, group, line, cursor)
+  local function move_to(row)
+    if vim.api.nvim_win_get_cursor(win)[1] ~= row + 1 then
+      vim.api.nvim_win_call(win, function()
+        vim.fn.winrestview({ lnum = row + 1 })
+      end)
+    end
+  end
   local height, after = height_of(win), row_after(group)
   local margin = margin_of(win, has(group, cursor) and text_lines(win, cursor) or 1)
   local below = group.count - line
   local target
   if cursor > group.last and after then
     if below + lines_after(win, after, cursor) <= height then
+      move_to(cursor)
       return
     end
     local row = after
@@ -204,6 +242,7 @@ local function drag_cursor(win, group, line, cursor)
   elseif has(group, cursor) then
     local at = group.line_of[cursor]
     if at >= line + margin and at + text_lines(win, cursor) <= line + height - margin then
+      move_to(cursor)
       return
     end
   end
@@ -230,11 +269,78 @@ local function drag_cursor(win, group, line, cursor)
       target = target or group.first
     end
   end
-  if target ~= cursor then
-    vim.api.nvim_win_call(win, function()
-      vim.fn.winrestview({ lnum = target + 1 })
-    end)
+  move_to(target)
+end
+
+---The last row of `group` that is at `line` or before it.
+---@param group rubric.topline.Group
+---@param line integer
+---@return integer
+local function row_at(group, line)
+  for row = group.last, group.first + 1, -1 do
+    if group.line_of[row] <= line then
+      return row
+    end
   end
+  return group.first
+end
+
+---The row the cursor of `win` goes to with the last key when that is `H`, `M` or `L` and the row is one
+---of a group, or below one: Neovim counts its rows without the lines of the group.
+---@param win integer
+---@param groups rubric.topline.Group[]
+---@param last rubric.topline.State the window before the key
+---@return integer|nil row
+local function window_row(win, groups, last)
+  if not WINDOW_KEYS[last_key] or not vim.api.nvim_get_mode().mode:find("^[nvV\22]") then
+    return nil
+  end
+  local height, cursor = height_of(win), last.view.lnum - 1
+  local group, passed = last.group, 0
+  if group then
+    passed = -last.line
+  else
+    for _, other in ipairs(groups) do
+      if other.first >= last.view.topline - 1 then
+        group = other
+        break
+      end
+    end
+    if not group or not group.hosts[1] then
+      return nil
+    end
+    passed = last.view.topfill
+    if group.first >= last.view.topline then
+      passed = passed
+        + vim.api.nvim_win_text_height(
+          win,
+          { start_row = last.view.topline - 1, start_vcol = 0, end_row = group.first - 1 }
+        ).all
+    end
+  end
+  local off = math.max(vim.v.count1 - 1, margin_of(win, 1))
+  -- The screen line, then the line of the group.
+  local line = last_key == "H" and off or last_key == "L" and height - 1 - off or math.floor((height - 1) / 2)
+  line = line - passed
+  if line < 0 then
+    return nil
+  end
+  if last_key ~= "H" and has(group, cursor) and line > group.line_of[cursor] then
+    -- The row that shows its text may take several.
+    line = math.max(line - text_lines(win, cursor) + 1, group.line_of[cursor])
+  end
+  if line < group.count then
+    return row_at(group, line)
+  end
+  local row, count = row_after(group), vim.api.nvim_buf_line_count(last.buf)
+  if not row then
+    return group.last
+  end
+  local after = row
+  while row + 1 < count and lines_after(win, after, row + 1) <= line - group.count + 1 do
+    row = row + 1
+  end
+  return row
 end
 
 ---The line to have at the top of `win` for the cursor to be in sight on `row` of `group`, when `line` was
@@ -285,6 +391,72 @@ local function note(win, buf, view, group, line)
   states[win] = state
 end
 
+---The line at the top of `win` when a key scrolled it by `steps`: the group it is in, and which one, or
+---nil when it is not in a group.
+---@param win integer
+---@param groups rubric.topline.Group[]
+---@param last rubric.topline.State the window before the key
+---@param steps integer
+---@return rubric.topline.Group|nil
+---@return integer|nil line
+local function top_after_scroll(win, groups, last, steps)
+  local group, line = last.group, last.line
+  if group and line then
+    line = line + steps
+  elseif steps > 0 then
+    -- Into a group from the text above it.
+    for _, below in ipairs(groups) do
+      if last.view.topline <= below.first then
+        local passed = vim.api.nvim_win_text_height(
+          win,
+          { start_row = last.view.topline - 1, start_vcol = 0, end_row = below.first - 1 }
+        ).all
+        group, line = below, steps - passed - last.view.topfill
+        break
+      end
+    end
+  end
+  if group and line and line >= 0 and line < group.count then
+    return group, line
+  end
+  return nil, nil
+end
+
+---The line to have at the top of `win` when its cursor moved to another row: in a group, Neovim takes
+---that row for one that was not in sight, and scrolls to it.
+---@param win integer
+---@param last rubric.topline.State the window before the move
+---@param cursor integer the row
+---@param group rubric.topline.Group|nil the one at the top now
+---@param line integer|nil its line there
+---@return rubric.topline.Group|nil
+---@return integer|nil line
+local function top_after_move(win, last, cursor, group, line)
+  local kept, at = last.group, last.line
+  if kept and at then
+    local after = row_after(kept)
+    if has(kept, cursor) then
+      return kept, line_for(win, kept, at, cursor)
+    elseif after and cursor > kept.last and kept.count - at + lines_after(win, after, cursor) <= height_of(win) then
+      return kept, at
+    end
+  end
+  if group and has(group, cursor) then
+    return group, cursor == group.first and 0 or group.line_of[cursor]
+  end
+  return group, line
+end
+
+---Put the cursor of `win` on `row`, with the window where it was in `last`.
+---@param win integer
+---@param last rubric.topline.State
+---@param row integer
+local function go_to(win, last, row)
+  vim.api.nvim_win_call(win, function()
+    vim.fn.winrestview({ lnum = row + 1, topline = last.view.topline, topfill = last.view.topfill })
+  end)
+end
+
 ---Find out what line is at the top of `win` now, and move its cursor into sight when it was scrolled.
 ---@param win integer
 ---@param buf integer
@@ -292,55 +464,76 @@ end
 local function look(win, buf, groups)
   local view = view_of(win)
   local last = states[win] --[[@as rubric.topline.State?]]
-  if last and (last.buf ~= buf or last.tick ~= vim.api.nvim_buf_get_changedtick(buf)) then
-    last = nil
-  end
-  if last and vim.deep_equal(last.view, view) then
+  if not last or last.buf ~= buf then
+    note(win, buf, view, read(groups, view))
+    return
+  elseif last.away then
+    -- Its tab page is entered again: the line is kept as it was.
+    last.away, last.view = nil, view
+    return
+  elseif vim.deep_equal(last.view, view) then
     return
   end
+
   local group, line = read(groups, view)
-  local cursor = view.lnum - 1
-  if last then
-    local scrolled = last.view.topline ~= view.topline or last.view.topfill ~= view.topfill
-    local steps = scrolled and steps_of(win) or nil
-    ---@type rubric.topline.Group|nil, integer|nil
-    local by_key, to
-    if steps and last.group then
-      by_key, to = last.group, last.line + steps
-    elseif steps and steps > 0 and group and last.view.topline <= group.first then
-      -- Into a group from the text above it.
-      local passed = vim.api.nvim_win_text_height(
-        win,
-        { start_row = last.view.topline - 1, start_vcol = 0, end_row = group.first - 1 }
-      ).all
-      by_key, to = group, steps - passed - last.view.topfill
-    end
-    if by_key and to and to >= 0 and to < by_key.count then
+  local moved = last.view.lnum ~= view.lnum
+  local scrolled = last.view.topline ~= view.topline or last.view.topfill ~= view.topfill
+  local steps = scrolled and steps_of(win) or nil
+  if steps then
+    local kind = SCROLL_KEYS[last_key][2]
+    local by_key, to = top_after_scroll(win, groups, last, steps)
+    if by_key and to then
+      local from = last.view.lnum - 1
+      if last.group == by_key and has(by_key, from) and (kind == "half" or kind == "page") then
+        -- The cursor keeps its place in the window.
+        from = row_at(by_key, math.max(by_key.line_of[from] + to - last.line, 0))
+      end
       group, line = by_key, to
-      drag_cursor(win, group, line, cursor)
+      drag_cursor(win, group, line, from)
       view = view_of(win)
       -- The key is done: what Neovim corrects after it is no other step.
       last_key = nil
-    elseif not steps and last.view.lnum ~= view.lnum then
-      -- The cursor moved. In a group, Neovim takes its row for one that was not in sight.
-      local after = last.group and row_after(last.group)
-      local below = last.group and last.group.count - last.line
-      if
-        last.group
-        and (
-          has(last.group, cursor)
-          or after and cursor > last.group.last and below + lines_after(win, after, cursor) <= height_of(win)
-        )
-      then
-        local kept = last.group --[[@as rubric.topline.Group]]
-        local at = last.line --[[@as integer]]
-        group, line = kept, has(kept, cursor) and line_for(win, kept, at, cursor) or at
-      elseif group and has(group, cursor) then
-        line = cursor == group.first and 0 or group.line_of[cursor]
-      end
+    end
+  elseif moved then
+    local row = window_row(win, groups, last)
+    if row then
+      go_to(win, last, row)
+      last_key = nil
+      group, line, view = last.group, last.line, view_of(win)
+    else
+      group, line = top_after_move(win, last, view.lnum - 1, group, line)
     end
   end
   note(win, buf, view, group, line)
+end
+
+---Move the cursor for a key of WINDOW_KEYS that did nothing: Neovim took the cursor to be on that line.
+function look_at_window_key()
+  local win = vim.api.nvim_get_current_win()
+  local buf, last = vim.api.nvim_win_get_buf(win), states[win]
+  local groups = drawn[buf]
+  if
+    not (groups and last and last.buf == buf and WINDOW_KEYS[last_key])
+    or groups.tick ~= vim.api.nvim_buf_get_changedtick(buf)
+    or not vim.deep_equal(last.view, view_of(win))
+  then
+    return
+  end
+  local row = window_row(win, groups.groups, last)
+  last_key = nil
+  if row and row ~= last.view.lnum - 1 then
+    go_to(win, last, row)
+  end
+end
+
+---The windows of the current tab page that show `buf`.
+---@param buf integer
+---@return integer[]
+local function windows_of(buf)
+  local tab = vim.api.nvim_get_current_tabpage()
+  return vim.tbl_filter(function(win)
+    return vim.api.nvim_win_get_tabpage(win) == tab
+  end, vim.fn.win_findbuf(buf))
 end
 
 ---See where the windows of `buf` are. To be called before it is drawn again.
@@ -351,7 +544,7 @@ function M.capture(buf)
   if not last or last.tick ~= vim.api.nvim_buf_get_changedtick(buf) then
     return
   end
-  for _, win in ipairs(vim.fn.win_findbuf(buf)) do
+  for _, win in ipairs(windows_of(buf)) do
     look(win, buf, last.groups)
   end
 end
@@ -386,6 +579,11 @@ local function line_in(win, buf, group)
     if row and has(group, row) then
       return math.min(math.max(group.line_of[row] + state.delta, 0), group.count - 1)
     end
+    -- All lines were replaced, which moves the marks out of them.
+    local was = state.group
+    if was and was.first == group.first and was.count == group.count then
+      return state.line
+    end
   elseif state.tick == vim.api.nvim_buf_get_changedtick(buf) then
     -- The rows were text until this draw.
     return line_from_text(state.view, group)
@@ -401,7 +599,7 @@ end
 ---@return table<integer, true>
 function M.rows_to_show(buf, group)
   local rows = {}
-  for _, win in ipairs(vim.fn.win_findbuf(buf)) do
+  for _, win in ipairs(windows_of(buf)) do
     local cursor = vim.api.nvim_win_get_cursor(win)[1] - 1
     if win ~= vim.api.nvim_get_current_win() and has(group, cursor) then
       local line = line_in(win, buf, group)
@@ -454,6 +652,14 @@ function M.restore(buf, groups)
   drawn[buf] = #groups > 0 and { tick = vim.api.nvim_buf_get_changedtick(buf), groups = groups } or nil
   watch_keys()
   for _, win in ipairs(vim.fn.win_findbuf(buf)) do
+    if states[win] then
+      states[win].away = true
+    end
+  end
+  for _, win in ipairs(windows_of(buf)) do
+    if states[win] then
+      states[win].away = nil
+    end
     if #groups == 0 and not states[win] then
       -- Nothing to keep, nor to note: the rows at the top may become a group later.
       note(win, buf, view_of(win))

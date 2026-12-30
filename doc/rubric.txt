@@ -623,7 +623,9 @@ For both, the source lines are hidden and the rows drawn are virtual lines.
 That has limits:
 • Search matches, the Visual selection and what other plugins draw on the
   source lines do not show in the drawn rows. Nor do Neovim's own colors of
-  the text, but for that of inline code.
+  the text, but for that of inline code. While you type a search ('incsearch')
+  or answer `:s///c`, the row of the match shows its text above the drawn rows,
+  not in its place.
 • The cursor line shows its original text in its place among the drawn rows,
   and may wrap there. The cursor still goes through the table row by row.
 • The rows are virtual lines of the next visible line after the table: a mouse
@@ -635,7 +637,8 @@ Such a table stays text when there are fewer than 10 columns for it beside
 its indentation, and with `scroll.enabled = false` (|rubric-config-scroll|).
 Also while a window that shows it does not hide lines ('conceallevel' below
 2), or has a closed fold that reaches across the table's first or last line,
-starts right after it, or holds the cursor in it.
+starts right after it, or holds the cursor in it. A table at the end of the
+buffer is text while a closed fold ends right before it, too.
 
 The width a table has to fit is that of the text of the narrowest window that
 shows the buffer and wraps. A window that shows the ends of its lines ('list'

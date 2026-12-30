@@ -346,6 +346,38 @@ T["drawing"]["leaves a table as text while a closed fold holds its end or the li
   expect_no_errors()
 end
 
+T["drawing"]["leaves a table at the end of the buffer as text while a closed fold ends before it"] = function()
+  open_lines(list("top", "a", "b", "", WIDE))
+  child.wo.foldmethod = "manual"
+  child.cmd("2,4fold")
+  child.cmd("redraw")
+  helpers.wait(child, "vim.fn.screenstring(3, 1) == '|'")
+  expect_no_errors()
+end
+
+T["drawing"]["shows no row for the cursor of a window in another tab page"] = function()
+  open_lines(list("before", "", tall(40), "", "after"), 30)
+  child.type_keys("zz")
+  local before = screen_rows(1, 10)
+  child.cmd("tab split")
+  child.type_keys("10k")
+  local raw = 0
+  for _, row in ipairs(screen_rows(2, 11)) do
+    raw = raw + (row:find("^| row") and 1 or 0)
+  end
+  eq(raw, 1)
+  child.cmd("tabclose")
+  eq(screen_rows(1, 10), before)
+  expect_no_errors()
+end
+
+T["drawing"]["does not fail where a Mermaid diagram right below hides its first lines"] = function()
+  child.o.lines = 14
+  open_lines(list("before", tall(20), "```mermaid", "flowchart LR", "  a", "", "```", "after"), 23)
+  child.type_keys("zz", "j", "j", "k", "k")
+  expect_no_errors()
+end
+
 T["drawing"]["leaves a table as text in a window that does not hide lines"] = function()
   open_lines(list("before", WIDE, "", "after"))
   child.cmd("setlocal conceallevel=0")
@@ -530,6 +562,18 @@ T["position"]["is kept when the text around the table and the table itself are e
   expect_no_errors()
 end
 
+T["position"]["is kept when all lines are replaced"] = function()
+  open_lines(list("before", WIDE, "", "after"))
+  scroll("right 2")
+  local lines = child.api.nvim_buf_get_lines(0, 0, -1, false)
+  lines[4] = lines[4]:gsub("end", "END")
+  child.api.nvim_buf_set_lines(0, 0, -1, false, lines)
+  vim.uv.sleep(200)
+  eq(screen_rows(5, 5), { (RIGHT[4]:gsub("end", "END")) })
+  eq(screen_rows(2, 2), { RIGHT[1] })
+  expect_no_errors()
+end
+
 T["position"]["does not pass from a deleted table to the one after it"] = function()
   open_lines(list("before", WIDE, "", WIDE, "", "after"))
   scroll("right 2")
@@ -624,6 +668,60 @@ T["scrolling the window"]["moves by the lines asked for in a table taller than i
   expect_no_errors()
 end
 
+T["scrolling the window"]["goes into a table taller than it from the text above, line by line"] = function()
+  child.o.mouse = "a"
+  -- With text after the table, and at the end of the buffer.
+  for _, after in ipairs({ { "", "after" }, {} }) do
+    for keys, first in pairs({
+      ["3<C-e>"] = 1,
+      [WHEEL_DOWN] = 1,
+      ["8<C-e>"] = 4,
+      ["<C-f>"] = 4,
+      ["<S-Down>"] = 4,
+      ["i<PageDown>"] = 4,
+    }) do
+      open_lines(list("intro", "", tall(60), after))
+      child.type_keys(keys)
+      eq({ #after, keys, first_row() }, { #after, keys, first })
+      child.type_keys("<Esc>")
+    end
+  end
+  expect_no_errors()
+end
+
+T["scrolling the window"]["moves the cursor no further than it must"] = function()
+  open_lines(list(numbered("before ", 6), tall(60), "", "after"), 12)
+  child.fn.winrestview({ topline = 6 })
+  child.type_keys("10<C-e>")
+  eq(child.fn.winline(), 1)
+  local height = child.api.nvim_win_get_height(0)
+  child.type_keys("4j", "<C-d>")
+  eq(child.fn.winline(), 5)
+  child.type_keys("<C-u>")
+  eq(child.fn.winline(), 5)
+  eq(height, child.api.nvim_win_get_height(0))
+  expect_no_errors()
+end
+
+T["scrolling the window"]["does not happen with H, M and L"] = function()
+  open_lines(list(numbered("before ", 6), tall(60), "", "after"), 30)
+  child.type_keys("zz")
+  local top, height = first_row(), child.api.nvim_win_get_height(0)
+  child.type_keys("L")
+  eq({ first_row() - top <= 1, child.fn.winline() >= height - 1 }, { true, true })
+  top = first_row()
+  child.type_keys("H")
+  eq({ first_row(), child.fn.winline() }, { top, 1 })
+  child.type_keys("3H")
+  eq({ first_row(), child.fn.winline() }, { top, 3 })
+  child.type_keys("M")
+  eq({ first_row(), math.abs(child.fn.winline() - height / 2) <= 1 }, { top, true })
+  -- With the table only partly in the window: the text of the last row in sight takes two lines.
+  child.type_keys("gg", "L")
+  eq({ screen_rows(1, 1)[1], child.fn.winline() }, { "before 2", height - 1 })
+  expect_no_errors()
+end
+
 T["scrolling the window"]["enters and leaves a table taller than it with the wheel, both ways"] = function()
   child.o.mouse = "a"
   open_lines(list(numbered("before ", 6), "", tall(30), "", numbered("after ", 30)))
@@ -698,6 +796,13 @@ T["scrolling the window"]["does not happen when the text changes"] = function()
   child.type_keys("u")
   vim.uv.sleep(200)
   eq(first_row(), top)
+  -- All lines replaced, as a formatter may do.
+  local lines = child.api.nvim_buf_get_lines(0, 0, -1, false)
+  scroll("right")
+  local before = screen_rows(1, 1)
+  child.api.nvim_buf_set_lines(0, 0, -1, false, lines)
+  vim.uv.sleep(200)
+  eq(screen_rows(1, 1), before)
   expect_no_errors()
 end
 

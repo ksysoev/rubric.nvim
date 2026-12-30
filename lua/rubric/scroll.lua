@@ -58,6 +58,7 @@ M.ns = vim.api.nvim_create_namespace("rubric.scroll")
 ---@class rubric.scroll.Kept
 ---@field offsets table<integer, integer> by anchor: how far the block was scrolled, which may be more than it can be now
 ---@field drawn rubric.scroll.Drawn[] from top to bottom
+---@field titles table<integer, string> by anchor: the text of the block's first row
 ---@field asked rubric.scroll.Asked[] what the last draw asked can_show()
 
 ---An answer of can_show().
@@ -72,7 +73,7 @@ local kept = {}
 ---@param buf integer
 ---@return rubric.scroll.Kept
 local function kept_of(buf)
-  kept[buf] = kept[buf] or { offsets = {}, drawn = {}, asked = {} }
+  kept[buf] = kept[buf] or { offsets = {}, drawn = {}, titles = {}, asked = {} }
   return kept[buf]
 end
 
@@ -107,6 +108,8 @@ local function windows_can_show(buf, first, last)
           return vim.fn.foldclosed(first + 1) ~= -1
             or vim.fn.foldclosed(last + 1) ~= -1
             or vim.fn.foldclosed(last + 2) ~= -1
+            -- At the end of the buffer the lines are below the line before.
+            or (last + 1 >= vim.api.nvim_buf_line_count(buf) and first > 0 and vim.fn.foldclosed(first) ~= -1)
             or (at > first and at <= last + 1 and vim.fn.foldclosed(at) ~= -1)
         end)
       if folded then
@@ -163,7 +166,11 @@ end
 ---@return boolean
 local function is_deleted(mark)
   local details = mark[3]
-  return not details or (details.end_row == mark[1] and details.end_col == mark[2])
+  if not details or details.end_row < mark[1] then
+    -- Replaced lines leave the ends the wrong way round.
+    return true
+  end
+  return details.end_row == mark[1] and details.end_col <= mark[2]
 end
 
 ---The rows an anchor spans now, or nil when its text was deleted.
@@ -179,8 +186,24 @@ local function rows_of(buf, anchor)
   return mark[1], mark[3].end_row
 end
 
----The anchor of a block: the one that starts in its rows, moved to where the block is now, or a new
----one. Of several (two blocks that became one) the first is taken and the others are dropped.
+---The anchor of a deleted block with this title that comes first: when lines are replaced (by a
+---formatter, say) the marks on them have lost their text as if it was deleted.
+---@param buf integer
+---@param title string
+---@return integer|nil
+local function lost_anchor(buf, title)
+  ---@type integer|nil
+  local found
+  for anchor, its_title in pairs(kept_of(buf).titles) do
+    if its_title == title and not rows_of(buf, anchor) and (not found or anchor < found) then
+      found = anchor
+    end
+  end
+  return found
+end
+
+---The anchor of a block: the one that starts in its rows, moved to where the block is now, else that of
+---the same block before its lines were replaced, or a new one. Of several (two blocks that became one) the first is taken and the others are dropped.
 ---@param buf integer
 ---@param block rubric.scroll.Block
 ---@return integer
@@ -193,17 +216,21 @@ local function anchor_of(buf, block)
     local valid = not is_deleted({ mark[2], mark[3], mark[4] })
     if valid and anchor then
       vim.api.nvim_buf_del_extmark(buf, M.ns, mark[1])
-      kept_of(buf).offsets[mark[1]] = nil
+      kept_of(buf).offsets[mark[1]], kept_of(buf).titles[mark[1]] = nil, nil
     elseif valid then
       anchor = mark[1]
     end
   end
-  return vim.api.nvim_buf_set_extmark(buf, M.ns, block.first, 0, {
-    id = anchor,
+  -- Its spaces change when a table is aligned.
+  local title = (vim.api.nvim_buf_get_lines(buf, block.first, block.first + 1, false)[1] or ""):gsub("%s+", " ")
+  anchor = vim.api.nvim_buf_set_extmark(buf, M.ns, block.first, 0, {
+    id = anchor or lost_anchor(buf, title),
     end_row = block.last,
     end_col = #(vim.api.nvim_buf_get_lines(buf, block.last, block.last + 1, false)[1] or ""),
     strict = false,
   })
+  kept_of(buf).titles[anchor] = title
+  return anchor
 end
 
 ---The lines of blocks as they were last cut: a draw for a move of the cursor cuts none again.
