@@ -13,7 +13,7 @@
 --- See |rubric-activation|.
 --- A rendered buffer also loses the conceals of Neovim's own Markdown highlighting
 --- (lua/rubric/conceals.lua for tree-sitter, lua/rubric/legacy_conceals.lua for the syntax file),
---- until it is detached. And the table under its cursor is aligned when insert mode is left
+--- until it is detached. Not so a special buffer that only floating windows show (wants_full()). And the table under its cursor is aligned when insert mode is left
 --- (lua/rubric/align.lua).
 
 local M = {}
@@ -25,6 +25,8 @@ M.DEBOUNCE_MS = 100
 ---@field timer? uv.uv_timer_t debounce timer
 ---@field reveal? integer|false row revealed by the last draw (false: none)
 ---@field auto boolean enabled because of its filetype, rather than by :Rubric enable
+---@field full boolean rendered in full: without Neovim's own conceals, and with tables and diagrams (wants_full())
+---@field full_pending? boolean a draw for another `full` is scheduled
 ---@field conceals_pending? boolean a `conceals.apply()` is scheduled
 ---@field syntax_pending? boolean a `legacy_conceals.apply()` is scheduled, or runs
 ---@field limit? integer|false the width the buffer's lines wrap at (`util.wrap_width()`) at the last draw (false: no window wraps them)
@@ -66,21 +68,45 @@ local warned = false
 ---@type integer|nil
 local global_group
 
----Whether Neovim's own Markdown conceals are turned off in `buf`. Not in a special buffer
----('buftype' set) rendered because of its filetype: the floating windows of LSP hover and of
----diagnostics are Markdown scratch buffers whose content is written for those conceals. A buffer
----the user enabled with :Rubric enable is not excepted.
+---Whether `win` is a floating window, one shown outside of the editor (`external`) included.
+---@param win integer
+---@return boolean
+local function is_floating(win)
+  local config = vim.api.nvim_win_get_config(win)
+  return config.relative ~= "" or config.external == true
+end
+
+---Whether `buf` is to be rendered in full now: without Neovim's own Markdown conceals, and with
+---tables and diagrams. Not a special buffer ('buftype' set) rendered because of its filetype while
+---only floating windows show it: those of LSP hover and of diagnostics are Markdown scratch buffers
+---whose content is written for those conceals, in a window as high as its lines. In a normal window
+---it is a page like any other. A buffer the user enabled with :Rubric enable is not excepted. One no
+---window shows stays as it is.
 ---@param buf integer
 ---@param state rubric.attach.State
 ---@return boolean
-local function owns_conceals(buf, state)
-  return not state.auto or vim.bo[buf].buftype == ""
+local function wants_full(buf, state)
+  if not state.auto or vim.bo[buf].buftype == "" then
+    return true
+  end
+  local shown = false
+  for _, win in ipairs(vim.fn.win_findbuf(buf)) do
+    -- Neovim runs autocommands and `nvim_buf_call()` for a hidden buffer in a floating window of
+    -- its own, which shows nothing.
+    if vim.fn.win_gettype(win) ~= "autocmd" then
+      if not is_floating(win) then
+        return true
+      end
+      shown = true
+    end
+  end
+  return not shown and state.full
 end
 
 ---@param buf integer
 ---@param state rubric.attach.State
 local function strip_conceals(buf, state)
-  if owns_conceals(buf, state) then
+  if state.full then
     require("rubric.conceals").apply(buf)
   end
 end
@@ -98,7 +124,7 @@ local function strip_syntax_later(buf)
   end
   state.syntax_pending = true
   vim.schedule(function()
-    if attached[buf] == state and vim.api.nvim_buf_is_loaded(buf) and owns_conceals(buf, state) then
+    if attached[buf] == state and vim.api.nvim_buf_is_loaded(buf) and state.full then
       local legacy_conceals = require("rubric.legacy_conceals")
       legacy_conceals.apply(buf)
       -- A `Syntax` autocommand of the user's may have disabled the buffer meanwhile.
@@ -110,6 +136,37 @@ local function strip_syntax_later(buf)
   end)
 end
 
+---Set the options of the windows of `buf`, or give the user's back when it is not rendered.
+---@param buf integer
+---@param anew? boolean it is rendered from now on
+local function sync_windows(buf, anew)
+  require("rubric.winopts").sync(buf, attached[buf] ~= nil, anew)
+end
+
+---Render `buf` in full from now on, or no longer, when that changed (wants_full()): it is shown in
+---another kind of window, or the user enabled it. The caller draws it.
+---@param buf integer
+---@param state rubric.attach.State
+---@return boolean changed
+local function sync_full(buf, state)
+  local full = wants_full(buf, state)
+  if full == state.full then
+    return false
+  end
+  state.full = full
+  if full then
+    -- A floating window made a normal one has the options the plugin that owns it set.
+    require("rubric.winopts").sync_unannounced(buf, false)
+    sync_windows(buf)
+    strip_conceals(buf, state)
+    strip_syntax_later(buf)
+  else
+    require("rubric.conceals").restore(buf)
+    require("rubric.legacy_conceals").restore(buf)
+  end
+  return true
+end
+
 ---@type fun()
 local check_reveals_when_idle
 
@@ -117,6 +174,11 @@ local function render(buf)
   local state = attached[buf]
   -- Not valid: wiped without a BufUnload event, and not released yet (release_if_wiped()).
   if not state or not vim.api.nvim_buf_is_valid(buf) then
+    return
+  end
+  sync_full(buf, state)
+  -- An autocommand of the user's, for an option or the syntax set there, may have disabled the buffer.
+  if attached[buf] ~= state or not vim.api.nvim_buf_is_valid(buf) then
     return
   end
   -- Before every draw: tree-sitter highlighting may have started, or started again, since.
@@ -131,7 +193,7 @@ local function render(buf)
     -- The text is measured now: the parse may have taken a while.
     state.width_env = util.width_env(buf)
     check_reveals_when_idle()
-  end, not owns_conceals(buf, state))
+  end, not state.full)
 end
 
 local function stop_timer(state)
@@ -337,13 +399,6 @@ function M.is_enabled(buf)
   return attached[buf] ~= nil
 end
 
----Set the options of the windows of `buf`, or give the user's back when it is not rendered.
----@param buf integer
----@param anew? boolean it is rendered from now on
-local function sync_windows(buf, anew)
-  require("rubric.winopts").sync(buf, attached[buf] ~= nil, anew)
-end
-
 ---Draw every rendered buffer that a window shows: the revealed line follows the current window.
 local function render_visible()
   for buf in pairs(attached) do
@@ -456,8 +511,8 @@ end
 ---A window opened, or given another buffer, without autocommands (`nvim_open_win()` with
 ---`noautocmd`, as preview windows are, or `:noautocmd buffer`) has no event that sets its options.
 ---It is noticed when Neovim draws it; an option cannot be set while Neovim draws, so that is
----scheduled. In a special buffer rendered because of its filetype, a window whose options
----the plugin that owns it set before that is left alone, as on_filetype() does.
+---scheduled. In a special buffer that only floating windows show (wants_full()), a window whose
+---options the plugin that owns it set before that is left alone, as on_filetype() does.
 ---@param win integer
 ---@param buf integer
 ---@param state rubric.attach.State
@@ -472,10 +527,29 @@ local function watch_windows(win, buf, state)
     if attached[buf] ~= state or not vim.api.nvim_buf_is_loaded(buf) then
       return
     end
-    winopts.sync_unannounced(buf, not owns_conceals(buf, state))
+    winopts.sync_unannounced(buf, not wants_full(buf, state))
     -- The lines the window shows may not be drawn yet.
     render(buf)
   end)
+end
+
+---A special buffer is rendered in full or not by the windows that show it (wants_full()). Most
+---changes of those come with a draw, which looks at that. No event tells of a floating window made
+---a normal one (`nvim_win_set_config()`, `<C-w>L`), of one closed while another is current, or of
+---one opened without autocommands: called whenever the screen is drawn, and draws the buffers again
+---later, as nothing can be set while Neovim draws.
+local function watch_full()
+  for buf, state in pairs(attached) do
+    if not state.full_pending and vim.api.nvim_buf_is_loaded(buf) and wants_full(buf, state) ~= state.full then
+      state.full_pending = true
+      vim.schedule(function()
+        state.full_pending = nil
+        if attached[buf] == state and vim.api.nvim_buf_is_loaded(buf) then
+          render(buf)
+        end
+      end)
+    end
+  end
 end
 
 -- Tree-sitter highlighting started on a rendered buffer after it was enabled (a later
@@ -483,13 +557,15 @@ end
 -- cannot be replaced while Neovim draws, so that is scheduled. So is a draw for another width of
 -- the text (watch_widths()), and setting the options of a window no event told of (watch_windows()).
 -- And a window closed without a WinClosed event is noticed when the screen is drawn without it,
--- as is a rendered buffer wiped without events after its text stopped being watched.
+-- as is a rendered buffer wiped without events after its text stopped being watched, and a special
+-- buffer shown in another kind of window (watch_full()).
 local function watch_highlighters()
   local winopts = require("rubric.winopts")
   vim.api.nvim_set_decoration_provider(require("rubric.render").ns, {
     on_start = function()
       winopts.forget_closed()
       release_wiped()
+      watch_full()
     end,
     on_win = function(_, win, buf)
       local state = attached[buf]
@@ -497,12 +573,7 @@ local function watch_highlighters()
         watch_windows(win, buf, state)
         watch_widths(buf, state)
       end
-      if
-        not state
-        or state.conceals_pending
-        or not owns_conceals(buf, state)
-        or not require("rubric.conceals").stale(buf)
-      then
+      if not state or state.conceals_pending or not state.full or not require("rubric.conceals").stale(buf) then
         return
       end
       state.conceals_pending = true
@@ -812,13 +883,13 @@ function M.enable(buf, auto)
   end
   if attached[buf] then
     local state = attached[buf]
-    local owned = owns_conceals(buf, state)
     state.auto = state.auto and auto == true
     -- A FileType autocommand that ran before this one (a filetype plugin) may have set the
     -- options of its windows.
     sync_windows(buf)
-    -- A special buffer the user now enabled loses Neovim's conceals (owns_conceals()), and gets
-    -- what is not drawn while it keeps them (tables).
+    -- A special buffer the user now enabled loses Neovim's conceals, and gets what is not drawn
+    -- while it keeps them (tables).
+    local changed = sync_full(buf, state)
     strip_conceals(buf, state)
     strip_syntax_later(buf)
     if not state.watched and vim.api.nvim_buf_is_loaded(buf) then
@@ -826,7 +897,7 @@ function M.enable(buf, auto)
       watch_text(buf, state)
       render(buf)
       check_reveals_later()
-    elseif owns_conceals(buf, state) ~= owned then
+    elseif changed then
       render(buf)
       check_reveals_later()
     end
@@ -841,7 +912,8 @@ function M.enable(buf, auto)
   sync_languages()
   sync_parser(buf)
   create_global_autocmds()
-  attached[buf] = { auto = auto == true, reveal = false }
+  attached[buf] = { auto = auto == true, reveal = false, full = false }
+  attached[buf].full = wants_full(buf, attached[buf])
   require("rubric.winopts").rendered(buf)
   create_buffer_autocmds(buf)
   local state = attached[buf]
@@ -906,7 +978,7 @@ end
 ---with :Rubric enable). The windows of a rendered buffer get rubric's options again: a filetype
 ---plugin or another FileType autocommand may set them (`setlocal conceallevel=0`), before this
 ---one or after it. So once now (enable()) and once when the event is over. Not the second time
----for a special buffer that keeps Neovim's conceals (owns_conceals()): the plugin that fills a
+---for a special buffer that only floating windows show (wants_full()): the plugin that fills a
 ---floating window sets its filetype and then the options of the window, and those are not a
 ---filetype plugin's.
 ---@param buf integer
@@ -926,7 +998,7 @@ function M.on_filetype(buf)
     state.winopts_pending = true
     vim.schedule(function()
       state.winopts_pending = nil
-      if attached[buf] == state and vim.api.nvim_buf_is_valid(buf) and owns_conceals(buf, state) then
+      if attached[buf] == state and vim.api.nvim_buf_is_valid(buf) and wants_full(buf, state) then
         sync_windows(buf)
       end
     end)

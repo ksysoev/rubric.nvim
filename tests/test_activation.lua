@@ -939,6 +939,124 @@ unannounced["are kept on a special buffer where the plugin set them"] = MiniTest
   end,
 })
 
+T["special buffers"] = MiniTest.new_set()
+
+local special = T["special buffers"]
+
+local PAGE_FLOAT = { relative = "editor", row = 0, col = 0, width = 30, height = 6 }
+
+-- Show a Markdown scratch buffer with a table in a floating window that is not entered, with options
+-- of the plugin that opened it. Returns the window.
+local function open_page_float()
+  local win = child.lua(
+    [[
+      local buf = vim.api.nvim_create_buf(false, true)
+      vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "Text", "", "| A | B |", "|---|---|", "| 1 | 2 |" })
+      vim.bo[buf].filetype = "markdown"
+      local win = vim.api.nvim_open_win(buf, false, ...)
+      vim.wo[win].conceallevel = 3
+      vim.wo[win].concealcursor = "nvic"
+      return win
+    ]],
+    { PAGE_FLOAT }
+  )
+  draw()
+  return win
+end
+
+-- Whether the buffer of `win` is rendered in full: its table has border lines.
+local function in_full(win)
+  draw()
+  return child.lua(
+    [[
+      local ns = vim.api.nvim_get_namespaces().rubric
+      for _, mark in ipairs(vim.api.nvim_buf_get_extmarks(vim.api.nvim_win_get_buf(...), ns, 0, -1, { details = true })) do
+        if mark[4].virt_lines then
+          return true
+        end
+      end
+      return false
+    ]],
+    { win }
+  )
+end
+
+special["are drawn in full once their floating window is a normal one"] = MiniTest.new_set({
+  parametrize = {
+    { "vim.api.nvim_win_set_config(..., { split = 'below', win = vim.api.nvim_get_current_win() })" },
+    { "vim.api.nvim_win_call(..., function() vim.cmd('wincmd J') end)" },
+  },
+}, {
+  test = function(move)
+    local win = open_page_float()
+    eq(in_full(win), false)
+    eq(winopts_of(win), { 3, "nvic" })
+    child.lua(move, { win })
+    eq(child.api.nvim_win_get_config(win).relative, "")
+    eq(in_full(win), true)
+    eq(winopts_of(win), { 2, "v" })
+    -- And back.
+    child.api.nvim_win_set_config(win, PAGE_FLOAT)
+    eq(in_full(win), false)
+  end,
+})
+
+special["are drawn in full while a normal window shows them besides a floating one"] = MiniTest.new_set({
+  parametrize = { { false }, { true } },
+}, {
+  test = function(noautocmd)
+    local float = open_page_float()
+    local buf = child.api.nvim_win_get_buf(float)
+    local win = child.api.nvim_open_win(buf, false, { split = "below", win = 0, noautocmd = noautocmd or nil })
+    eq(in_full(float), true)
+    eq(winopts_of(win), { 2, "v" })
+    child.api.nvim_win_close(win, true)
+    eq(in_full(float), false)
+  end,
+})
+
+special["shown in a floating window after a normal one are not drawn in full there"] = function()
+  local float = open_page_float()
+  local buf = child.api.nvim_win_get_buf(float)
+  child.api.nvim_win_close(float, true)
+  local before = child.api.nvim_get_current_buf()
+  child.api.nvim_set_current_buf(buf)
+  eq(in_full(0), true)
+  child.api.nvim_set_current_buf(before)
+  -- Its filetype set again while hidden, then a window whose options are the plugin's.
+  float = child.lua(
+    [[
+      local buf, config = ...
+      vim.bo[buf].filetype = "markdown"
+      local win = vim.api.nvim_open_win(buf, false, config)
+      vim.wo[win].conceallevel = 3
+      return win
+    ]],
+    { buf, without_autocommands(PAGE_FLOAT) }
+  )
+  eq(in_full(float), false)
+  eq(winopts_of(float)[1], 3)
+end
+
+special["are drawn in full in a floating window by :Rubric enable"] = function()
+  local win = open_page_float()
+  child.lua("vim.api.nvim_win_call(..., function() vim.cmd('Rubric enable') end)", { win })
+  eq(in_full(win), true)
+  eq(winopts_of(win), { 2, "v" })
+end
+
+special["get rubric's window options in a normal window, and the user's back on disable"] = function()
+  child.cmd("setlocal conceallevel=1 concealcursor=n")
+  child.cmd("enew | setlocal buftype=nofile")
+  child.cmd("setlocal conceallevel=1 concealcursor=n")
+  -- As a file has them: also when a FileType autocommand sets others.
+  child.cmd("autocmd FileType markdown setlocal conceallevel=0")
+  child.cmd("set filetype=markdown")
+  eq(winopts(), { 2, "v" })
+  child.cmd("Rubric disable")
+  eq(winopts()[2], "n")
+end
+
 T["window options"]["that are rubric's values by the user's choice are kept on disable"] = function()
   child.lua([[require("rubric").setup({ enabled = false })]])
   child.cmd("setlocal conceallevel=1 concealcursor=n")

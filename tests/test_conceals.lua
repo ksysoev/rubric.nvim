@@ -307,6 +307,31 @@ T["a Markdown scratch buffer in a floating window keeps its conceals"] = functio
   eq(has(text, "*emphasis*"), true)
 end
 
+T["a Markdown scratch buffer in a normal window loses its conceals until :Rubric disable"] = function()
+  child.lua(
+    [[
+    local buf = vim.api.nvim_create_buf(false, true)
+    vim.api.nvim_buf_set_lines(buf, 0, -1, false, vim.fn.readfile(...))
+    vim.bo[buf].modifiable = false
+    vim.bo[buf].filetype = "markdown"
+    vim.treesitter.start(buf, "markdown")
+    vim.api.nvim_set_current_buf(buf)
+  ]],
+    { FIXTURE }
+  )
+  eq(child.bo.buftype, "nofile")
+  local text = wait_screen(function(screen)
+    return has(screen, "*emphasis*")
+  end)
+  eq(has(text, "*emphasis*"), true)
+  child.cmd("Rubric disable")
+  child.cmd("setlocal conceallevel=2 concealcursor=nvic")
+  text = wait_screen(function(screen)
+    return has(screen, "emphasis") and shows_none(screen)
+  end)
+  eq(shows_none(text), true)
+end
+
 T["a highlighter that is not for Markdown is left alone"] = function()
   local path = child.fn.tempname() .. ".lua"
   child.fn.writefile({ "local x = 1", "return x" }, path)
@@ -618,12 +643,13 @@ T["syntax file"]["buffers rubric does not render keep its conceals"] = function(
   expect_no_syntax_markers()
 end
 
-T["syntax file"]["a special buffer keeps its conceals until :Rubric enable"] = function()
+-- Show SYNTAX_LINES in a scratch buffer, in a floating window, highlighted by the syntax file.
+local function open_syntax_float()
   child.lua(
     [[
-    vim.cmd("enew")
-    vim.bo.buftype = "nofile"
-    vim.api.nvim_buf_set_lines(0, 0, -1, false, ...)
+    local buf = vim.api.nvim_create_buf(false, true)
+    vim.api.nvim_buf_set_lines(buf, 0, -1, false, ...)
+    vim.api.nvim_open_win(buf, true, { relative = "editor", row = 0, col = 0, width = 50, height = 10 })
     vim.bo.filetype = "markdown"
   ]],
     { SYNTAX_LINES }
@@ -632,6 +658,26 @@ T["syntax file"]["a special buffer keeps its conceals until :Rubric enable"] = f
     child.lua("vim.treesitter.stop()")
   end
   child.cmd("normal! 2G")
+end
+
+T["syntax file"]["a special buffer loses its conceals while a normal window shows it"] = function()
+  open_syntax_float()
+  child.lua("vim.wait(50)")
+  expect_no_syntax_markers()
+  local float = child.api.nvim_get_current_win()
+  child.cmd("wincmd p")
+  child.api.nvim_win_set_buf(0, child.api.nvim_win_get_buf(float))
+  child.api.nvim_win_close(float, true)
+  child.cmd("normal! 2G")
+  child.lua("vim.wait(50)")
+  expect_syntax_markers()
+  child.cmd("Rubric disable")
+  child.cmd("setlocal conceallevel=2")
+  expect_no_syntax_markers()
+end
+
+T["syntax file"]["a special buffer in a floating window keeps its conceals until :Rubric enable"] = function()
+  open_syntax_float()
   eq(child.lua_get("require('rubric.attach').is_enabled(vim.api.nvim_get_current_buf())"), true)
   child.lua("vim.wait(50)")
   expect_no_syntax_markers()
