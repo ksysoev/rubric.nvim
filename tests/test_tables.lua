@@ -715,12 +715,12 @@ end
 
 -- The floating windows of LSP hover and of diagnostics: Markdown scratch buffers that keep Neovim's
 -- own conceals, and whose height was made for their lines.
-T["special buffers"]["get no tables when rendered for their filetype, and get them from :Rubric enable"] = function()
+T["special buffers"]["get no tables in a floating window, and get them from :Rubric enable"] = function()
   child.lua([[
       local buf = vim.api.nvim_create_buf(false, true)
       local lines = { "Text", "", "| Name | Qty |", "|---|---|", "| [pear](p.md) | 3 |", "" }
       vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
-      vim.api.nvim_set_current_buf(buf)
+      vim.api.nvim_open_win(buf, true, { relative = "editor", row = 0, col = 0, width = 40, height = 8 })
       vim.bo[buf].filetype = "markdown"
     ]])
   eq(child.bo.buftype, "nofile")
@@ -738,6 +738,40 @@ T["special buffers"]["get no tables when rendered for their filetype, and get th
   eq(#marks(3) > 0, true)
   expect_no_errors()
 end
+
+T["special buffers"]["get their tables in a normal window"] = MiniTest.new_set({
+  parametrize = { { "filetype first" }, { "window first" } },
+}, {
+  test = function(order)
+    child.lua(
+      [[
+        local buf = vim.api.nvim_create_buf(false, true)
+        vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "Text", "", "| Name | Qty |", "|---|---|", "| pear | 3 |", "" })
+        vim.bo[buf].modifiable = false
+        if ... == "filetype first" then
+          vim.bo[buf].filetype = "markdown"
+          vim.api.nvim_set_current_buf(buf)
+        else
+          vim.api.nvim_set_current_buf(buf)
+          vim.bo[buf].filetype = "markdown"
+        end
+      ]],
+      { order }
+    )
+    eq(child.bo.buftype, "nofile")
+    eq(vim.tbl_contains(marks(2), "above [][┌──────┬─────┐]RubricTableBorder"), true)
+    eq(vim.tbl_contains(marks(4), "below [][└──────┴─────┘]RubricTableBorder"), true)
+    -- Another text, put there by the plugin.
+    child.lua([[
+      vim.bo.modifiable = true
+      vim.api.nvim_buf_set_lines(0, 0, -1, false, { "New", "", "", "| A | B |", "|---|---|", "| 1 | 2 |" })
+      vim.bo.modifiable = false
+      vim.wait(200)
+    ]])
+    eq(vim.tbl_contains(marks(3), "above [][┌───┬───┐]RubricTableBorder"), true)
+    expect_no_errors()
+  end,
+})
 
 -- How many marks of the current buffer are a table's: its border lines, and what has one of its
 -- highlight groups.
@@ -1392,7 +1426,7 @@ T["special buffers"]["have only the rows near the window parsed while they keep 
     [[
       local buf = vim.api.nvim_create_buf(false, true)
       vim.api.nvim_buf_set_lines(buf, 0, -1, false, ...)
-      vim.api.nvim_set_current_buf(buf)
+      vim.api.nvim_open_win(buf, true, { relative = "editor", row = 0, col = 0, width = 40, height = 8 })
       vim.bo[buf].filetype = "markdown"
     ]],
     { long_table() }

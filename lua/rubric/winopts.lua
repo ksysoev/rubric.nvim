@@ -177,11 +177,19 @@ local function apply(wins, anew)
     save(win, anew)
   end
   for _, win in ipairs(wins) do
-    -- An OptionSet autocommand may close windows.
+    -- An OptionSet autocommand may close windows, or disable the buffer: restore() has dropped the
+    -- saved values then, and not given back the options of a window that had only one of rubric's.
     if vim.api.nvim_win_is_valid(win) then
-      announce(win)
-      leaving[win] = nil
-      set(win, VALUES)
+      local buf = vim.api.nvim_win_get_buf(win)
+      local values = saved_for(win, buf)
+      if values then
+        announce(win)
+        leaving[win] = nil
+        set(win, VALUES)
+        if vim.api.nvim_win_is_valid(win) and vim.api.nvim_win_get_buf(win) == buf and not saved_for(win, buf) then
+          set(win, values)
+        end
+      end
     end
   end
 end
@@ -252,14 +260,15 @@ function M.is_announced(win)
   return announced[win] == vim.api.nvim_win_get_buf(win)
 end
 
----Whether something set the options of `win`: one has another value than a new window gets, the
+---Whether something set `values`, options of `win`: one is another value than a new window gets, the
 ---user's global one. The global value of the current window is no help for that window itself
 ---(`vim.wo[win]` sets both): it is compared with Neovim's default.
 ---@param win integer
+---@param values rubric.winopts.Values
 ---@return boolean
-local function is_customized(win)
+local function is_custom(win, values)
   local is_current = win == vim.api.nvim_get_current_win()
-  for name, value in pairs(current(win)) do
+  for name, value in pairs(values) do
     local initial
     if is_current then
       initial = vim.api.nvim_get_option_info2(name, {}).default
@@ -280,7 +289,7 @@ function M.sync_unannounced(buf, keep_custom)
   local unset = {}
   for _, win in ipairs(vim.fn.win_findbuf(buf)) do
     if not M.is_announced(win) then
-      if has_values(win) or not (keep_custom and is_customized(win)) then
+      if has_values(win) or not (keep_custom and is_custom(win, current(win))) then
         unset[#unset + 1] = win
       else
         note_shown(win)
@@ -291,6 +300,20 @@ function M.sync_unannounced(buf, keep_custom)
   for _, win in ipairs(unset) do
     if vim.api.nvim_win_is_valid(win) then
       note_shown(win)
+    end
+  end
+end
+
+---Give the windows of `buf` the options back that something set, such as the plugin that owns a
+---floating window. The others keep rubric's.
+---@param buf integer
+function M.give_back(buf)
+  for _, win in ipairs(vim.fn.win_findbuf(buf)) do
+    -- An OptionSet autocommand may close windows.
+    local values = vim.api.nvim_win_is_valid(win) and saved_for(win, buf)
+    if values and has_values(win) and is_custom(win, values) then
+      save_for(win, buf, nil)
+      set(win, values)
     end
   end
 end

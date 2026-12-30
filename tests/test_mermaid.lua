@@ -958,11 +958,11 @@ end
 
 -- The floating windows of LSP hover and of diagnostics: Markdown scratch buffers whose height was
 -- made for their lines (as for tables, tests/test_tables.lua).
-T["fallback"]["draws no diagram in a special buffer rendered for its filetype"] = function()
+T["fallback"]["draws no diagram in a special buffer that a floating window shows"] = function()
   child.lua([[
     local buf = vim.api.nvim_create_buf(false, true)
     vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "Text", "", "```mermaid", "graph LR", "A --> B", "```", "" })
-    vim.api.nvim_set_current_buf(buf)
+    vim.api.nvim_open_win(buf, true, { relative = "editor", row = 0, col = 0, width = 40, height = 8 })
     vim.bo[buf].filetype = "markdown"
   ]])
   eq(child.bo.buftype, "nofile")
@@ -975,6 +975,48 @@ T["fallback"]["draws no diagram in a special buffer rendered for its filetype"] 
   eq(#diagram_at(2), 3)
   expect_no_errors()
 end
+
+T["special buffers"] = MiniTest.new_set()
+
+local PAGE = { "Text", "", "```mermaid", "graph LR", "A --> B", "```", "" }
+
+-- Show PAGE in a scratch buffer in a normal window, as a plugin does: no :Rubric command.
+T["special buffers"]["get their diagrams in a normal window"] = MiniTest.new_set({
+  parametrize = { { "filetype first" }, { "window first" } },
+}, {
+  test = function(order)
+    child.lua(
+      [[
+        local lines, order = ...
+        local buf = vim.api.nvim_create_buf(false, true)
+        vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+        vim.bo[buf].modifiable = false
+        if order == "filetype first" then
+          vim.bo[buf].filetype = "markdown"
+        end
+        vim.cmd("vsplit")
+        vim.api.nvim_win_set_buf(0, buf)
+        if order == "window first" then
+          vim.bo[buf].filetype = "markdown"
+        end
+      ]],
+      { PAGE, order }
+    )
+    eq(child.bo.buftype, "nofile")
+    eq(#diagram_at(2), 3)
+    -- Another text, put there by the plugin.
+    child.lua([[
+      vim.bo.modifiable = true
+      vim.api.nvim_buf_set_lines(0, 0, -1, false, { "New", "", "", "```mermaid", "graph LR", "C --> D", "```" })
+      vim.bo.modifiable = false
+      vim.wait(200)
+    ]])
+    eq(#diagram_at(3), 3)
+    child.cmd("Rubric disable")
+    eq(diagram_at(3), nil)
+    expect_no_errors()
+  end,
+})
 
 T["fallback"]["logs the reason once for each text"] = function()
   local reasons = fresh_log()

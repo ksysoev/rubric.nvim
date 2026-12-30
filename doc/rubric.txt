@@ -237,6 +237,21 @@ elsewhere while the buffer is shown in another window (a plugin, an LSP
 edit, a reload of a file changed on disk). rubric parses in the background,
 so its own work does not block the editor.
 
+                                                      *rubric-special-buffers*
+Special buffers ~
+A special buffer ('buftype' set) that is rendered because of its filetype is
+rendered in full, as a file is, while a normal window shows it: a page or a
+preview of another plugin, in a split. While only floating windows show it, as
+those of LSP hover and of diagnostics, it is rendered in part: Neovim's own
+conceals stay (|rubric-window-options|), and no table (|rubric-tables|) and no
+Mermaid diagram (|rubric-mermaid|) is drawn. The text of such a window is
+written for those conceals, and its height made for its lines.
+
+A buffer shown in both kinds of window is rendered in full in both. One that
+moves from one kind to the other is drawn again, and a floating window gets
+the options back that the plugin that owns it had set. |:Rubric-enable|
+renders any special buffer in full, in a floating window too.
+
 Headings ~
 An ATX heading (`#` to `######`) shows its level's glyph in place of its `#`
 marks, and its line takes the level's highlight. A setext heading (text
@@ -365,14 +380,15 @@ the buffer is rendered the two options are rubric's: when a filetype plugin or
 a FileType autocommand sets them on a later FileType event
 (`:set filetype=markdown`, `:filetype detect`), rubric sets its values again,
 and so does |:Rubric-enable|. Not once the event is over in a special buffer
-('buftype' set) rendered because of its filetype: what the plugin that owns
-such a window sets after the filetype is kept.
+that only floating windows show (|rubric-special-buffers|): what the plugin
+that owns such a window sets after the filetype is kept.
 
 A window that shows a rendered buffer without autocommands (|nvim_open_win()|
 with `noautocmd`, as some preview windows are opened, or `:noautocmd buffer`)
 gets the two options right after Neovim first draws it. In a special buffer
-rendered because of its filetype, a window in which one of them was set to
-another value than your global one by then keeps both as they are.
+that only floating windows show (|rubric-special-buffers|), a window in which
+one of them was set to another value than your global one by then keeps both
+as they are.
 
 'conceallevel' 2 would also turn on the conceals of Neovim's own tree-sitter
 highlighting of Markdown, which hides the fence lines of code blocks,
@@ -382,10 +398,10 @@ renders itself (|rubric-inline|, |rubric-code|): the rest, such as HTML
 entities, shows as written, with its usual colors. That also
 avoids their cost on very large files, where Neovim works out which lines
 are concealed as it draws. Other buffers keep Neovim's conceals, and
-|:Rubric-disable| brings them back. So does a special buffer ('buftype'
-set) rendered because of its filetype, such as the floating window of LSP
-hover, whose text is written for those conceals; |:Rubric-enable| in such a
-buffer turns them off. rubric does not start tree-sitter
+|:Rubric-disable| brings them back. A special buffer that only floating
+windows show, such as that of an LSP hover, keeps them too
+(|rubric-special-buffers|); a normal window that shows it, or
+|:Rubric-enable| in it, turns them off. rubric does not start tree-sitter
 highlighting on a buffer that has none. A highlights query replaced with
 `vim.treesitter.query.set()` is not used in rendered buffers; query files
 on 'runtimepath' are.
@@ -621,12 +637,12 @@ a row on. A table stays as written when its header has `||` between two texts
 (`\|\|`) to keep them in their cell.
 
 Special buffers, lists and quotes ~
-Tables are not drawn in a special buffer ('buftype' set) that is rendered
-because of its filetype, such as the floating windows of LSP hover and of
-diagnostics: those keep Neovim's own conceals (|rubric-window-options|),
-which the cells are not measured with, and are as high as their lines, with
-no room for the border lines. |:Rubric-enable| in such a buffer draws its
-tables.
+Tables are not drawn in a special buffer that only floating windows show
+(|rubric-special-buffers|), such as those of LSP hover and of diagnostics:
+those keep Neovim's own conceals (|rubric-window-options|), which the cells
+are not measured with, and are as high as their lines, with no room for the
+border lines. In a normal window its tables are drawn, and |:Rubric-enable|
+in such a buffer draws them in a floating window too.
 
 Tables in block quotes and list items are drawn after the quote's bars and
 the item's indentation; the border lines above and below are indented as
@@ -1107,9 +1123,10 @@ because it is too wide.
 
                                                        *rubric-mermaid-limits*
 Other limits ~
-In a special buffer rendered because of its filetype (the floating window
-of an LSP hover, whose height was made for its lines) no diagram is drawn
-either, as no table is: the block stays a code block there.
+In a special buffer that only floating windows show (|rubric-special-buffers|),
+such as that of an LSP hover, whose height was made for its lines, no diagram
+is drawn either, as no table is: the block stays a code block there. In a
+normal window its diagrams are drawn.
 
 A diagram needs box-drawing characters and arrowheads that are one screen
 cell wide. Where they are two ('ambiwidth' set to "double", or a
