@@ -1,7 +1,8 @@
 -- Mermaid blocks in a buffer: the diagram in place of the block, the whole block as source under
 -- the cursor, the code block with a hint when the diagram cannot be drawn, the width rule and
 -- the options (lua/rubric/elements/mermaid.lua, and its part of lua/rubric/elements/code.lua,
--- lua/rubric/render.lua and lua/rubric/attach.lua). What stands between
+-- lua/rubric/render.lua and lua/rubric/attach.lua), and the scroll view of a diagram that does not
+-- fit (lua/rubric/scroll.lua; its specs with tables are in tests/test_scroll.lua). What stands between
 -- them and the package that draws has specs of its own (tests/test_mermaid_package.lua).
 
 local MiniTest = require("mini.test")
@@ -944,7 +945,7 @@ T["fallback"]["colors the source like any code block, and a diagram not"] = func
 end
 
 T["fallback"]["shows the reason without the regex syntax too"] = function()
-  setup({ code = { syntax_fallback = false } })
+  setup({ code = { syntax_fallback = false }, scroll = { enabled = false } })
   child.o.columns = 70
   open(FALLBACK, 1)
   eq(syntax(3), {})
@@ -1031,9 +1032,11 @@ T["fallback"]["logs the reason once for each text"] = function()
   })
 end
 
+-- With the scroll view off: what it does with these blocks is in "scroll view" below.
 T["width"] = MiniTest.new_set()
 
-T["width"]["leaves a diagram wider than the window a code block when lines wrap"] = function()
+T["width"]["leaves a diagram wider than the window a code block with the scroll view off"] = function()
+  setup({ scroll = { enabled = false } })
   local reasons = fresh_log()
   open(WIDE, 1)
   eq(child.wo.wrap, true)
@@ -1054,6 +1057,7 @@ T["width"]["draws it when lines do not wrap"] = function()
 end
 
 T["width"]["checks again when 'wrap' is set"] = function()
+  setup({ scroll = { enabled = false } })
   open(WIDE, 1)
   eq(diagram_at(2), nil)
   child.cmd("set nowrap")
@@ -1066,6 +1070,7 @@ T["width"]["checks again when 'wrap' is set"] = function()
 end
 
 T["width"]["checks again when the window is resized"] = function()
+  setup({ scroll = { enabled = false } })
   open(WIDE, 1)
   eq(diagram_at(2), nil)
   -- The diagram is 72 columns wide, and the fence its first row stands on 10.
@@ -1079,6 +1084,7 @@ T["width"]["checks again when the window is resized"] = function()
 end
 
 T["width"]["counts the hidden text of the lines the diagram stands on"] = function()
+  setup({ scroll = { enabled = false } })
   -- Neovim wraps a line by all of its text, the hidden part too: a row of the diagram that is
   -- too long with it would be followed by an empty screen line.
   buffer({ "Text", "", "```mermaid", "flowchart LR", "A[aaaaaaa] --> B[bbbbbbb] --> C[ccccccc]", "```", "", "After" })
@@ -1109,6 +1115,7 @@ T["width"]["counts the hidden text of the lines the diagram stands on"] = functi
 end
 
 T["width"]["counts the virtual text other elements put on the lines"] = function()
+  setup({ scroll = { enabled = false } })
   -- The bar of a quote is inline virtual text in place of the hidden `>`: Neovim lays the line
   -- out with both.
   buffer({ "Text", "", "> ```mermaid", "> flowchart LR", ">   A --> B", "> ```", "", "After" })
@@ -1136,6 +1143,7 @@ T["width"]["counts the virtual text other elements put on the lines"] = function
 end
 
 T["width"]["checks again when the columns beside the text change"] = function()
+  setup({ scroll = { enabled = false } })
   -- 13 columns of diagram, and 8 of `graph LR` on the line its first row stands on.
   child.o.columns = 26
   buffer({ "Text", "", "```mermaid", "graph LR", "A --> B", "```", "", "After" })
@@ -1169,6 +1177,7 @@ T["width"]["lays the diagram out again after setcellwidths()"] = function()
 end
 
 T["width"]["draws once for the options set at a time"] = function()
+  setup({ scroll = { enabled = false } })
   child.o.columns = 26
   buffer({ "Text", "", "```mermaid", "graph LR", "A --> B", "```", "", "After" })
   eq(#diagram_at(2), 3)
@@ -1197,6 +1206,7 @@ T["width"]["draws once for the options set at a time"] = function()
 end
 
 T["width"]["leaves a cell for the end of line that 'list' shows"] = function()
+  setup({ scroll = { enabled = false } })
   -- 13 columns of diagram, and 8 of `graph LR` on the line its first row stands on.
   child.o.columns = 21
   buffer({ "Text", "", "```mermaid", "graph LR", "A --> B", "```", "", "After" })
@@ -1424,7 +1434,8 @@ T["sequence diagram"]["shows the whole block as source with the cursor in it"] =
   expect_no_errors()
 end
 
-T["sequence diagram"]["stays a code block in a window too narrow for it that wraps its lines"] = function()
+T["sequence diagram"]["stays a code block in a window too narrow for it with the scroll view off"] = function()
+  setup({ scroll = { enabled = false } })
   local reasons = fresh_log()
   -- 50 columns for a diagram of 69.
   open(SEQUENCE, 1)
@@ -1686,7 +1697,8 @@ T["chart"]["is one drawing when two ranges of rows reach into its block"] = func
   expect_no_errors()
 end
 
-T["chart"]["stays a code block with the reason in a window too narrow for it"] = function()
+T["chart"]["stays a code block with the reason in a window too narrow for it with the scroll view off"] = function()
+  setup({ scroll = { enabled = false } })
   local reasons = fresh_log()
   local packet = { "```mermaid", "packet", '0-15: "Source"', '16-31: "Target"', "```" }
   child.o.columns = 47
@@ -1708,6 +1720,371 @@ T["chart"]["stays a code block with the reason in a window too narrow for it"] =
   child.o.columns = 48
   child.cmd("redraw")
   eq(width_at(0, 0), 33)
+  expect_no_errors()
+end
+
+-- A diagram that does not fit a window that wraps its lines, drawn by the scroll view.
+T["scroll view"] = MiniTest.new_set()
+
+-- 72 columns as drawn, in a window of 50: 22 to scroll by.
+local WIDE_SOURCE = {
+  "graph LR",
+  "  A[The first of three boxes] --> B[The second of them] --> C[The last one]",
+}
+local WIDE_LEFT = {
+  "┌──────────────────────────┐   ┌─────────────────…",
+  "│ The first of three boxes ├──►│ The second of th…",
+  "└──────────────────────────┘   └─────────────────…",
+  "◂━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━───────────────▸",
+}
+local WIDE_STEP = {
+  "…────────────────────┐   ┌────────────────────┐  …",
+  "…irst of three boxes ├──►│ The second of them ├──…",
+  "…────────────────────┘   └────────────────────┘  …",
+  "◂────━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━───────────▸",
+}
+local WIDE_RIGHT = {
+  "…────┐   ┌────────────────────┐   ┌──────────────┐",
+  "…xes ├──►│ The second of them ├──►│ The last one │",
+  "…────┘   └────────────────────┘   └──────────────┘",
+  "◂───────────────━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━▸",
+}
+
+-- One list of lines of the given lines and lists of lines.
+local function list(...)
+  local out = {}
+  for _, item in ipairs({ ... }) do
+    vim.list_extend(out, type(item) == "table" and item or { item })
+  end
+  return out
+end
+
+-- A Mermaid block with `source`, each line after `rest`, the first one after `first`.
+local function fenced(source, first, rest)
+  local out = { (first or "") .. "```mermaid" }
+  for _, line in ipairs(source) do
+    out[#out + 1] = (rest or "") .. line
+  end
+  out[#out + 1] = (rest or "") .. "```"
+  return out
+end
+
+-- The rows of the screen up to the last one with text, without their trailing spaces and the lines
+-- after the buffer.
+local function screen()
+  child.cmd("redraw")
+  local rows = {}
+  for index, row in ipairs(vim.split(helpers.screen_text(child), "\n")) do
+    row = row:gsub("%s+$", "")
+    if index > child.o.lines - 2 or row == "~" then
+      break
+    end
+    rows[index] = row
+  end
+  while rows[#rows] == "" do
+    rows[#rows] = nil
+  end
+  return rows
+end
+
+T["scroll view"]["draws a flowchart wider than the window cut to it, with a scroll bar"] = function()
+  open(WIDE, 1)
+  helpers.expect_screenshot(child)
+  child.cmd("Rubric scroll right")
+  helpers.expect_screenshot(child)
+  child.cmd("Rubric scroll right 9")
+  helpers.expect_screenshot(child)
+  expect_no_errors()
+end
+
+T["scroll view"]["scrolls the diagram up to its last column and back, from the text near it"] = function()
+  buffer(list("Text", fenced(WIDE_SOURCE), "After"))
+  eq(screen(), list("Text", WIDE_LEFT, "After"))
+  child.cmd("Rubric scroll right")
+  eq(screen(), list("Text", WIDE_STEP, "After"))
+  child.cmd("normal! G")
+  child.cmd("Rubric scroll right 3")
+  eq(screen(), list("Text", WIDE_RIGHT, "After"))
+  child.cmd("Rubric scroll right")
+  eq(screen(), list("Text", WIDE_RIGHT, "After"))
+  child.cmd("Rubric scroll left 9")
+  eq(screen(), list("Text", WIDE_LEFT, "After"))
+  expect_no_errors()
+end
+
+T["scroll view"]["scrolls the one of a table and a diagram that is nearest to the cursor"] = function()
+  child.o.lines = 20
+  local header = "| Column one | Column two | Column three | Four |"
+  buffer(
+    list(
+      "Text",
+      "",
+      header,
+      "|---|---|---|---|",
+      "| some longer text | more text here | and more | end |",
+      "",
+      fenced(WIDE_SOURCE),
+      "After"
+    )
+  )
+  local left, right =
+    "│ Column one       │ Column two     │ Column thre…",
+    "…ne       │ Column two     │ Column three │ Four │"
+  local function shown()
+    local rows = screen()
+    return { rows[4], rows[11] }
+  end
+  eq(shown(), { left, WIDE_LEFT[2] })
+  child.cmd("Rubric scroll right 9")
+  eq(shown(), { right, WIDE_LEFT[2] })
+  child.cmd("normal! G")
+  child.cmd("Rubric scroll right")
+  eq(shown(), { right, WIDE_STEP[2] })
+  child.cmd("normal! gg")
+  child.cmd("Rubric scroll left 9")
+  eq(shown(), { left, WIDE_STEP[2] })
+  expect_no_errors()
+end
+
+T["scroll view"]["shows the whole source with the cursor in the block, and is back at its position after"] = function()
+  buffer(list("Text", fenced(WIDE_SOURCE), "After"))
+  child.cmd("Rubric scroll right")
+  local source =
+    { "Text", "```mermaid", "graph LR", (WIDE_SOURCE[2]:sub(1, 49)), WIDE_SOURCE[2]:sub(51), "```", "After" }
+  for line = 2, 5 do
+    child.cmd("normal! " .. line .. "G")
+    eq({ line, screen() }, { line, source })
+    -- Nothing is there to scroll.
+    child.cmd("Rubric scroll right")
+    eq({ line, #helpers.notifications(child) }, { line, line - 1 })
+  end
+  child.cmd("normal! G")
+  eq(screen(), list("Text", WIDE_STEP, "After"))
+  child.cmd("normal! k")
+  eq(screen(), source)
+  child.cmd("normal! gg")
+  eq(screen(), list("Text", WIDE_STEP, "After"))
+end
+
+T["scroll view"]["keeps its position when the block is edited or all lines are replaced under the cursor"] = function()
+  child.o.lines = 20
+  local other = { "graph LR", "  X[The first of the other boxes] --> Y[The second of them] --> Z[The last one]" }
+  local lines = list("Text", fenced(WIDE_SOURCE), "Between", fenced(other), "After")
+  buffer(lines)
+  child.cmd("normal! G")
+  child.cmd("Rubric scroll right 2")
+  child.cmd("normal! gg")
+  child.cmd("Rubric scroll right")
+  local before = screen()
+  eq(vim.list_slice(before, 2, 5), WIDE_STEP)
+  -- As a formatter does, with the cursor in the first block.
+  child.cmd("normal! 3G")
+  child.cmd("%!cat")
+  child.cmd("normal! gg")
+  eq(screen(), before)
+  child.cmd("normal! 3G")
+  child.api.nvim_buf_set_lines(0, 0, -1, false, list("New", lines))
+  child.cmd("redraw")
+  child.cmd("normal! gg")
+  eq(screen(), list("New", before))
+  -- An edit in the block.
+  child.cmd("normal! 5G")
+  child.cmd("s/first/other/")
+  child.cmd("normal! gg")
+  eq(screen()[4], (WIDE_STEP[2]:gsub("irst", "ther")))
+end
+
+T["scroll view"]["draws a diagram that fits in full, without a bar, when its source lines are long"] = function()
+  local text = "%% " .. ("a comment "):rep(8)
+  local source = { "graph LR", text, "A[one] --> B[two] --> C[three]", text }
+  local drawing = {
+    "┌─────┐   ┌─────┐   ┌───────┐",
+    "│ one ├──►│ two ├──►│ three │",
+    "└─────┘   └─────┘   └───────┘",
+  }
+  child.o.columns = 35
+  buffer(list("Text", fenced(source), "After"))
+  eq(screen(), list("Text", drawing, "After"))
+  child.cmd("Rubric scroll right")
+  eq(helpers.notifications(child)[1].msg, "[rubric] scroll: nothing wider than the window is in sight")
+  -- One column less than it needs.
+  child.o.columns = 28
+  eq(screen()[3], "│ one ├──►│ two ├──►│ three…")
+  child.o.columns = 29
+  eq(screen(), list("Text", drawing, "After"))
+end
+
+T["scroll view"]["keeps the bullet, the indentation and the quote bars in place"] = function()
+  for _, case in ipairs({
+    { first = "- ", rest = "  ", shown = "• ", shown_rest = "  " },
+    { first = "> ", rest = "> ", shown = "┃ ", shown_rest = "┃ " },
+    { first = "> - ", rest = ">   ", shown = "┃ • ", shown_rest = "┃   " },
+    { first = "> > ", rest = "> > ", shown = "┃ ┃ ", shown_rest = "┃ ┃ " },
+  }) do
+    child.setup()
+    child.o.columns = 50 + #case.first
+    buffer(list("Text", "", fenced(WIDE_SOURCE, case.first, case.rest), "", "After"))
+    local function expect(rows)
+      local drawn = {}
+      for index, row in ipairs(rows) do
+        drawn[index] = (index == 1 and case.shown or case.shown_rest) .. row
+      end
+      eq({ case.first, screen() }, { case.first, list("Text", "", drawn, "", "After") })
+    end
+    expect(WIDE_LEFT)
+    child.cmd("Rubric scroll right")
+    expect(WIDE_STEP)
+    child.cmd("Rubric scroll right 9")
+    expect(WIDE_RIGHT)
+    expect_no_errors()
+  end
+end
+
+T["scroll view"]["draws a chart as wide as the window when its source leaves it too little room"] = function()
+  local reasons = fresh_log()
+  local packet = { "packet", '0-15: "Source"', '16-31: "Target"' }
+  local hint = "mermaid: too large to draw (32 bits in a row need a width of 33)"
+  child.o.columns = 47
+  buffer(list("Text", fenced(packet), "After"))
+  eq(screen(), {
+    "Text",
+    " 0            15 16           31",
+    "┌───────────────┬───────────────┐",
+    "│    Source     │    Target     │",
+    "└───────────────┴───────────────┘",
+    "After",
+  })
+  -- It is drawn: no reason is logged.
+  eq(reasons(), {})
+  child.o.columns = 33
+  eq(#screen(), 6)
+  -- Too narrow for it as well.
+  child.o.columns = 32
+  child.cmd("redraw")
+  eq(parts(1).inline.chunks, { { hint, HINT_HL } })
+  eq(parts(2), { band = BAND })
+  eq(reasons(), { hint })
+  expect_no_errors()
+end
+
+T["scroll view"]["asks for a chart of 80 columns at most"] = function()
+  child.o.columns = 120
+  buffer(list("Text", fenced({ "packet", ('0-31: "%s"'):format(("long "):rep(20)) }), "After"))
+  eq(vim.api.nvim_strwidth(screen()[3]) <= 80, true)
+  eq(vim.api.nvim_strwidth(screen()[3]) > 33, true)
+  expect_no_errors()
+end
+
+T["scroll view"]["leaves a block that cannot be drawn a code block with its reason"] = function()
+  local reasons = fresh_log()
+  local hint = "mermaid: line 2: invisible links are not supported yet"
+  buffer(list("Text", fenced({ "graph LR", "A ~~~ B", "%% " .. ("long "):rep(20) }), "After"))
+  eq(parts(1).inline.chunks, { { hint, HINT_HL } })
+  eq(parts(2), { band = BAND })
+  eq(reasons(), { hint })
+end
+
+T["scroll view"]["changes nothing where lines do not wrap"] = function()
+  child.o.wrap = false
+  open(WIDE, 1)
+  eq(#diagram_at(2), 3)
+  child.cmd("Rubric scroll right")
+  eq(helpers.notifications(child)[1].msg, "[rubric] scroll: nothing wider than the window is in sight")
+end
+
+T["scroll view"]["leaves a code block in a window that cannot show it"] = function()
+  child.o.columns = 14
+  buffer(list("Text", fenced(WIDE_SOURCE, "> - ", ">   "), "", "After"))
+  eq(parts(1).hidden_line, true)
+  child.o.columns = 13
+  child.cmd("redraw")
+  eq(parts(1).hidden_line, nil)
+  eq(parts(1).band ~= nil, true)
+  child.o.columns = 50
+  child.cmd("redraw")
+  eq(parts(1).hidden_line, true)
+  child.cmd("2,5fold")
+  helpers.wait(child, "vim.fn.foldclosed(2) == 2")
+  child.cmd("redraw")
+  helpers.wait(child, "vim.fn.screenstring(2, 1) == '+'")
+  child.cmd("normal! zR")
+  child.cmd("redraw")
+  helpers.wait(child, "vim.fn.screenstring(5, 5) == '◂'")
+  expect_no_errors()
+end
+
+T["scroll view"]["draws a diagram that is the whole buffer, also when another window is the current one"] = function()
+  child.o.lines = 24
+  buffer(fenced(WIDE_SOURCE))
+  child.cmd("new")
+  child.cmd("redraw")
+  local rows = vim.split(helpers.screen_text(child), "\n")
+  local at = child.fn.win_screenpos(2)[1]
+  for index, row in ipairs(WIDE_LEFT) do
+    eq(vim.trim(rows[at + index - 1]), row)
+  end
+  child.cmd("wincmd j")
+  eq(vim.split(helpers.screen_text(child), "\n")[at]:match("^```mermaid") ~= nil, true)
+  expect_no_errors()
+end
+
+T["scroll view"]["is not opened by the cursor of a window that is not the current one"] = function()
+  child.o.lines = 30
+  buffer(list("Text", fenced(WIDE_SOURCE), "After"))
+  child.cmd("split")
+  child.cmd("normal! 4G")
+  child.cmd("wincmd j")
+  child.cmd("redraw")
+  local rows = vim.split(helpers.screen_text(child), "\n")
+  eq(vim.trim(rows[3]), WIDE_LEFT[2])
+  eq(vim.trim(rows[child.fn.win_screenpos(0)[1] + 2]), WIDE_LEFT[2])
+  expect_no_errors()
+end
+
+T["scroll view"]["scrolls line by line past a diagram taller than the window"] = function()
+  local text = " with a very long text that is wider than the window"
+  local source = { "graph TD" }
+  for index = 1, 8 do
+    source[#source + 1] = ("A%d[Box %d%s] --> A%d"):format(index, index, text, index + 1)
+  end
+  local after = {}
+  for index = 1, 20 do
+    after[index] = "after " .. index
+  end
+  child.o.lines = 14
+  buffer(list("Text", "Before", fenced(source), after))
+  child.type_keys("G")
+  child.type_keys("10<C-y>")
+  -- Up to the first line after the diagram, then through its last lines.
+  local rows = screen()
+  for _ = 1, 8 do
+    child.type_keys("<C-y>")
+    local up = screen()
+    eq(vim.list_slice(up, 2), vim.list_slice(rows, 1, #rows - 1))
+    rows = up
+  end
+  for _ = 1, 8 do
+    child.type_keys("<C-e>")
+    local down = screen()
+    eq(vim.list_slice(down, 1, #down - 1), vim.list_slice(rows, 2))
+    rows = down
+  end
+  expect_no_errors()
+end
+
+T["scroll view"]["does not keep ':Rubric mermaid' from opening the diagram"] = function()
+  buffer(list("Text", fenced(WIDE_SOURCE), "After"))
+  child.cmd("Rubric scroll right")
+  child.cmd("normal! 4G")
+  child.cmd("Rubric mermaid")
+  eq(child.api.nvim_win_get_config(0).relative, "editor")
+  eq(
+    child.api.nvim_buf_get_lines(0, 1, 2, false)[1],
+    "│ The first of three boxes ├──►│ The second of them ├──►│ The last one │"
+  )
+  child.type_keys("q")
+  child.cmd("normal! gg")
+  eq(screen(), list("Text", WIDE_STEP, "After"))
   expect_no_errors()
 end
 

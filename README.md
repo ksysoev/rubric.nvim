@@ -46,7 +46,7 @@ ER diagrams, gantt and pie charts, mindmaps, git graphs and
 [mermaid-text.lua](https://github.com/ksysoev/mermaid-text.lua) draws them, in pure Lua: no external tool and no image
 protocol.
 With the cursor in the block you see its source, and `:Rubric mermaid` opens the diagram in a window of its own, to
-scroll, search and yank.
+scroll, search and yank. A diagram wider than the window is cut to it, with a scroll bar under it, like a wide table.
 [More in the manual](https://ksysoev.github.io/rubric.nvim/mermaid.html#rubric-mermaid)
 
 <details><summary>Watch the demo</summary>

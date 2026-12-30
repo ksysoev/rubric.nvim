@@ -38,6 +38,8 @@ M.ns = vim.api.nvim_create_namespace("rubric.scroll")
 ---@field lines rubric.scroll.Line[] from top to bottom; the same table as long as they are the same
 ---@field total integer screen columns of the drawing, without what stands before it
 ---@field width integer screen columns there are for it: less than `total`, and it is cut
+---@field whole boolean|nil its lines show all rows together, none of them a row of its own (a diagram): no row shows its text among them
+---@field title string|nil the text it is known by when its lines are replaced; nil: that of its first row
 
 ---Some of the virtual lines that show a block.
 ---@class rubric.scroll.Spot
@@ -58,7 +60,7 @@ M.ns = vim.api.nvim_create_namespace("rubric.scroll")
 ---@class rubric.scroll.Kept
 ---@field offsets table<integer, integer> by anchor: how far the block was scrolled, which may be more than it can be now
 ---@field drawn rubric.scroll.Drawn[] from top to bottom
----@field titles table<integer, string> by anchor: the text of the block's first row
+---@field titles table<integer, string> by anchor: the block's title
 ---@field asked rubric.scroll.Asked[] what the last draw asked can_show()
 
 ---An answer of can_show().
@@ -204,17 +206,18 @@ local function lost_anchor(buf, title)
   return found
 end
 
----The anchor of a block: the one that starts in its rows, moved to where the block is now, else that of
----the same block before its lines were replaced, or a new one. Of several (two blocks that became one) the first is taken and the others are dropped.
+---The anchor of a block: the one that starts in its rows, else that of the same block before its lines
+---were replaced, or nil. Of several (two blocks that became one) the first is taken and the others are
+---dropped.
 ---@param buf integer
----@param block rubric.scroll.Block
----@return integer
-local function anchor_of(buf, block)
+---@param first integer the rows of the block
+---@param last integer
+---@param title string
+---@return integer|nil
+local function find_anchor(buf, first, last, title)
   ---@type integer|nil
   local anchor
-  for _, mark in
-    ipairs(vim.api.nvim_buf_get_extmarks(buf, M.ns, { block.first, 0 }, { block.last, -1 }, { details = true }))
-  do
+  for _, mark in ipairs(vim.api.nvim_buf_get_extmarks(buf, M.ns, { first, 0 }, { last, -1 }, { details = true })) do
     local valid = not is_deleted({ mark[2], mark[3], mark[4] })
     if valid and anchor then
       vim.api.nvim_buf_del_extmark(buf, M.ns, mark[1])
@@ -223,16 +226,53 @@ local function anchor_of(buf, block)
       anchor = mark[1]
     end
   end
-  -- Its spaces change when a table is aligned.
-  local title = (vim.api.nvim_buf_get_lines(buf, block.first, block.first + 1, false)[1] or ""):gsub("%s+", " ")
-  anchor = vim.api.nvim_buf_set_extmark(buf, M.ns, block.first, 0, {
-    id = anchor or lost_anchor(buf, title),
-    end_row = block.last,
-    end_col = #(vim.api.nvim_buf_get_lines(buf, block.last, block.last + 1, false)[1] or ""),
+  return anchor or lost_anchor(buf, title)
+end
+
+---Put an anchor on the rows of its block.
+---@param buf integer
+---@param anchor integer|nil nil: a new one
+---@param first integer
+---@param last integer
+---@param title string
+---@return integer anchor
+local function set_anchor(buf, anchor, first, last, title)
+  anchor = vim.api.nvim_buf_set_extmark(buf, M.ns, first, 0, {
+    id = anchor,
+    end_row = last,
+    end_col = #(vim.api.nvim_buf_get_lines(buf, last, last + 1, false)[1] or ""),
     strict = false,
   })
   kept_of(buf).titles[anchor] = title
   return anchor
+end
+
+---The anchor of a block, on its rows as they are now.
+---@param buf integer
+---@param block rubric.scroll.Block
+---@return integer
+local function anchor_of(buf, block)
+  local title = block.title or vim.api.nvim_buf_get_lines(buf, block.first, block.first + 1, false)[1] or ""
+  -- Its spaces change when a table is aligned.
+  title = title:gsub("%s+", " ")
+  return set_anchor(buf, find_anchor(buf, block.first, block.last, title), block.first, block.last, title)
+end
+
+---Keep how far a block is scrolled that shows its text in this draw, all of its rows, also when its lines
+---are replaced meanwhile. For one that is not scrolled this does nothing.
+---@param buf integer
+---@param first integer
+---@param last integer
+---@param title string the block's `title`
+function M.keep(buf, first, last, title)
+  if not kept[buf] or not next(kept[buf].titles) then
+    return
+  end
+  title = title:gsub("%s+", " ")
+  local anchor = find_anchor(buf, first, last, title)
+  if anchor then
+    set_anchor(buf, anchor, first, last, title)
+  end
 end
 
 ---The lines of blocks as they were last cut: a draw for a move of the cursor cuts none again.
@@ -332,13 +372,28 @@ end
 ---@param blocks rubric.scroll.Group
 ---@return integer
 local function row_to_keep(buf, blocks)
+  local kept_row = blocks.first
   for _, win in ipairs(vim.fn.win_findbuf(buf)) do
     local row = vim.api.nvim_win_get_cursor(win)[1] - 1
     if row >= blocks.first and row <= blocks.last then
-      return row
+      kept_row = row
+      break
     end
   end
-  return blocks.first
+  for _, block in ipairs(blocks.blocks) do
+    if block.whole and kept_row >= block.first and kept_row <= block.last then
+      -- A line of the drawing covers it: the shortest one takes a single screen line.
+      ---@type integer|nil
+      local shortest
+      for index, line in ipairs(vim.api.nvim_buf_get_lines(buf, block.first, block.last + 1, false)) do
+        local length = vim.api.nvim_strwidth(line)
+        if not shortest or length < shortest then
+          kept_row, shortest = block.first + index - 1, length
+        end
+      end
+    end
+  end
+  return kept_row
 end
 
 ---Virtual lines for one place.
@@ -391,6 +446,7 @@ end
 ---@field blocks { rows: rubric.cut.Chunk[][], before: integer, drawn: rubric.scroll.Drawn|nil }[] with the lines of the group before each
 ---@field count integer
 ---@field line_of table<integer, integer> the line of each row, 0-based
+---@field whole table<integer, true> the rows of blocks that are `whole`
 
 ---@param buf integer
 ---@param blocks rubric.scroll.Group
@@ -398,7 +454,7 @@ end
 local function content_of(buf, blocks)
   local of_buf = kept_of(buf)
   ---@type rubric.scroll.Content
-  local content = { blocks = {}, count = 0, line_of = {} }
+  local content = { blocks = {}, count = 0, line_of = {}, whole = {} }
   for _, block in ipairs(blocks.blocks) do
     local furthest, offset = block.total - block.width, 0
     ---@type rubric.scroll.Drawn|nil
@@ -414,6 +470,14 @@ local function content_of(buf, blocks)
     for index, line in ipairs(block.lines) do
       if line.row then
         content.line_of[line.row] = content.count + index - 1
+      end
+    end
+    if block.whole then
+      local height = block.last - block.first + 1
+      for index = 0, height - 1 do
+        local row = block.first + index
+        content.line_of[row] = content.count + math.floor(index * #rows / height)
+        content.whole[row] = true
       end
     end
     content.count = content.count + #rows
@@ -441,6 +505,20 @@ local function lines_between(content, from, to)
   return lines
 end
 
+---Show `chunks`, a line of a drawing, in place of the text of `row`.
+---@param buf integer
+---@param ns integer
+---@param row integer
+---@param chunks rubric.cut.Chunk[]
+local function cover(buf, ns, row, chunks)
+  local length = #(vim.api.nvim_buf_get_lines(buf, row, row + 1, false)[1] or "")
+  if length > 0 then
+    vim.api.nvim_buf_set_extmark(buf, ns, row, 0, { end_col = length, conceal = "" })
+  end
+  -- At a window column: over what other elements put on the row, such as the bars of a quote.
+  vim.api.nvim_buf_set_extmark(buf, ns, row, 0, { virt_text = chunks, virt_text_win_col = 0 })
+end
+
 ---Show a group of blocks: hide their rows and hang their lines on the visible rows around.
 ---@param buf integer
 ---@param ns integer
@@ -453,6 +531,9 @@ local function place_group(buf, ns, blocks, reveal)
   local placed =
     { first = blocks.first, last = blocks.last, count = content.count, line_of = content.line_of, hosts = {} }
   local shown = require("rubric.topline").rows_to_show(buf, placed)
+  for row in pairs(content.whole) do
+    shown[row] = nil
+  end
   if reveal and reveal >= blocks.first and reveal <= blocks.last then
     shown[reveal] = true
   end
@@ -465,6 +546,9 @@ local function place_group(buf, ns, blocks, reveal)
   for row = blocks.first, blocks.last do
     if not shown[row] then
       vim.api.nvim_buf_set_extmark(buf, ns, row, 0, { conceal_lines = "" })
+    elseif content.whole[row] then
+      local line = content.line_of[row]
+      cover(buf, ns, row, lines_between(content, line, line + 1).rows[1])
     end
   end
   -- The lines above each visible row, from the one after the last visible row on.

@@ -157,15 +157,16 @@ end
 
 ---Draw a Mermaid diagram as text. The result is cached by `text`, and by `width` too for a chart, a board
 ---or another type that fills a width: the others are drawn once for all widths. The reason a text cannot
----be drawn is logged once per text. The cache is dropped when the widths of characters change
+---be drawn is logged once per text, unless `quiet`. The cache is dropped when the widths of characters change
 ---('ambiwidth', 'emoji', setcellwidths()): a drawing is laid out by them. No diagram is drawn while the
 ---box-drawing characters are not one screen cell wide, nor without the package: each of these reasons is
 ---logged once, not for every text.
 ---@param text string the diagram's source, its lines joined by "\n"
 ---@param width integer the screen columns a type that fills a width may take, at least 1
+---@param quiet? boolean log no reason: another width may be tried next
 ---@return mermaid_text.Diagram|nil diagram the same table for the same text and width, while it is cached
 ---@return string|nil err a short reason when there is no diagram
-function M.render(text, width)
+function M.render(text, width, quiet)
   local renderer, load_error = load_package()
   if not renderer then
     return nil, load_error
@@ -178,7 +179,7 @@ function M.render(text, width)
   ---@type rubric.mermaid.Drawings|nil
   local drawings = cache[text]
   local entry = drawings and (drawings.every or drawings.by_width[width])
-  if entry then
+  if drawings and entry then
     stats.hits = stats.hits + 1
   else
     stats.misses = stats.misses + 1
@@ -196,10 +197,10 @@ function M.render(text, width)
       drawings.by_width[width] = entry
     end
     cached = cached + 1
-    if entry.err and not drawings.logged[entry.err.message] then
-      drawings.logged[entry.err.message] = true
-      log_error(entry.err)
-    end
+  end
+  if entry.err and not quiet and not drawings.logged[entry.err.message] then
+    drawings.logged[entry.err.message] = true
+    log_error(entry.err)
   end
   return entry.diagram, entry.err and entry.err.message
 end

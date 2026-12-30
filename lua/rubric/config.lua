@@ -128,7 +128,7 @@ local M = {}
 ---@field header_highlight string highlight group of the header cells' text
 
 ---@class rubric.config.Scroll
----@field enabled boolean draw a table that does not fit a window that wraps its lines cut to it, with a scroll bar
+---@field enabled boolean draw a table or a Mermaid diagram that does not fit a window that wraps its lines, cut to it with a scroll bar when it is wider
 ---@field bar_highlight string highlight group of the bar, its arrows and the `…` at a cut edge
 ---@field thumb_highlight string highlight group of the bar's thumb
 
