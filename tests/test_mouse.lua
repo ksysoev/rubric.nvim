@@ -296,6 +296,44 @@ T["wheel"]["goes by the lines on the screen, whatever takes some"] = function()
   expect_no_errors()
 end
 
+T["wheel"]["scrolls a table that ends the buffer in a window that starts with it"] = function()
+  child.o.lines = 16
+  open_lines(list("one", "", "two", "", "three", "", WIDE))
+  child.type_keys("G")
+  child.cmd("new")
+  settle()
+  local win = child.fn.win_getid(2)
+  local view = child.lua("return vim.api.nvim_win_call(..., vim.fn.winsaveview)", { win })
+  -- The row its lines hang below, the sixth, is above the window.
+  eq({ view.topline > 6, view.topfill }, { true, 6 })
+  local buf, before = child.api.nvim_win_get_buf(win), place()
+  local bar = bars()[1]
+  for row = bar - 5, bar do
+    mouse("wheel", "right", row, 9)
+    eq({ row, offsets(buf) }, { row, { 6 } })
+    mouse("wheel", "left", row, 9)
+    eq({ row, offsets(buf) }, { row, { 0 } })
+  end
+  click(bar, 50)
+  eq(offsets(buf), { 6 })
+  eq(place(), before)
+  expect_no_errors()
+end
+
+T["wheel"]["goes by the screen when 'smoothscroll' left columns to skip in a row without them"] = function()
+  child.o.lines = 24
+  open_lines(list(("a"):rep(120), "", WIDE, "", "after", vim.split(("x\n"):rep(30), "\n")), 8)
+  child.wo.smoothscroll = true
+  child.fn.winrestview({ topline = 2, skipcol = 50 })
+  settle()
+  local bar = bars()[1]
+  click(bar, 50)
+  eq({ child.fn.winsaveview().skipcol, offsets() }, { 50, { 6 } })
+  mouse("wheel", "left", bar + 1, 9)
+  eq(offsets(), { 6 })
+  expect_no_errors()
+end
+
 T["scroll bar"] = MiniTest.new_set()
 
 T["scroll bar"]["scrolls by 6 columns with a click on an arrow, also a double one"] = function()

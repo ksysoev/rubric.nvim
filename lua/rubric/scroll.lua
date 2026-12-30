@@ -781,13 +781,15 @@ end
 ---@return rubric.scroll.Screen
 local function screen_of(win)
   local view = vim.api.nvim_win_call(win, vim.fn.winsaveview)
-  return {
-    win = win,
-    buf = vim.api.nvim_win_get_buf(win),
-    top = view.topline - 1,
-    fill = view.topfill,
-    skipped = view.skipcol,
-  }
+  local top, skipped = view.topline - 1, view.skipcol
+  if skipped > 0 then
+    local rest = vim.api.nvim_win_text_height(win, { start_row = top, start_vcol = skipped, end_row = top })
+    if rest.all - rest.fill < 1 then
+      -- Left from another row: Neovim shows all of one that is shorter.
+      skipped = 0
+    end
+  end
+  return { win = win, buf = vim.api.nvim_win_get_buf(win), top = top, fill = view.topfill, skipped = skipped }
 end
 
 ---The screen line of the text of `row`, which is not above the row at the top.
@@ -812,13 +814,15 @@ local function height_of(screen, row)
   return height.all - height.fill
 end
 
----The virtual lines that other marks on `row` put between the lines of `mark` and the row's text.
+---The virtual lines that other marks on `row` put before and after those of `mark`, on the same side of
+---the row.
 ---@param buf integer
 ---@param row integer
 ---@param mark integer an extmark of rubric's namespace
 ---@param above boolean its lines are above the row
----@return integer
-local function lines_between_text(buf, row, mark, above)
+---@return integer before
+---@return integer after
+local function lines_around(buf, row, mark, above)
   local ns = require("rubric.render").ns
   local before, after, passed = 0, 0, false
   -- In the order Neovim shows their lines in.
@@ -834,7 +838,7 @@ local function lines_between_text(buf, row, mark, above)
       end
     end
   end
-  return above and after or before
+  return before, after
 end
 
 ---The screen line of the first of the virtual lines `spot` is among, or nil when they are above the top.
@@ -843,14 +847,17 @@ end
 ---@return integer|nil
 local function start_of(screen, spot)
   local row = vim.api.nvim_buf_get_extmark_by_id(screen.buf, require("rubric.render").ns, spot.mark, {})[1]
-  if not row or row < screen.top then
+  if not row or spot.above and row < screen.top then
     return nil
   end
-  local between = lines_between_text(screen.buf, row, spot.mark, spot.above)
+  local before, after = lines_around(screen.buf, row, spot.mark, spot.above)
   if spot.above then
-    return line_of(screen, row) - between - spot.count
+    return line_of(screen, row) - after - spot.count
+  elseif row < screen.top then
+    -- The rows after it are hidden, and the window starts at one of them: with the last of these lines.
+    return screen.fill - after - spot.count
   end
-  return line_of(screen, row) + height_of(screen, row) + between
+  return line_of(screen, row) + height_of(screen, row) + before
 end
 
 ---Whether a line of a block shows in `win`.
