@@ -36,6 +36,7 @@ local M = {}
 ---@field group rubric.topline.Group|nil the one at its top
 ---@field line integer|nil the line of the group at its top
 ---@field mark integer|nil the extmark on the row of that line, or of the next one that has a row
+---@field view_after { topline: integer, topfill: integer }|nil where it is to start after the next draw, when that is in no group
 ---@field away true|nil its tab page is not the current one
 ---@field delta integer|nil from the line of that row to the line at the top
 
@@ -211,67 +212,6 @@ local function lines_after(win, after, row)
   return vim.api.nvim_win_text_height(win, { start_row = after, start_vcol = 0, end_row = row }).all
 end
 
----Move the cursor of `win` into the lines in sight when `line` is the one at its top, as Neovim does
----when it scrolls a window.
----@param win integer
----@param group rubric.topline.Group
----@param line integer
----@param cursor integer the row it was on: Neovim may have moved it past lines it does not count
-local function drag_cursor(win, group, line, cursor)
-  local function move_to(row)
-    if vim.api.nvim_win_get_cursor(win)[1] ~= row + 1 then
-      vim.api.nvim_win_call(win, function()
-        vim.fn.winrestview({ lnum = row + 1 })
-      end)
-    end
-  end
-  local height, after = height_of(win), row_after(group)
-  local margin = margin_of(win, has(group, cursor) and text_lines(win, cursor) or 1)
-  local below = group.count - line
-  local target
-  if cursor > group.last and after then
-    if below + lines_after(win, after, cursor) <= height then
-      move_to(cursor)
-      return
-    end
-    local row = after
-    while row < cursor and below + lines_after(win, after, row + 1) <= height do
-      row = row + 1
-    end
-    target = below + lines_after(win, after, row) <= height and row or nil
-  elseif has(group, cursor) then
-    local at = group.line_of[cursor]
-    if at >= line + margin and at + text_lines(win, cursor) <= line + height - margin then
-      move_to(cursor)
-      return
-    end
-  end
-  if not target then
-    local up = cursor < group.first or has(group, cursor) and group.line_of[cursor] < line + margin
-    if up then
-      -- The first row in sight.
-      for row = group.first, group.last do
-        if group.line_of[row] >= line + margin then
-          target = row
-          break
-        end
-      end
-      target = target or after or group.last
-    else
-      -- The last one.
-      for row = group.last, group.first, -1 do
-        local at = group.line_of[row]
-        if at <= line or at + text_lines(win, row) <= line + height - margin then
-          target = row
-          break
-        end
-      end
-      target = target or group.first
-    end
-  end
-  move_to(target)
-end
-
 ---The last row of `group` that is at `line` or before it.
 ---@param group rubric.topline.Group
 ---@param line integer
@@ -391,35 +331,302 @@ local function note(win, buf, view, group, line)
   states[win] = state
 end
 
----The line at the top of `win` when a key scrolled it by `steps`: the group it is in, and which one, or
----nil when it is not in a group.
+---A place between two screen lines: before a line of a group, or before a row, or one of the virtual
+---lines above it that are of no group.
+---@class rubric.topline.Place
+---@field group rubric.topline.Group|nil
+---@field line integer|nil
+---@field row integer|nil
+---@field fill integer|nil the virtual lines above the row that come after the place
+
+---Goes through the lines of `win` one by one, those of groups included. Only while `win` is the current
+---window (nvim_win_call()).
+---@class rubric.topline.Walker
+---@field win integer
+---@field groups rubric.topline.Group[]
+---@field count integer the lines of the buffer
+local Walker = {}
+Walker.__index = Walker
+
+---The screen lines the text of a row takes that is in no group, and the virtual lines above it that are
+---of no group.
+---@param row integer
+---@return integer text
+---@return integer fill
+function Walker:height(row)
+  local height = vim.api.nvim_win_text_height(self.win, { start_row = row, end_row = row })
+  local fill = height.fill
+  for _, group in ipairs(self.groups) do
+    if row_after(group) == row then
+      fill = fill - group.hosts[#group.hosts].count
+    end
+  end
+  return height.all - height.fill, math.max(fill, 0)
+end
+
+---@param row integer
+---@return rubric.topline.Group|nil
+function Walker:group_of(row)
+  for _, group in ipairs(self.groups) do
+    if has(group, row) then
+      return group
+    end
+  end
+  return nil
+end
+
+---The next row from `row` on in the direction `step` that is in a group or visible.
+---@param row integer
+---@param step 1|-1
+---@return integer|nil
+function Walker:next_row(row, step)
+  row = row + step
+  while row >= 0 and row < self.count do
+    if self:group_of(row) then
+      return row
+    end
+    local fold = vim.fn.foldclosed(row + 1)
+    if fold ~= -1 and fold ~= row + 1 then
+      row = step > 0 and vim.fn.foldclosedend(row + 1) or fold - 1
+    elseif self:height(row) > 0 then
+      return row
+    else
+      row = row + step
+    end
+  end
+  return nil
+end
+
+---The place one line further down, and the screen lines on the way.
+---@param place rubric.topline.Place
+---@return rubric.topline.Place|nil
+---@return integer|nil
+function Walker:down(place)
+  local group = place.group
+  if group then
+    local after = row_after(group)
+    -- At the end of the buffer a window can start at a row, not at the lines below the last one.
+    local count = after and group.count or group.line_of[group.last] + 1
+    if place.line + 1 < count then
+      return { group = group, line = place.line + 1 }, 1
+    elseif after then
+      return { row = after, fill = select(2, self:height(after)) }, 1
+    end
+    return nil, nil
+  elseif place.fill > 0 then
+    return { row = place.row, fill = place.fill - 1 }, 1
+  end
+  local text, row = self:height(place.row), self:next_row(place.row, 1)
+  if not row then
+    return nil, nil
+  end
+  local below = self:group_of(row)
+  if below then
+    return { group = below, line = 0 }, text
+  end
+  return { row = row, fill = select(2, self:height(row)) }, text
+end
+
+---The place one line further up, and the screen lines on the way.
+---@param place rubric.topline.Place
+---@return rubric.topline.Place|nil
+---@return integer|nil
+function Walker:up(place)
+  local group = place.group
+  if group and place.line > 0 then
+    return { group = group, line = place.line - 1 }, 1
+  elseif not group and place.fill < select(2, self:height(place.row)) then
+    return { row = place.row, fill = place.fill + 1 }, 1
+  end
+  local row = self:next_row(group and group.first or place.row --[[@as integer]], -1)
+  if not row then
+    return nil, nil
+  end
+  local above = self:group_of(row)
+  if above then
+    return { group = above, line = above.count - 1 }, 1
+  end
+  return { row = row, fill = 0 }, (self:height(row))
+end
+
+---The place `steps` lines away from `place`, or the last one before the end of the buffer.
+---@param place rubric.topline.Place
+---@param steps integer negative: up
+---@param by_row boolean a row counts as one line however many it takes, as for CTRL-E
+---@return rubric.topline.Place
+---@return integer left the steps there was no line for, not negative
+function Walker:go(place, steps, by_row)
+  local step = steps < 0 and self.up or self.down
+  local left = math.abs(steps)
+  while left > 0 do
+    local to, lines = step(self, place)
+    if not to then
+      return place, left
+    end
+    place, left = to, left - (by_row and 1 or lines)
+  end
+  return place, 0
+end
+
+---The screen lines from `place` to the text of `row`; `most` when there are that many or more. 0 when it
+---is before.
+---@param place rubric.topline.Place
+---@param row integer
+---@param most integer
+---@return integer
+function Walker:distance(place, row, most)
+  local lines = 0
+  while lines < most do
+    local group = place.group
+    if group then
+      if row < group.first or has(group, row) and place.line >= group.line_of[row] then
+        return lines
+      end
+    elseif place.row > row or place.row == row and place.fill == 0 then
+      return lines
+    end
+    local to, way = self:down(place)
+    if not to then
+      return lines
+    end
+    place, lines = to, lines + way
+  end
+  return most
+end
+
+---Whether `a` comes before `b`.
+---@param a rubric.topline.Place
+---@param b rubric.topline.Place
+---@return boolean
+local function is_before(a, b)
+  local first, second = a.group and a.group.first or a.row, b.group and b.group.first or b.row
+  if first ~= second then
+    return first < second
+  end
+  return (a.line or -a.fill) < (b.line or -b.fill)
+end
+
+---The lines to keep below the cursor when it is on `row` of `group`: `margin`, but fewer when the buffer
+---ends before.
+---@param win integer
+---@param group rubric.topline.Group
+---@param row integer
+---@param margin integer
+---@return integer
+local function margin_below(win, group, row, margin)
+  local after = row_after(group)
+  local last_line = after and group.count - 1 + vim.api.nvim_buf_line_count(vim.api.nvim_win_get_buf(win)) - after
+    or group.line_of[group.last]
+  return math.min(margin, last_line - group.line_of[row])
+end
+
+---The row to put the cursor on in a window that starts at `top`: the one `offset` lines below, or the
+---nearest one that is as far from the edges as 'scrolloff' asks for.
+---@param walker rubric.topline.Walker
+---@param top rubric.topline.Place
+---@param offset integer
+---@return integer
+local function cursor_row(walker, top, offset)
+  local win, height = walker.win, height_of(walker.win)
+  local _, below = walker:go(top, height, false)
+  ---@param at integer
+  ---@return integer row
+  ---@return boolean fits
+  local function row_for(at)
+    local place = walker:go(top, at, false)
+    local row = place.group and row_at(place.group, place.line) or place.row --[[@as integer]]
+    local own = place.group and text_lines(win, row) or walker:height(row)
+    local margin = margin_of(win, own)
+    local away = walker:distance(top, row, height)
+    if top.group and has(top.group, row) and top.group.line_of[row] < top.line then
+      return row, false
+    end
+    -- At the ends of the buffer there are no lines to keep.
+    local under = below > 0 and 0 or margin
+    if place.group then
+      under = margin_below(win, place.group, row, margin)
+    end
+    return row, away >= (walker:up(top) and margin or 0) and away + own <= height - under
+  end
+  offset = math.min(math.max(offset, 0), height - 1)
+  for at = offset, 0, -1 do
+    local row, fits = row_for(at)
+    if fits then
+      return row
+    end
+  end
+  for at = offset + 1, height - 1 do
+    local row, fits = row_for(at)
+    if fits then
+      return row
+    end
+  end
+  return (row_for(offset))
+end
+
+---Where `win` starts when a key scrolled it by `steps`, and the row its cursor goes to. Nil when no
+---group is near: Neovim scrolls it right then.
 ---@param win integer
 ---@param groups rubric.topline.Group[]
 ---@param last rubric.topline.State the window before the key
+---@param view rubric.topline.View the window now
 ---@param steps integer
----@return rubric.topline.Group|nil
----@return integer|nil line
-local function top_after_scroll(win, groups, last, steps)
-  local group, line = last.group, last.line
-  if group and line then
-    line = line + steps
-  elseif steps > 0 then
-    -- Into a group from the text above it.
-    for _, below in ipairs(groups) do
-      if last.view.topline <= below.first then
-        local passed = vim.api.nvim_win_text_height(
-          win,
-          { start_row = last.view.topline - 1, start_vcol = 0, end_row = below.first - 1 }
-        ).all
-        group, line = below, steps - passed - last.view.topfill
-        break
+---@param kind "line"|"wheel"|"half"|"page"
+---@return rubric.topline.Place|nil top
+---@return integer|nil row
+local function scroll(win, groups, last, view, steps, kind)
+  local walker = setmetatable({ win = win, groups = groups, count = vim.api.nvim_buf_line_count(last.buf) }, Walker)
+  local by_row = kind == "line" or kind == "wheel"
+  local height, cursor = height_of(win), last.view.lnum - 1
+  ---@type rubric.topline.Place
+  local from = last.group and { group = last.group, line = last.line }
+    or { row = last.view.topline - 1, fill = last.view.topfill }
+  local top, left = walker:go(from, steps, by_row)
+  if kind == "half" and steps > 0 then
+    -- Not past the last line.
+    local group = walker:group_of(walker.count - 1)
+    ---@type rubric.topline.Place
+    local last_line = group and { group = group, line = group.count - 1 } or { row = walker.count - 1, fill = 0 }
+    local own = group and 1 or walker:height(walker.count - 1)
+    local furthest = walker:go(last_line, math.min(own - height, 0), false)
+    if is_before(furthest, top) then
+      furthest = is_before(furthest, from) and from or furthest
+      left = steps
+      local place = from
+      while left > 0 and is_before(place, furthest) do
+        local to, lines = walker:down(place)
+        if not to then
+          break
+        end
+        place, left = to, left - lines
       end
+      top = furthest
     end
   end
-  if group and line and line >= 0 and line < group.count then
-    return group, line
+
+  local first = math.min(last.view.topline, view.topline, (top.row or top.group.first) + 1) - 1
+  local bottom = walker:go(top, height, false)
+  local final = math.max(bottom.row or bottom.group.last, cursor, view.lnum - 1, vim.fn.line("w$") - 1)
+  local near = false
+  for _, group in ipairs(groups) do
+    near = near or group.last >= first - 1 and group.first <= final + 1
   end
-  return nil, nil
+  if not near then
+    return nil, nil
+  end
+
+  local offset = walker:distance(from, cursor, 2 * height)
+  if by_row then
+    -- The cursor stays on its row as long as that is in sight.
+    offset = is_before(top, { row = cursor, fill = 0 }) and walker:distance(top, cursor, 2 * height) or 0
+    local group = walker:group_of(cursor)
+    if group and top.group == group then
+      offset = math.max(group.line_of[cursor] - top.line, 0)
+    end
+  elseif kind == "half" then
+    offset = offset + (steps > 0 and left or -left)
+  end
+  return top, cursor_row(walker, top, offset)
 end
 
 ---The line to have at the top of `win` when its cursor moved to another row: in a group, Neovim takes
@@ -477,22 +684,23 @@ local function look(win, buf, groups)
 
   local group, line = read(groups, view)
   local moved = last.view.lnum ~= view.lnum
-  local scrolled = last.view.topline ~= view.topline or last.view.topfill ~= view.topfill
-  local steps = scrolled and steps_of(win) or nil
+  local steps = steps_of(win)
   if steps then
     local kind = SCROLL_KEYS[last_key][2]
-    local by_key, to = top_after_scroll(win, groups, last, steps)
-    if by_key and to then
-      local from = last.view.lnum - 1
-      if last.group == by_key and has(by_key, from) and (kind == "half" or kind == "page") then
-        -- The cursor keeps its place in the window.
-        from = row_at(by_key, math.max(by_key.line_of[from] + to - last.line, 0))
+    -- The key is done: what Neovim corrects after it is no other step.
+    last_key = nil
+    local top, row = unpack(vim.api.nvim_win_call(win, function()
+      return { scroll(win, groups, last, view, steps, kind) }
+    end))
+    if top then
+      if row ~= view.lnum - 1 then
+        vim.api.nvim_win_call(win, function()
+          vim.fn.winrestview({ lnum = row + 1 })
+        end)
       end
-      group, line = by_key, to
-      drag_cursor(win, group, line, from)
-      view = view_of(win)
-      -- The key is done: what Neovim corrects after it is no other step.
-      last_key = nil
+      note(win, buf, view_of(win), top.group, top.line)
+      states[win].view_after = top.row and { topline = top.row + 1, topfill = top.fill } or nil
+      return
     end
   elseif moved then
     local row = window_row(win, groups, last)
@@ -622,7 +830,7 @@ local function put(win, group, line)
   if has(group, cursor) then
     local own, at = text_lines(win, cursor), group.line_of[cursor]
     local margin = margin_of(win, own)
-    line = math.max(line, at + own + margin - height)
+    line = math.max(line, at + own + margin_below(win, group, cursor, margin) - height)
     line = math.max(math.min(line, at - margin), 0)
   elseif cursor < group.first or not after or group.count - line + lines_after(win, after, cursor) > height then
     return
@@ -665,8 +873,15 @@ function M.restore(buf, groups)
       note(win, buf, view_of(win))
     else
       local found = false
+      local wanted = states[win]
+      if wanted and wanted.view_after and wanted.tick == vim.api.nvim_buf_get_changedtick(buf) then
+        vim.api.nvim_win_call(win, function()
+          vim.fn.winrestview(wanted.view_after)
+        end)
+        found = true
+      end
       for _, group in ipairs(groups) do
-        local line = line_in(win, buf, group)
+        local line = not found and line_in(win, buf, group)
         if line then
           put(win, group, line)
           found = true

@@ -703,6 +703,54 @@ T["scrolling the window"]["moves the cursor no further than it must"] = function
   expect_no_errors()
 end
 
+T["scrolling the window"]["goes on at both edges of a table taller than it with 'scrolloff'"] = function()
+  child.o.mouse = "a"
+  child.o.lines = 24
+  local table_lines = tall(40)
+  for _, case in ipairs({
+    -- What follows the table, 'scrolloff', the first keys, the key, how often, the lines by key.
+    { { "", "after" }, 0, "gg", "<C-d>", 3, 11 },
+    { { "", "after" }, 5, "gg", "<C-d>", 3, 11 },
+    { {}, 5, "gg", "<C-d>", 3, 11 },
+    { {}, 5, "10G", WHEEL_DOWN, 9, 3 },
+    { {}, 3, "10G", "<C-e>", 20, 1 },
+    { {}, 5, "G", WHEEL_UP, 9, -3 },
+    { {}, 3, "G", "<C-y>", 20, -1 },
+    { list("", numbered("after ", 8)), 0, "G", "<C-b>", 2, -20 },
+    { list("", numbered("after ", 8)), 5, "G", "<C-b>", 2, -20 },
+    { {}, 0, "G", "<C-b>", 2, -20 },
+    { list("", numbered("after ", 30)), 0, "G", "<C-u>", 6, -11 },
+  }) do
+    local after, scrolloff, start, key, times, lines = unpack(case)
+    local source = list(numbered("before ", 12), "", table_lines, after)
+    child.o.scrolloff = scrolloff
+    open_lines(source)
+    child.type_keys(start)
+    -- The lines above the top of the window, as they are drawn: the rows are numbered.
+    local function above()
+      local rows = vim.split(helpers.screen_text(child), "\n")
+      for index = 1, 22 do
+        local row = tonumber(rows[index]:match("^[│|]+ row (%d+)") or rows[index]:match("^│ row (%d+)"))
+        local before, behind = rows[index]:match("^before (%d+)"), rows[index]:match("^after (%d+)")
+        -- Nothing that takes two lines, the row of the cursor, comes before it.
+        if row or before or behind then
+          local at = row and 15 + row or before and before - 1 or 58 + behind
+          local cursor = child.fn.winline()
+          local wrapped = cursor < index and #child.api.nvim_get_current_line() > 50 and 1 or 0
+          return at - index + 1 + wrapped
+        end
+      end
+    end
+    local top = above()
+    for step = 1, times do
+      child.type_keys(key)
+      top = math.max(top + lines, 0)
+      eq({ case, step, above() }, { case, step, top })
+    end
+  end
+  expect_no_errors()
+end
+
 T["scrolling the window"]["does not happen with H, M and L"] = function()
   open_lines(list(numbered("before ", 6), tall(60), "", "after"), 30)
   child.type_keys("zz")
