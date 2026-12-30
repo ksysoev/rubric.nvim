@@ -126,6 +126,12 @@ local M = {}
 ---@field border rubric.config.TableBorder
 ---@field highlight string highlight group of the border
 ---@field header_highlight string highlight group of the header cells' text
+
+---@class rubric.config.Scroll
+---@field enabled boolean draw a table that does not fit a window that wraps its lines cut to it, with a scroll bar
+---@field bar_highlight string highlight group of the bar, its arrows and the `…` at a cut edge
+---@field thumb_highlight string highlight group of the bar's thumb
+
 ---The key of each editing helper: the left side of a mapping, or `false` for no key.
 ---@class rubric.config.Keymaps
 ---@field checkbox string|false toggle the checkbox of a list item
@@ -154,6 +160,7 @@ local M = {}
 ---@field links rubric.config.Links links, reference links and autolinks
 ---@field images rubric.config.Images images, shown as their alt text
 ---@field tables rubric.config.Tables pipe tables
+---@field scroll rubric.config.Scroll what is wider than the window, cut to it with a scroll bar
 ---@field keymaps rubric.config.Keymaps keys of the editing helpers, set in rendered buffers
 
 ---@type rubric.Config
@@ -262,6 +269,7 @@ M.defaults = {
     highlight = "RubricTableBorder",
     header_highlight = "RubricTableHeader",
   },
+  scroll = { enabled = true, bar_highlight = "RubricScrollBar", thumb_highlight = "RubricScrollThumb" },
   keymaps = {
     checkbox = "<C-Space>",
     list_enter = "<CR>",
@@ -549,6 +557,12 @@ for _, part in ipairs(M.TABLE_BORDER_PARTS) do
 end
 M.schema["tables.highlight"] = { type = validate_highlight, desc = HIGHLIGHT_DESC }
 M.schema["tables.header_highlight"] = { type = validate_highlight, desc = HIGHLIGHT_DESC }
+
+M.schema.scroll = { type = validate_options, desc = OPTIONS_DESC }
+M.schema["scroll.enabled"] = { type = "boolean" }
+M.schema["scroll.bar_highlight"] = { type = validate_highlight, desc = HIGHLIGHT_DESC }
+M.schema["scroll.thumb_highlight"] = { type = validate_highlight, desc = HIGHLIGHT_DESC }
+
 -- One key per editing helper (lua/rubric/keymaps.lua).
 M.schema.keymaps = { type = validate_options, desc = OPTIONS_DESC }
 M.schema["keymaps.checkbox"] = { type = validate_key, desc = KEY_DESC }

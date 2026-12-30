@@ -270,6 +270,7 @@ T["setup()"]["rejects a list where a table of options is expected and keeps the 
     { name = "links", opts = { links = { "x" } }, path = "links" },
     { name = "images", opts = { images = { "x" } }, path = "images" },
     { name = "tables", opts = { tables = { "x" } }, path = "tables" },
+    { name = "scroll", opts = { scroll = { "x" } }, path = "scroll" },
     { name = "tables.border", opts = { tables = { border = { "│" } } }, path = "tables.border" },
   }
 
@@ -662,6 +663,31 @@ T["validate()"]["checks the Mermaid options"] = function()
     eq(validate(opts), { ok = true, unknown = {} })
   end
   eq(validate({ mermaid = { theme = "dark" } }).unknown, { "mermaid.theme" })
+end
+
+T["validate()"]["checks the options of the scroll view"] = function()
+  local function validate(opts)
+    return child.lua(
+      [[
+        local ok, err, unknown = require("rubric.config").validate(...)
+        return { ok = ok, err = err, unknown = unknown }
+      ]],
+      { opts }
+    )
+  end
+
+  local invalid = {
+    { scroll = true },
+    { scroll = { enabled = "yes" } },
+    { scroll = { bar_highlight = 1 } },
+    { scroll = { thumb_highlight = false } },
+  }
+  for _, opts in ipairs(invalid) do
+    eq({ opts, validate(opts).ok }, { opts, false })
+  end
+  local valid = { scroll = { enabled = false, bar_highlight = "A", thumb_highlight = "B" } }
+  eq(validate(valid), { ok = true, unknown = {} })
+  eq(validate({ scroll = { step = 3 } }).unknown, { "scroll.step" })
 end
 
 T["validate()"]["returns ok, the first error and the unknown paths"] = function()

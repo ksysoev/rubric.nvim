@@ -58,6 +58,7 @@ end
 ---@field buf integer
 ---@field root TSNode root of the `markdown` tree
 ---@field inline TSNode[] roots of the `markdown_inline` trees that touch the rows to draw, in buffer order
+---@field inline_rows integer[] the row each tree of `inline` starts on
 ---@field inline_parser vim.treesitter.LanguageTree|nil the `markdown_inline` parser, with the trees parsed so far
 ---@field complete boolean every row the elements asked for is parsed: false when that took longer than 'redrawtime' or threw
 ---@field first integer first row to draw, 0-based
@@ -65,6 +66,7 @@ end
 ---@field reveal integer|nil row that shows its original text
 ---@field config rubric.Config
 ---@field private answers table<string, any> what `shared()` was answered, by key: one table for the contexts of a draw
+---@field private blocks rubric.scroll.Block[] what `scroll()` was asked for: one list for the contexts of a draw
 ---@field keeps_conceals boolean|nil the buffer keeps the conceals of Neovim's own Markdown highlighting, and its windows the height made for its lines (an LSP float): see `render()`
 local Context = {}
 Context.__index = Context
@@ -126,6 +128,36 @@ function Context:shared(key, make)
     self.answers[key] = make()
   end
   return self.answers[key]
+end
+
+---Whether a drawing can be shown with `scroll()` in place of the rows `first` to `last` now. To be asked
+---once in a draw for each drawing.
+---@param first integer 0-based
+---@param last integer 0-based
+---@return boolean
+function Context:can_scroll(first, last)
+  return require("rubric.scroll").can_show(self.buf, first, last)
+end
+
+---Show a drawing in place of rows of the buffer, cut to the window with a scroll bar when it is wider
+---(lua/rubric/scroll.lua). It is placed when all elements are drawn. As with `place()`, for an
+---element drawn as a whole: once for each drawing, whatever part of it the context has.
+---@param block rubric.scroll.Block
+function Context:scroll(block)
+  self.blocks[#self.blocks + 1] = block
+end
+
+---Whether `row` is hidden, as an element drawn before gave it to `scroll()`: marks on it would not
+---show. There may be thousands of such rows: Neovim counts them to those a window shows.
+---@param row integer 0-based
+---@return boolean
+function Context:is_hidden(row)
+  for _, block in ipairs(self.blocks) do
+    if row >= block.first and row <= block.last then
+      return row ~= self.reveal
+    end
+  end
+  return false
 end
 
 ---The text of `row`.
@@ -197,9 +229,10 @@ end
 ---@param last integer
 ---@return TSNode[]
 ---@return table<integer, integer[]> columns by row: the columns the trees returned start at, in order
+---@return integer[] rows the row each tree returned starts on
 local function inline_between(parser, first, last)
   if not parser then
-    return {}, {}
+    return {}, {}, {}
   end
   ---@type { node: TSNode, first: integer, col: integer }[]
   local found = {}
@@ -218,13 +251,13 @@ local function inline_between(parser, first, last)
     end
     return a.col < b.col
   end)
-  local nodes, columns = {}, {}
+  local nodes, columns, rows = {}, {}, {}
   for i, root in ipairs(found) do
-    nodes[i] = root.node
+    nodes[i], rows[i] = root.node, root.first
     columns[root.first] = columns[root.first] or {}
     table.insert(columns[root.first], root.col)
   end
-  return nodes, columns
+  return nodes, columns, rows
 end
 
 ---A mark an element asked a recorder for.
@@ -267,17 +300,19 @@ end
 ---@param last integer 0-based, exclusive
 ---@return rubric.render.Recorder
 function Context:recorder(first, last)
-  local inline, inline_columns = inline_between(self.inline_parser, first, last)
+  local inline, inline_columns, inline_rows = inline_between(self.inline_parser, first, last)
   return setmetatable({
     buf = self.buf,
     root = self.root,
     inline = inline,
+    inline_rows = inline_rows,
     inline_columns = inline_columns,
     inline_parser = self.inline_parser,
     complete = self.complete,
     first = first,
     last = last,
     config = self.config,
+    blocks = {},
     marks = {},
   }, Recorder)
 end
@@ -314,17 +349,22 @@ end
 ---@param complete boolean whether every row the elements asked for is parsed
 local function draw(buf, parser, tree, ranges, reveal, keeps_conceals, complete)
   M.clear(buf)
+  require("rubric.scroll").begin(buf)
   local config = require("rubric.config").get()
   local root = tree:root()
   local inline_parser = parser:children().markdown_inline
   local contexts = {}
   ---@type table<string, any>
   local answers = {}
+  ---@type rubric.scroll.Block[]
+  local blocks = {}
   for i, range in ipairs(ranges) do
+    local inline, _, inline_rows = inline_between(inline_parser, range[1], range[2])
     contexts[i] = setmetatable({
       buf = buf,
       root = root,
-      inline = (inline_between(inline_parser, range[1], range[2])),
+      inline = inline,
+      inline_rows = inline_rows,
       inline_parser = inline_parser,
       complete = complete,
       first = range[1],
@@ -332,6 +372,7 @@ local function draw(buf, parser, tree, ranges, reveal, keeps_conceals, complete)
       reveal = reveal,
       config = config,
       answers = answers,
+      blocks = blocks,
       keeps_conceals = keeps_conceals,
     }, Context)
   end
@@ -345,6 +386,12 @@ local function draw(buf, parser, tree, ranges, reveal, keeps_conceals, complete)
     if not ok then
       warn_draw_error(name:match("[^.]+$"), err)
     end
+  end
+  local ok, err = pcall(function()
+    require("rubric.scroll").place(buf, M.ns, blocks, reveal)
+  end)
+  if not ok then
+    warn_draw_error("what is wider than the window", err)
   end
 end
 

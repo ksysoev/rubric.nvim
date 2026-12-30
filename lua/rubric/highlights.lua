@@ -38,6 +38,9 @@ M.LINKS = {
   RubricImage = "@markup.link.label",
   RubricTableBorder = "@punctuation.special",
   RubricTableHeader = "@markup.heading",
+  -- The bar is dim, and the thumb on it stands out.
+  RubricScrollBar = "NonText",
+  RubricScrollThumb = "Special",
 }
 
 ---The groups that have no attributes by default. The text in a diagram's boxes is the buffer's

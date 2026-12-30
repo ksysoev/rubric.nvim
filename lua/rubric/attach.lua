@@ -26,6 +26,7 @@ M.DEBOUNCE_MS = 100
 ---@field reveal? integer|false row revealed by the last draw (false: none)
 ---@field auto boolean enabled because of its filetype, rather than by :Rubric enable
 ---@field full boolean rendered in full: without Neovim's own conceals, and with tables and diagrams (wants_full())
+---@field scroll_pending? boolean a look at what is wider than the window is scheduled (watch_scroll())
 ---@field full_pending? boolean a draw for another `full` is scheduled
 ---@field conceals_pending? boolean a `conceals.apply()` is scheduled
 ---@field syntax_pending? boolean a `legacy_conceals.apply()` is scheduled, or runs
@@ -194,6 +195,8 @@ local function render(buf)
   local util = require("rubric.util")
   state.limit = util.wrap_width(buf) or false
   state.width_env = util.width_env(buf)
+  -- May move a cursor, and so come before the revealed row is known.
+  require("rubric.topline").capture(buf)
   require("rubric.render").render(buf, function()
     return attached[buf] == state
   end, function(reveal)
@@ -202,6 +205,12 @@ local function render(buf)
     state.width_env = util.width_env(buf)
     check_reveals_when_idle()
   end, not state.full)
+end
+
+---Draw `buf` again now, if it is rendered: something that is not in its text changed.
+---@param buf integer
+function M.redraw(buf)
+  render(buf)
 end
 
 local function stop_timer(state)
@@ -500,7 +509,7 @@ end
 
 -- The width the lines of a buffer wrap at changes without an event when the text of a window
 -- gets narrower or wider at the same window width ('number', 'signcolumn', 'foldcolumn', the
--- first sign, 'list'). A table is drawn or not by that width. And the width of the text itself
+-- first sign, 'list'). A table is drawn whole or cut by that width. And the width of the text itself
 -- changes without one when an autocommand that is not `nested` sets 'tabstop', 'vartabstop',
 -- 'ambiwidth' or 'emoji', and with setcellwidths(). Draw again when one is another than at the
 -- last draw. Checked whenever a window showing the buffer is drawn, so kept cheap; the draw
@@ -516,6 +525,25 @@ local function watch_widths(buf, state)
     state.widths_pending = nil
     -- Another draw (on_option_set()) may have come first.
     if attached[buf] == state and vim.api.nvim_buf_is_loaded(buf) and widths_changed(buf, state) then
+      render(buf)
+    end
+  end)
+end
+
+---What is wider than a window is drawn cut or left as text by things that change without an event: the
+---closed folds, and 'conceallevel' set by an autocommand. Look at them after `buf` was drawn on the
+---screen; the folds cannot be asked for while Neovim draws.
+---@param buf integer
+---@param state rubric.attach.State
+local function watch_scroll(buf, state)
+  local scroll = require("rubric.scroll")
+  if state.scroll_pending or not scroll.has_asked(buf) then
+    return
+  end
+  state.scroll_pending = true
+  vim.schedule(function()
+    state.scroll_pending = nil
+    if attached[buf] == state and vim.api.nvim_buf_is_loaded(buf) and scroll.is_stale(buf) then
       render(buf)
     end
   end)
@@ -590,6 +618,7 @@ local function watch_highlighters()
       if state then
         watch_windows(win, buf, state)
         watch_widths(buf, state)
+        watch_scroll(buf, state)
       end
       if not state or state.conceals_pending or not state.full or not require("rubric.conceals").stale(buf) then
         return
@@ -708,6 +737,7 @@ local function create_global_autocmds()
     end,
   })
   add("BufWinEnter", function()
+    require("rubric.topline").shown_again(vim.api.nvim_get_current_win())
     on_win_enter(true)
   end)
   add("WinEnter", function()
@@ -765,8 +795,8 @@ local function create_global_autocmds()
     require("rubric.highlights").setup()
   end)
   -- What fits a window depends on 'wrap', on the columns beside the text and on the cell 'list'
-  -- shows at the end of a line: a table, and a Mermaid diagram wider than the window's text
-  -- area, is drawn only where it fits a window that wraps its lines. And no diagram is drawn
+  -- shows at the end of a line: a table wider than the text area of a window that wraps its lines
+  -- is cut to it, and a Mermaid diagram is drawn only where it fits. And no diagram is drawn
   -- while 'ambiwidth' makes its glyphs two cells wide. (A sign column that appears by itself
   -- sets no option: watch_widths() sees the width change when the window is drawn.)
   -- The widths of the text, which the padding of code blocks and tables goes by, depend on the
@@ -864,6 +894,7 @@ function M.detach(buf, unloading)
   pcall(vim.api.nvim_del_augroup_by_name, buffer_group(buf))
   require("rubric.render").clear(buf)
   require("rubric.elements.tables").forget(buf)
+  require("rubric.scroll").forget(buf, unloading)
   require("rubric.keymaps").remove(buf)
   if unloading then
     require("rubric.conceals").forget(buf)
