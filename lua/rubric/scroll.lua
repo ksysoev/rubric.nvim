@@ -1,7 +1,7 @@
 ---@brief The scroll view: what an element draws wider than a window that wraps its lines is shown cut
---- to the window, with a scroll bar under it, and `:Rubric scroll` moves it sideways. An element
---- gives a block (rubric.scroll.Block): the rows to hide and the lines to show in their place. This
---- module knows nothing of what the lines are.
+--- to the window, with a scroll bar under it, and `:Rubric scroll` moves it sideways, as do the keys
+--- `zh` and `zl`. An element gives a block (rubric.scroll.Block): the rows to hide and the lines to
+--- show in their place. This module knows nothing of what the lines are.
 ---
 --- Neovim wraps a line by all of its text, the hidden part included, so a row cannot be cut in
 --- place: the rows of a block are hidden as a whole ('conceal_lines') and its lines are virtual
@@ -806,6 +806,16 @@ function M.move(direction, steps)
     require("rubric.attach").redraw(buf)
   end
   return true
+end
+
+---Move a block by [count] steps, or do what the key does without rubric when there is none to move:
+---the keys of the helpers `scroll_left` and `scroll_right`. A window that does not wrap its lines
+---scrolls itself, also while another window shows the buffer with blocks that are cut.
+---@param direction 1|-1 1: to the right
+function M.press(direction)
+  if not (vim.wo.wrap and M.move(direction, vim.v.count1)) then
+    require("rubric.keymaps").fallback(direction == 1 and "scroll_right" or "scroll_left")
+  end
 end
 
 return M

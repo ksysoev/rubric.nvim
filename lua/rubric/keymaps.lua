@@ -4,7 +4,7 @@
 --- `apply()` when it starts rendering a buffer and after setup(), and `remove()` when it stops.
 --- A new helper adds an entry to `M.helpers`, a default and a schema line for `keymaps.<name>` in
 --- lua/rubric/config.lua, and its `<Plug>` mapping. A helper on a key that does something
---- without rubric (Enter, `o`) names that key as its `key`: its `<Plug>` calls `fallback()` when
+--- without rubric (Enter, `o`, `zl`) names that key as its `key`: its `<Plug>` calls `fallback()` when
 --- it has nothing to do. See |rubric-keymaps|.
 
 local M = {}
@@ -51,6 +51,18 @@ M.helpers = {
     key = "<S-Tab>",
     moves = true,
     desc = "previous table cell",
+  },
+  scroll_left = {
+    plug = "<Plug>(rubric-scroll-left)",
+    modes = { "n" },
+    key = "zh",
+    desc = "scroll wide block left",
+  },
+  scroll_right = {
+    plug = "<Plug>(rubric-scroll-right)",
+    modes = { "n" },
+    key = "zl",
+    desc = "scroll wide block right",
   },
   mermaid = { plug = "<Plug>(rubric-mermaid)", modes = { "n" }, desc = "open Mermaid diagram" },
 }
