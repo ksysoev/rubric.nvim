@@ -626,14 +626,16 @@ That has limits:
   the text, but for that of inline code.
 • The cursor line shows its original text in its place among the drawn rows,
   and may wrap there. The cursor still goes through the table row by row.
-• Neovim counts no screen lines for the hidden rows. In a table taller than
-  the window, CTRL-D, CTRL-U, CTRL-F and CTRL-B may pass over rows: move with
-  `j` and `k`, or scroll with CTRL-E and CTRL-Y.
-• The rows are shown at the next visible line after the table. When a closed
-  fold ends right at the last row of the table, they stay in sight.
+• The rows are virtual lines of the next visible line after the table: a mouse
+  click on one puts the cursor on that line.
+• When the cursors of two windows are in a table that is partly above the
+  window that is not the current one, the rows of both show their text.
 
 Such a table stays text when there are fewer than 10 columns for it beside
 its indentation, and with `scroll.enabled = false` (|rubric-config-scroll|).
+Also while a window that shows it does not hide lines ('conceallevel' below
+2), or has a closed fold that reaches across the table's first or last line,
+starts right after it, or holds the cursor in it.
 
 The width a table has to fit is that of the text of the narrowest window that
 shows the buffer and wraps. A window that shows the ends of its lines ('list'

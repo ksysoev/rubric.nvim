@@ -781,6 +781,9 @@ local function scroll_table(ctx, reading, measured, limit)
   local tbl = reading.tbl
   -- A table that reaches into two contexts is shown as a whole, once.
   ctx:shared("table:" .. tbl.first, function()
+    if not ctx:can_scroll(tbl.first, tbl.last) then
+      return false
+    end
     local colored = vim.treesitter.highlighter.active[ctx.buf] ~= nil
     local block = reading.block
     if not block or block.measured ~= measured or block.colored ~= colored then

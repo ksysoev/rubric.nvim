@@ -54,19 +54,17 @@ M.ns = vim.api.nvim_create_namespace("rubric.scroll")
 ---@field furthest integer the largest offset
 ---@field spots rubric.scroll.Spot[]
 
----A visible row with virtual lines of a group above it.
----@class rubric.scroll.Host
----@field row integer
----@field first integer the first row of the group
----@field from integer the first of the hidden rows right before it
----@field before integer the lines of the group before the ones above it
----@field count integer the lines above it
-
 ---What is kept of a buffer.
 ---@class rubric.scroll.Kept
 ---@field offsets table<integer, integer> by anchor: how far the block was scrolled, which may be more than it can be now
 ---@field drawn rubric.scroll.Drawn[] from top to bottom
----@field hosts rubric.scroll.Host[] of the last draw
+---@field asked rubric.scroll.Asked[] what the last draw asked can_show()
+
+---An answer of can_show().
+---@class rubric.scroll.Asked
+---@field first integer
+---@field last integer
+---@field answer boolean
 
 ---@type table<integer, rubric.scroll.Kept>
 local kept = {}
@@ -74,30 +72,88 @@ local kept = {}
 ---@param buf integer
 ---@return rubric.scroll.Kept
 local function kept_of(buf)
-  kept[buf] = kept[buf] or { offsets = {}, drawn = {}, hosts = {} }
+  kept[buf] = kept[buf] or { offsets = {}, drawn = {}, asked = {} }
   return kept[buf]
 end
-
----Where the top of a window is that starts in the middle of a group.
----@class rubric.scroll.Top
----@field buf integer
----@field first integer the first row of the group
----@field line integer the lines of the group above the window
-
----@type table<integer, rubric.scroll.Top> by window
-local tops = {}
 
 ---Forget how far the blocks of `buf` are scrolled: it is no longer rendered.
 ---@param buf integer
 function M.forget(buf)
   kept[buf] = nil
-  for win, top in pairs(tops) do
-    if top.buf == buf or not vim.api.nvim_win_is_valid(win) then
-      tops[win] = nil
-    end
-  end
+  require("rubric.topline").forget(buf)
   if vim.api.nvim_buf_is_valid(buf) then
     vim.api.nvim_buf_clear_namespace(buf, M.ns, 0, -1)
+  end
+end
+
+---Whether every window of the current tab page that shows `buf` can show a block in place of the rows
+---`first` to `last`: it hides the lines Neovim is told to hide ('conceallevel'), and has no closed fold
+---that starts or ends with them, starts right after them, or has the cursor in them. The virtual lines of a folded row are not
+---shown, nor is the line of a fold that starts on a hidden row.
+---@param buf integer
+---@param first integer
+---@param last integer
+---@return boolean
+local function windows_can_show(buf, first, last)
+  local tab = vim.api.nvim_get_current_tabpage()
+  for _, win in ipairs(vim.fn.win_findbuf(buf)) do
+    if vim.api.nvim_win_get_tabpage(win) == tab then
+      if vim.wo[win].conceallevel < 2 then
+        return false
+      end
+      local at = vim.api.nvim_win_get_cursor(win)[1]
+      local folded = vim.wo[win].foldenable
+        and vim.api.nvim_win_call(win, function()
+          return vim.fn.foldclosed(first + 1) ~= -1
+            or vim.fn.foldclosed(last + 1) ~= -1
+            or vim.fn.foldclosed(last + 2) ~= -1
+            or (at > first and at <= last + 1 and vim.fn.foldclosed(at) ~= -1)
+        end)
+      if folded then
+        return false
+      end
+    end
+  end
+  return true
+end
+
+---Whether a block can be shown in place of the rows `first` to `last` now. To be asked in a draw, before
+---the block is given: when the answer becomes another one, the buffer is drawn again (is_stale()).
+---@param buf integer
+---@param first integer
+---@param last integer
+---@return boolean
+function M.can_show(buf, first, last)
+  local answer = windows_can_show(buf, first, last)
+  local asked = kept_of(buf).asked
+  asked[#asked + 1] = { first = first, last = last, answer = answer }
+  return answer
+end
+
+---Whether the last draw of `buf` asked can_show().
+---@param buf integer
+---@return boolean
+function M.has_asked(buf)
+  return kept[buf] ~= nil and #kept[buf].asked > 0
+end
+
+---Whether can_show() has another answer now than in the last draw of `buf`.
+---@param buf integer
+---@return boolean
+function M.is_stale(buf)
+  for _, asked in ipairs(kept[buf] and kept[buf].asked or {}) do
+    if windows_can_show(buf, asked.first, asked.last) ~= asked.answer then
+      return true
+    end
+  end
+  return false
+end
+
+---Get ready for a draw of `buf`, before its marks are removed.
+---@param buf integer
+function M.begin(buf)
+  if kept[buf] then
+    kept[buf].drawn, kept[buf].asked = {}, {}
   end
 end
 
@@ -301,37 +357,19 @@ local function hang(buf, ns, row, above, lines)
   end
 end
 
----The number of the lines of `block` that stand before the one of `row`.
----@param block rubric.scroll.Block
----@param row integer
----@return integer
-local function lines_before(block, row)
-  for index, line in ipairs(block.lines) do
-    if line.row == row then
-      return index - 1
-    end
-  end
-  return #block.lines
-end
+---The lines of a group, and which of them show the rows.
+---@class rubric.scroll.Content
+---@field blocks { rows: rubric.cut.Chunk[][], before: integer, drawn: rubric.scroll.Drawn|nil }[] with the lines of the group before each
+---@field count integer
+---@field line_of table<integer, integer> the line of each row, 0-based
 
----Show a group of blocks: hide their rows and hang their lines on the visible rows around.
 ---@param buf integer
----@param ns integer
 ---@param blocks rubric.scroll.Group
----@param reveal integer|nil the row that shows its text
-local function place_group(buf, ns, blocks, reveal)
-  if reveal and (reveal < blocks.first or reveal > blocks.last) then
-    reveal = nil
-  end
-  local after = visible_from(buf, ns, blocks.last + 1, 1)
-  local before = not after and visible_from(buf, ns, blocks.first - 1, -1) or nil
-  if not (reveal or after or before) then
-    reveal = row_to_keep(buf, blocks)
-  end
-
+---@return rubric.scroll.Content
+local function content_of(buf, blocks)
   local of_buf = kept_of(buf)
-  ---@type rubric.scroll.Lines, rubric.scroll.Lines
-  local over, under = { rows = {}, parts = {} }, { rows = {}, parts = {} }
+  ---@type rubric.scroll.Content
+  local content = { blocks = {}, count = 0, line_of = {} }
   for _, block in ipairs(blocks.blocks) do
     local furthest, offset = block.total - block.width, 0
     ---@type rubric.scroll.Drawn|nil
@@ -343,133 +381,79 @@ local function place_group(buf, ns, blocks, reveal)
       of_buf.drawn[#of_buf.drawn + 1] = drawn
     end
     local rows = rows_shown(block, offset)
-    if not reveal or reveal < block.first then
-      add_rows(under, rows, 1, #rows, drawn)
-    elseif reveal > block.last then
-      add_rows(over, rows, 1, #rows, drawn)
-    else
-      local count = lines_before(block, reveal)
-      add_rows(over, rows, 1, count, drawn)
-      add_rows(under, rows, count + 2, #rows, drawn)
+    content.blocks[#content.blocks + 1] = { rows = rows, before = content.count, drawn = drawn }
+    for index, line in ipairs(block.lines) do
+      if line.row then
+        content.line_of[line.row] = content.count + index - 1
+      end
     end
+    content.count = content.count + #rows
   end
+  return content
+end
 
-  if reveal and #over.rows > 0 then
-    of_buf.hosts[#of_buf.hosts + 1] =
-      { row = reveal, first = blocks.first, from = blocks.first, before = 0, count = #over.rows }
+---The lines `from` to `to` (exclusive, 0-based) of a group.
+---@param content rubric.scroll.Content
+---@param from integer
+---@param to integer
+---@return rubric.scroll.Lines
+local function lines_between(content, from, to)
+  ---@type rubric.scroll.Lines
+  local lines = { rows = {}, parts = {} }
+  for _, block in ipairs(content.blocks) do
+    add_rows(
+      lines,
+      block.rows,
+      math.max(from - block.before, 0) + 1,
+      math.min(to - block.before, #block.rows),
+      block.drawn
+    )
   end
-  if after and #under.rows > 0 then
-    of_buf.hosts[#of_buf.hosts + 1] = {
-      row = after,
-      first = blocks.first,
-      from = reveal and reveal + 1 or blocks.first,
-      -- The row that shows its text stands for its line.
-      before = reveal and #over.rows + 1 or 0,
-      count = #under.rows,
-    }
+  return lines
+end
+
+---Show a group of blocks: hide their rows and hang their lines on the visible rows around.
+---@param buf integer
+---@param ns integer
+---@param blocks rubric.scroll.Group
+---@param reveal integer|nil the row that shows its text
+---@return rubric.topline.Group
+local function place_group(buf, ns, blocks, reveal)
+  local content = content_of(buf, blocks)
+  ---@type rubric.topline.Group
+  local placed =
+    { first = blocks.first, last = blocks.last, count = content.count, line_of = content.line_of, hosts = {} }
+  local shown = require("rubric.topline").rows_to_show(buf, placed)
+  if reveal and reveal >= blocks.first and reveal <= blocks.last then
+    shown[reveal] = true
+  end
+  local after = visible_from(buf, ns, blocks.last + 1, 1)
+  local before = not after and visible_from(buf, ns, blocks.first - 1, -1) or nil
+  if not (next(shown) or after or before) then
+    shown[row_to_keep(buf, blocks)] = true
   end
 
   for row = blocks.first, blocks.last do
-    if row ~= reveal then
+    if not shown[row] then
       vim.api.nvim_buf_set_extmark(buf, ns, row, 0, { conceal_lines = "" })
     end
   end
-  if reveal then
-    hang(buf, ns, reveal, true, over)
+  -- The lines above each visible row, from the one after the last visible row on.
+  local from, start = blocks.first, 0
+  local hosts = vim.tbl_keys(shown)
+  table.sort(hosts)
+  hosts[#hosts + 1] = after
+  for _, row in ipairs(hosts) do
+    local own = content.line_of[row] or content.count
+    hang(buf, ns, row, true, lines_between(content, start, own))
+    placed.hosts[#placed.hosts + 1] = { row = row, from = from, start = start, count = own - start }
+    from, start = row + 1, own + 1
   end
-  if after then
-    hang(buf, ns, after, true, under)
-  else
-    hang(buf, ns, reveal or before --[[@as integer]], false, under)
+  if not after then
+    local last = hosts[#hosts] or before --[[@as integer]]
+    hang(buf, ns, last, false, lines_between(content, start, content.count))
   end
-end
-
----The host whose lines are at the top of a window with the top line `top`: that line, or the next
----visible one after it.
----@param buf integer
----@param top integer 0-based
----@return rubric.scroll.Host|nil
-local function host_at(buf, top)
-  for _, host in ipairs(kept[buf] and kept[buf].hosts or {}) do
-    if top >= host.from and top <= host.row then
-      return host
-    end
-  end
-  return nil
-end
-
----Note where the top of `win` is, when that is in a group.
----@param win integer
----@param buf integer the window's
----@param view vim.fn.winsaveview.ret
-local function note_top(win, buf, view)
-  local host = host_at(buf, view.topline - 1)
-  if not host then
-    tops[win] = nil
-    return
-  end
-  -- From a hidden row on, all lines above the host are in sight.
-  local seen = view.topline - 1 == host.row and view.topfill or host.count
-  tops[win] = { buf = buf, first = host.first, line = host.before + host.count - seen }
-end
-
----Keep the current window at the line of a group it started at, when the cursor moved to another row of
----that group: Neovim takes that row for one that was not in sight, as it was hidden, and scrolls to
----it. The window moves as far as it must for the row to be in sight.
----@param buf integer
----@param reveal integer
-local function keep_top(buf, reveal)
-  local win = vim.api.nvim_get_current_win()
-  local host, top = host_at(buf, reveal), tops[win]
-  if not host or host.row ~= reveal or not top or top.buf ~= buf or top.first ~= host.first then
-    return
-  end
-  local text = vim.api.nvim_win_text_height(win, { start_row = reveal, start_vcol = 0, end_row = reveal })
-  local height = vim.fn.getwininfo(win)[1].height
-  local margin = math.min(vim.wo[win].scrolloff, math.floor((height - 1) / 2))
-  local most = math.max(height - (text.all - text.fill) - margin, math.min(margin, host.count))
-  local fill = math.min(math.max(host.count - top.line, margin), most, host.count)
-  local view = vim.fn.winsaveview()
-  if view.topline ~= reveal + 1 or view.topfill ~= fill then
-    vim.fn.winrestview({ topline = reveal + 1, topfill = fill })
-  end
-  note_top(win, buf, vim.fn.winsaveview())
-end
-
----Put right how far `win` was scrolled. To be called when it was, before the buffer is drawn again.
----Neovim scrolls up over the virtual lines above a line one by one (CTRL-Y), but when the rows before
----that line are hidden it also makes the first of them the top line, and all the virtual lines show
----at once, the cursor maybe below the window. Such a view has a count of virtual lines at the top
----though its top line has none. And it shows no more virtual lines above a line than the window has
----room for: to go on, the cursor moves to the row before.
----@param win integer
-function M.settle(win)
-  local buf = vim.api.nvim_win_get_buf(win)
-  if not kept[buf] then
-    return
-  end
-  vim.api.nvim_win_call(win, function()
-    local view = vim.fn.winsaveview()
-    local row, last = view.topline - 1, tops[win]
-    local host = host_at(buf, row)
-    if host and row ~= host.row then
-      if view.topfill > 0 then
-        vim.fn.winrestview({ topline = host.row + 1, topfill = view.topfill })
-      elseif
-        view.lnum - 1 == host.row
-        and host.row > host.first
-        and host.count >= vim.fn.getwininfo(win)[1].height
-        and last
-        and last.first == host.first
-        and last.line > 0
-      then
-        vim.fn.winrestview({ lnum = host.row, topline = host.row })
-        tops[win] = { buf = buf, first = host.first, line = last.line - 1 }
-        return
-      end
-    end
-    note_top(win, buf, vim.fn.winsaveview())
-  end)
+  return placed
 end
 
 ---Show the blocks of a draw in `buf`, in place of those of the draw before. Called when all elements
@@ -479,15 +463,11 @@ end
 ---@param blocks rubric.scroll.Block[]
 ---@param reveal integer|nil the row that shows its text
 function M.place(buf, ns, blocks, reveal)
-  if kept[buf] then
-    kept[buf].drawn, kept[buf].hosts = {}, {}
-  end
+  local groups = {}
   for _, blocks_of_group in ipairs(group(blocks)) do
-    place_group(buf, ns, blocks_of_group, reveal)
+    groups[#groups + 1] = place_group(buf, ns, blocks_of_group, reveal)
   end
-  if reveal then
-    keep_top(buf, reveal)
-  end
+  require("rubric.topline").restore(buf, groups)
 end
 
 ---Whether a line of a block shows in `win`.

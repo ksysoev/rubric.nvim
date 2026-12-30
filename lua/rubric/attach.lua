@@ -26,6 +26,7 @@ M.DEBOUNCE_MS = 100
 ---@field reveal? integer|false row revealed by the last draw (false: none)
 ---@field auto boolean enabled because of its filetype, rather than by :Rubric enable
 ---@field full boolean rendered in full: without Neovim's own conceals, and with tables and diagrams (wants_full())
+---@field scroll_pending? boolean a look at what is wider than the window is scheduled (watch_scroll())
 ---@field full_pending? boolean a draw for another `full` is scheduled
 ---@field conceals_pending? boolean a `conceals.apply()` is scheduled
 ---@field syntax_pending? boolean a `legacy_conceals.apply()` is scheduled, or runs
@@ -194,6 +195,8 @@ local function render(buf)
   local util = require("rubric.util")
   state.limit = util.wrap_width(buf) or false
   state.width_env = util.width_env(buf)
+  -- May move a cursor, and so come before the revealed row is known.
+  require("rubric.topline").capture(buf)
   require("rubric.render").render(buf, function()
     return attached[buf] == state
   end, function(reveal)
@@ -465,7 +468,6 @@ local function on_scrolled()
   local seen = {}
   for _, win in ipairs(event_windows()) do
     local buf = vim.api.nvim_win_get_buf(win)
-    require("rubric.scroll").settle(win)
     if attached[buf] and not seen[buf] then
       seen[buf] = true
       render(buf)
@@ -523,6 +525,25 @@ local function watch_widths(buf, state)
     state.widths_pending = nil
     -- Another draw (on_option_set()) may have come first.
     if attached[buf] == state and vim.api.nvim_buf_is_loaded(buf) and widths_changed(buf, state) then
+      render(buf)
+    end
+  end)
+end
+
+---What is wider than a window is drawn cut or left as text by things that change without an event: the
+---closed folds, and 'conceallevel' set by an autocommand. Look at them after `buf` was drawn on the
+---screen; the folds cannot be asked for while Neovim draws.
+---@param buf integer
+---@param state rubric.attach.State
+local function watch_scroll(buf, state)
+  local scroll = require("rubric.scroll")
+  if state.scroll_pending or not scroll.has_asked(buf) then
+    return
+  end
+  state.scroll_pending = true
+  vim.schedule(function()
+    state.scroll_pending = nil
+    if attached[buf] == state and vim.api.nvim_buf_is_loaded(buf) and scroll.is_stale(buf) then
       render(buf)
     end
   end)
@@ -597,6 +618,7 @@ local function watch_highlighters()
       if state then
         watch_windows(win, buf, state)
         watch_widths(buf, state)
+        watch_scroll(buf, state)
       end
       if not state or state.conceals_pending or not state.full or not require("rubric.conceals").stale(buf) then
         return

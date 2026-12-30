@@ -156,11 +156,11 @@ T["drawing"]["draws tables on the first and on the last line, and two with one b
   open_lines(list(WIDE, "", WIDE), 4)
   child.cmd("normal! zb")
   eq(screen_rows(1, 13), list(LEFT, "", LEFT))
-  -- With the cursor on the last line, and on the first one, whose top border is above the window.
+  -- With the cursor on the last line, and on the first one.
   child.cmd("normal! G")
   eq(screen_rows(8, 13), { LEFT[1], LEFT[2], LEFT[3], WIDE[3]:sub(1, 50), WIDE[3]:sub(51), LEFT[5] })
   child.cmd("normal! gg")
-  eq(screen_rows(1, 5), { WIDE[1], LEFT[3], LEFT[4], LEFT[5], LEFT[6] })
+  eq(screen_rows(1, 6), { LEFT[1], WIDE[1], LEFT[3], LEFT[4], LEFT[5], LEFT[6] })
   expect_no_errors()
 end
 
@@ -326,6 +326,35 @@ T["drawing"]["gives inline code the color of Neovim's highlighting, when that is
   scroll("right")
   scroll("left")
   eq(groups(), { "RubricTableHeader", "@markup.raw.markdown_inline", "RubricInlineCode" })
+end
+
+T["drawing"]["leaves a table as text while a closed fold holds its end or the line after it"] = function()
+  child.o.lines = 24
+  open_lines(list("before", WIDE, "", "after"))
+  child.wo.foldmethod = "manual"
+  for _, range in ipairs({ "2,4", "1,2", "2,5", "4,5", "5,6", "1,6" }) do
+    child.cmd(range .. "fold")
+    child.cmd("redraw")
+    helpers.wait(child, "vim.fn.screenstring(2, 1) ~= '┌'")
+    local screen = helpers.screen_text(child)
+    eq({ range, screen:find("lines:", 1, true) ~= nil, screen:find("┌", 1, true) }, { range, true, nil })
+    child.cmd("normal! zE")
+    child.cmd("redraw")
+    helpers.wait(child, "vim.fn.screenstring(2, 1) == '┌'")
+    eq(screen_rows(2, 7), LEFT)
+  end
+  expect_no_errors()
+end
+
+T["drawing"]["leaves a table as text in a window that does not hide lines"] = function()
+  open_lines(list("before", WIDE, "", "after"))
+  child.cmd("setlocal conceallevel=0")
+  helpers.wait(child, "vim.fn.screenstring(2, 1) == '|'")
+  eq(helpers.screen_text(child):find("┌", 1, true), nil)
+  child.cmd("setlocal conceallevel=2")
+  helpers.wait(child, "vim.fn.screenstring(2, 1) == '┌'")
+  eq(screen_rows(2, 7), LEFT)
+  expect_no_errors()
 end
 
 T["options"] = MiniTest.new_set()
@@ -556,6 +585,121 @@ T["position"]["is dropped with the buffer's rendering"] = function()
 end
 
 T["scrolling the window"] = MiniTest.new_set()
+
+-- The number of the row of a tall table() that is the first in sight.
+local function first_row()
+  return tonumber((rows_in_sight()[1] or "row 0"):match("%d+"))
+end
+
+local WHEEL_DOWN, WHEEL_UP = "<ScrollWheelDown><0,0>", "<ScrollWheelUp><0,0>"
+
+T["scrolling the window"]["moves by the lines asked for in a table taller than it"] = function()
+  child.o.mouse = "a"
+  open_lines(list("before", "", tall(60), "", numbered("after ", 20)), 14)
+  child.type_keys("zt")
+  local moves = {
+    { "<C-e>", 1 },
+    { "<C-e>", 1 },
+    { "3<C-e>", 3 },
+    { WHEEL_DOWN, 3 },
+    { WHEEL_DOWN, 3 },
+    { "<C-d>", child.wo.scroll },
+    { "<C-d>", child.wo.scroll },
+    { "<C-f>", child.api.nvim_win_get_height(0) - 2 },
+    { "<C-b>", 2 - child.api.nvim_win_get_height(0) },
+    { "<C-u>", -child.wo.scroll },
+    { WHEEL_UP, -3 },
+    { WHEEL_UP, -3 },
+    { "3<C-y>", -3 },
+    { "<C-y>", -1 },
+  }
+  local top = first_row()
+  for index, move in ipairs(moves) do
+    child.type_keys(move[1])
+    top = top + move[2]
+    eq({ index, move[1], first_row() }, { index, move[1], top })
+    local line, height = child.fn.winline(), child.api.nvim_win_get_height(0)
+    eq({ index, line >= 1 and line <= height }, { index, true })
+  end
+  expect_no_errors()
+end
+
+T["scrolling the window"]["enters and leaves a table taller than it with the wheel, both ways"] = function()
+  child.o.mouse = "a"
+  open_lines(list(numbered("before ", 6), "", tall(30), "", numbered("after ", 30)))
+  local seen = {}
+  for _ = 1, 16 do
+    child.type_keys(WHEEL_DOWN)
+    seen[#seen + 1] = first_row()
+  end
+  eq(seen, { 1, 1, 1, 3, 6, 9, 12, 15, 18, 21, 24, 27, 30, 0, 0, 0 })
+  seen = {}
+  for _ = 1, 17 do
+    child.type_keys(WHEEL_UP)
+    seen[#seen + 1] = first_row()
+  end
+  for index = 5, 12 do
+    eq({ index, seen[index - 1] - seen[index] }, { index, 3 })
+  end
+  eq({ seen[13], screen_rows(1, 1)[1] }, { 1, "before 1" })
+  expect_no_errors()
+end
+
+T["scrolling the window"]["does not happen when another window is entered or its cursor moves"] = function()
+  child.o.lines = 14
+  child.o.columns = 101
+  open_lines(list("before", "", tall(40), "", "after"), 20)
+  child.cmd("vsplit")
+  child.cmd("normal! 30Gzz")
+  child.cmd("wincmd l")
+  child.cmd("normal! 30Gzz")
+  -- What the left window shows, without the row of its cursor, which may show its text.
+  local function left()
+    local out = {}
+    for _, row in ipairs(screen_rows(1, 11)) do
+      out[#out + 1] = vim.fn.strcharpart(row, 0, 50):match("row %d+") or ""
+    end
+    return out
+  end
+  child.cmd("wincmd h")
+  local before = left()
+  eq(before[1] ~= "", true)
+  child.lua([[_G.float = vim.api.nvim_open_win(vim.api.nvim_create_buf(false, true), true,
+    { relative = "editor", row = 2, col = 70, width = 5, height = 2 })]])
+  eq(left(), before)
+  child.lua([[vim.api.nvim_win_close(_G.float, true)]])
+  eq(left(), before)
+  child.cmd("wincmd l")
+  eq(left(), before)
+  for _ = 1, 8 do
+    child.type_keys("j")
+  end
+  eq(left(), before)
+  child.cmd("wincmd h")
+  eq(left(), before)
+  expect_no_errors()
+end
+
+T["scrolling the window"]["does not happen when the text changes"] = function()
+  open_lines(list(numbered("before ", 9), "", tall(40), "", "after"), 40)
+  child.type_keys("zz")
+  local top = first_row()
+  eq(top > 5, true)
+  -- Above the table, in it (which aligns its source), and undone.
+  child.api.nvim_buf_set_lines(0, 0, 5, false, {})
+  vim.uv.sleep(200)
+  eq({ first_row(), child.api.nvim_win_get_cursor(0)[1] }, { top, 35 })
+  child.api.nvim_buf_set_lines(0, 0, 0, false, { "one", "two" })
+  vim.uv.sleep(200)
+  eq(first_row(), top)
+  child.type_keys("0fha", "xxxxxxxx", "<Esc>")
+  vim.uv.sleep(200)
+  eq(first_row(), top)
+  child.type_keys("u")
+  vim.uv.sleep(200)
+  eq(first_row(), top)
+  expect_no_errors()
+end
 
 T["scrolling the window"]["goes line by line past a table with CTRL-E and CTRL-Y"] = function()
   child.o.lines = 30

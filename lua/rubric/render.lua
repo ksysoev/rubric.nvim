@@ -130,6 +130,15 @@ function Context:shared(key, make)
   return self.answers[key]
 end
 
+---Whether a drawing can be shown with `scroll()` in place of the rows `first` to `last` now. To be asked
+---once in a draw for each drawing.
+---@param first integer 0-based
+---@param last integer 0-based
+---@return boolean
+function Context:can_scroll(first, last)
+  return require("rubric.scroll").can_show(self.buf, first, last)
+end
+
 ---Show a drawing in place of rows of the buffer, cut to the window with a scroll bar when it is wider
 ---(lua/rubric/scroll.lua). It is placed when all elements are drawn. As with `place()`, for an
 ---element drawn as a whole: once for each drawing, whatever part of it the context has.
@@ -340,6 +349,7 @@ end
 ---@param complete boolean whether every row the elements asked for is parsed
 local function draw(buf, parser, tree, ranges, reveal, keeps_conceals, complete)
   M.clear(buf)
+  require("rubric.scroll").begin(buf)
   local config = require("rubric.config").get()
   local root = tree:root()
   local inline_parser = parser:children().markdown_inline
