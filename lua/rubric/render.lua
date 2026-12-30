@@ -58,6 +58,7 @@ end
 ---@field buf integer
 ---@field root TSNode root of the `markdown` tree
 ---@field inline TSNode[] roots of the `markdown_inline` trees that touch the rows to draw, in buffer order
+---@field inline_rows integer[] the row each tree of `inline` starts on
 ---@field inline_parser vim.treesitter.LanguageTree|nil the `markdown_inline` parser, with the trees parsed so far
 ---@field complete boolean every row the elements asked for is parsed: false when that took longer than 'redrawtime' or threw
 ---@field first integer first row to draw, 0-based
@@ -137,6 +138,19 @@ function Context:scroll(block)
   self.blocks[#self.blocks + 1] = block
 end
 
+---Whether `row` is hidden, as an element drawn before gave it to `scroll()`: marks on it would not
+---show. There may be thousands of such rows: Neovim counts them to those a window shows.
+---@param row integer 0-based
+---@return boolean
+function Context:is_hidden(row)
+  for _, block in ipairs(self.blocks) do
+    if row >= block.first and row <= block.last then
+      return row ~= self.reveal
+    end
+  end
+  return false
+end
+
 ---The text of `row`.
 ---@param row integer 0-based
 ---@return string
@@ -206,9 +220,10 @@ end
 ---@param last integer
 ---@return TSNode[]
 ---@return table<integer, integer[]> columns by row: the columns the trees returned start at, in order
+---@return integer[] rows the row each tree returned starts on
 local function inline_between(parser, first, last)
   if not parser then
-    return {}, {}
+    return {}, {}, {}
   end
   ---@type { node: TSNode, first: integer, col: integer }[]
   local found = {}
@@ -227,13 +242,13 @@ local function inline_between(parser, first, last)
     end
     return a.col < b.col
   end)
-  local nodes, columns = {}, {}
+  local nodes, columns, rows = {}, {}, {}
   for i, root in ipairs(found) do
-    nodes[i] = root.node
+    nodes[i], rows[i] = root.node, root.first
     columns[root.first] = columns[root.first] or {}
     table.insert(columns[root.first], root.col)
   end
-  return nodes, columns
+  return nodes, columns, rows
 end
 
 ---A mark an element asked a recorder for.
@@ -276,17 +291,19 @@ end
 ---@param last integer 0-based, exclusive
 ---@return rubric.render.Recorder
 function Context:recorder(first, last)
-  local inline, inline_columns = inline_between(self.inline_parser, first, last)
+  local inline, inline_columns, inline_rows = inline_between(self.inline_parser, first, last)
   return setmetatable({
     buf = self.buf,
     root = self.root,
     inline = inline,
+    inline_rows = inline_rows,
     inline_columns = inline_columns,
     inline_parser = self.inline_parser,
     complete = self.complete,
     first = first,
     last = last,
     config = self.config,
+    blocks = {},
     marks = {},
   }, Recorder)
 end
@@ -332,10 +349,12 @@ local function draw(buf, parser, tree, ranges, reveal, keeps_conceals, complete)
   ---@type rubric.scroll.Block[]
   local blocks = {}
   for i, range in ipairs(ranges) do
+    local inline, _, inline_rows = inline_between(inline_parser, range[1], range[2])
     contexts[i] = setmetatable({
       buf = buf,
       root = root,
-      inline = (inline_between(inline_parser, range[1], range[2])),
+      inline = inline,
+      inline_rows = inline_rows,
       inline_parser = inline_parser,
       complete = complete,
       first = range[1],

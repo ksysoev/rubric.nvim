@@ -390,12 +390,15 @@ local RENDERERS = {
 ---Draw the inline elements between `ctx.first` and `ctx.last`.
 ---@param ctx rubric.render.Context
 function M.render(ctx)
-  for _, root in ipairs(ctx.inline) do
-    local painter = new_painter(ctx, root)
-    for _, node in get_query():iter_captures(root, ctx.buf, ctx.first, ctx.last) do
-      local render = RENDERERS[node:type()]
-      if render then
-        render(painter, node)
+  for index, root in ipairs(ctx.inline) do
+    -- A tree that starts on a hidden row is one of a table's cell, and ends there.
+    if not ctx:is_hidden(ctx.inline_rows[index]) then
+      local painter = new_painter(ctx, root)
+      for _, node in get_query():iter_captures(root, ctx.buf, ctx.first, ctx.last) do
+        local render = RENDERERS[node:type()]
+        if render then
+          render(painter, node)
+        end
       end
     end
   end
